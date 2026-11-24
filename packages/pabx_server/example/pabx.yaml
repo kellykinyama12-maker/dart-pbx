@@ -1,0 +1,57 @@
+# Example dart_pabx configuration: two desk extensions, one trunk.
+#
+#   dart run pabx_server:pabx_server --config example/pabx.yaml
+#
+# Replace the addresses below with your LAN / carrier details. See
+# PabxServerConfig in lib/src/server_config.dart for every option.
+
+pbx:
+  domain: pbx.lan
+  bindAddress: 0.0.0.0
+  sipPort: 5060
+  # Address phones and the carrier can reach the PBX on. Required when
+  # bindAddress is 0.0.0.0, because it goes into Contact headers.
+  advertiseAddress: 192.168.1.10
+  media: direct          # phones send RTP to each other (LAN only)
+  # media: rtpengine
+  # rtpengineUrl: http://127.0.0.1:2223
+  ringTimeoutSeconds: 30
+
+store:
+  snapshot: data/pbx.json
+
+dialplan:
+  emergencyNumbers: ['112', '999']
+  emergencyTrunk: carrier
+  outboundRules:
+    - name: national
+      pattern: '_0Z.'
+      strip: 1
+      prepend: '+260'
+      trunk: carrier
+    - name: e164
+      pattern: '_+.'
+      trunk: carrier
+
+extensions:
+  # Passwords are accepted for a quick start; the server logs the HA1 to
+  # paste here instead.
+  - number: '100'
+    sipUser: alice
+    password: change-me-100
+    displayName: Alice
+  - number: '101'
+    sipUser: bob
+    password: change-me-101
+    displayName: Bob
+    maxDevices: 2
+
+trunks:
+  - id: carrier
+    host: 203.0.113.5     # carrier SBC; inbound traffic from this IP is trusted
+    port: 5060
+    callerId: '+260211000000'
+
+inboundRoutes:
+  - number: '+260211000100'
+    target: '100'

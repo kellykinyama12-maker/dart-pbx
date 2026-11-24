@@ -32,12 +32,18 @@ dependencies:
     path: ../../../dart_sip/packages/sip_b2bua
   sip_core:
     path: ../../../dart_sip/packages/sip_core
+  sip_media:
+    path: ../../../dart_sip/packages/sip_media
   sip_registrar:
     path: ../../../dart_sip/packages/sip_registrar
   sip_transaction:
     path: ../../../dart_sip/packages/sip_transaction
   sip_transport:
     path: ../../../dart_sip/packages/sip_transport
+  yaml: ^3.1.2
+
+executables:
+  pabx_server:
 
 dev_dependencies:
   lints: ^5.0.0

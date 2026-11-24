@@ -1,0 +1,147 @@
+// dart_pabx server.
+//
+//   dart run pabx_server:pabx_server --config pabx.yaml
+//
+// Loads the YAML config, seeds the store (and its JSON snapshot when
+// configured), opens one UDP SIP socket, and runs the registrar and B2BUA
+// on it until SIGINT/SIGTERM.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_server/pabx_server.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_media/sip_media.dart';
+import 'package:sip_transport/sip_transport.dart';
+
+Future<void> main(List<String> args) async {
+  final configPath = _option(args, '--config') ?? 'pabx.yaml';
+  final PabxServerConfig config;
+  try {
+    config = PabxServerConfig.parseYaml(await File(configPath).readAsString());
+  } on FileSystemException catch (e) {
+    _log('error', 'cannot read $configPath: ${e.message}');
+    exitCode = 2;
+    return;
+  } on FormatException catch (e) {
+    _log('error', '$configPath: ${e.message}');
+    exitCode = 2;
+    return;
+  }
+  for (final w in config.warnings) {
+    _log('warn', w);
+  }
+
+  final snapshot = config.snapshotPath == null
+      ? null
+      : JsonSnapshot(File(config.snapshotPath!));
+  final store = snapshot == null ? InMemoryPabxStore() : await snapshot.load();
+  await config.seed(store);
+  await snapshot?.save(store);
+
+  final pbx = config.pbx;
+  final transport = UdpSipTransport(
+    bindAddress: InternetAddress(pbx.bindAddress),
+    bindPort: pbx.sipPort,
+  );
+  await transport.start();
+
+  MediaAnchor? anchor;
+  if (pbx.media == MediaMode.rtpengine) {
+    anchor = MediaAnchor(
+      client: RtpengineClient(
+        transport: HttpRtpengineTransport(baseUri: pbx.rtpengineUrl!),
+      ),
+      defaultFlags: sipPhoneFlags,
+    );
+  }
+
+  final events = EventBus();
+  final stack = PabxSipStack(
+    config: pbx,
+    dialplanConfig: config.dialplan,
+    store: store,
+    transport: transport,
+    events: events,
+    bodyRewriter: anchor == null ? null : anchorBodyRewriter(anchor),
+    contactHost: config.advertiseAddress,
+    onError: (e, st) => _log('error', '$e'),
+  );
+  events.events.listen((event) {
+    _log('event', _describe(event));
+    if (event is CallEnded && anchor != null) {
+      unawaited(
+        anchor.tearDown(event.callId).then(
+              (_) {},
+              onError: (Object e) => _log('error', 'media teardown: $e'),
+            ),
+      );
+    }
+  });
+  await stack.start();
+
+  // Registrar bindings expire lazily; sweeping publishes the expiries.
+  final sweeper = Timer.periodic(
+    const Duration(seconds: 30),
+    (_) => unawaited(stack.locations.sweep(DateTime.now())),
+  );
+
+  _log(
+    'info',
+    'dart_pabx ${pbx.domain} listening on udp://${pbx.bindAddress}:'
+        '${pbx.sipPort}, media ${pbx.media.name}, '
+        '${config.extensions.length} extensions, ${config.trunks.length} trunks',
+  );
+
+  final stop = Completer<void>();
+  final subs = [
+    for (final signal in [
+      ProcessSignal.sigint,
+      if (!Platform.isWindows) ProcessSignal.sigterm,
+    ])
+      signal.watch().listen((sig) {
+        if (!stop.isCompleted) {
+          _log('info', 'received $sig, shutting down');
+          stop.complete();
+        }
+      }),
+  ];
+  await stop.future;
+
+  sweeper.cancel();
+  for (final s in subs) {
+    await s.cancel();
+  }
+  await stack.stop();
+  await transport.close();
+  await snapshot?.save(store);
+  await events.close();
+  _log('info', 'stopped');
+}
+
+String? _option(List<String> args, String name) {
+  for (var i = 0; i < args.length; i++) {
+    if (args[i] == name && i + 1 < args.length) return args[i + 1];
+    if (args[i].startsWith('$name=')) return args[i].substring(name.length + 1);
+  }
+  return null;
+}
+
+void _log(String level, String message) => stdout.writeln(
+      '${DateTime.now().toUtc().toIso8601String()} '
+      '${level.padRight(5)} $message',
+    );
+
+String _describe(PabxEvent event) => switch (event) {
+      DeviceRegistered(:final extension, :final contact, :final expires) =>
+        'registered $extension at $contact for ${expires.inSeconds}s',
+      DeviceUnregistered(:final extension, :final contact) =>
+        'unregistered $extension at $contact',
+      CallStarted(:final callId, :final from, :final to) =>
+        'call $callId started: $from -> $to',
+      CallAnswered(:final callId) => 'call $callId answered',
+      CallEnded(:final callId, :final disposition, :final sipStatus) =>
+        'call $callId ended: ${disposition.name}'
+            '${sipStatus == null ? '' : ' ($sipStatus)'}',
+    };

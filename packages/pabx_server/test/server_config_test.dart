@@ -1,0 +1,120 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_server/pabx_server.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_auth/sip_auth.dart';
+import 'package:sip_b2bua/sip_b2bua.dart';
+import 'package:sip_media/sip_media.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('PabxServerConfig', () {
+    test('parses the shipped example config', () async {
+      final config = PabxServerConfig.parseYaml(
+        await File('example/pabx.yaml').readAsString(),
+      );
+
+      expect(config.pbx.domain, 'pbx.lan');
+      expect(config.pbx.ringTimeout, const Duration(seconds: 30));
+      expect(config.advertiseAddress, '192.168.1.10');
+      expect(config.snapshotPath, 'data/pbx.json');
+      expect(config.extensions.map((e) => e.number.value), ['100', '101']);
+      expect(config.extensions[1].maxDevices, 2);
+      expect(config.trunks.single.callerId, E164Number('+260211000000'));
+      expect(config.inboundRoutes.single.target, ExtensionNumber('100'));
+      expect(config.dialplan.outboundRules.map((r) => r.name),
+          ['national', 'e164']);
+      expect(config.dialplan.emergencyTrunk, TrunkId('carrier'));
+    });
+
+    test('turns a plaintext password into the HA1 and warns', () {
+      final config = PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+extensions:
+  - {number: '100', sipUser: alice, password: s3cret}
+''');
+
+      final ha1 = computeHa1(
+        algorithm: DigestAlgorithm.md5,
+        username: 'alice',
+        realm: 'pbx.test',
+        password: 's3cret',
+      );
+      expect(config.extensions.single.ha1, ha1);
+      expect(config.warnings.single, contains('ha1: $ha1'));
+    });
+
+    test('seeds a store, keeping entries the config does not mention',
+        () async {
+      final store = InMemoryPabxStore();
+      await store.trunks.put(Trunk(id: TrunkId('legacy'), host: 'old.example'));
+      final config = PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+trunks:
+  - {id: carrier, host: 203.0.113.5}
+''');
+
+      await config.seed(store);
+
+      expect((await store.trunks.all()).map((t) => t.id.value),
+          ['carrier', 'legacy']);
+    });
+
+    test('reports bad configs clearly', () {
+      Matcher fails(String text) => throwsA(
+            isA<FormatException>()
+                .having((e) => e.message, 'message', contains(text)),
+          );
+      expect(() => PabxServerConfig.parseYaml('- a list'), fails('mapping'));
+      expect(() => PabxServerConfig.parseYaml('store: {}'), fails('"pbx"'));
+      expect(
+        () => PabxServerConfig.parseYaml('pbx: {domain: x}\ntrunks: {a: 1}'),
+        fails('"trunks"'),
+      );
+      expect(
+        () => PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+extensions:
+  - {number: '100', sipUser: a, password: p, ha1: 0123456789abcdef0123456789abcdef}
+'''),
+        fails('either password or ha1'),
+      );
+      expect(() => PabxServerConfig.parseYaml('pbx: [unclosed'),
+          fails('invalid YAML'));
+    });
+  });
+
+  test('anchorBodyRewriter offers the caller leg and answers the callee leg',
+      () async {
+    final engine = FakeRtpengine();
+    final transport = FakeRtpengineTransport(engine.handle);
+    final rewrite = anchorBodyRewriter(
+      MediaAnchor(
+        client: RtpengineClient(transport: transport),
+        defaultFlags: sipPhoneFlags,
+      ),
+    );
+    final sdp = Uint8List.fromList(utf8.encode('v=0\r\n'));
+
+    await rewrite(sdp, 'application/sdp', 'call-1', B2buaBodyPhase.aOfferToB);
+    await rewrite(sdp, 'application/sdp', 'call-1', B2buaBodyPhase.bAnswerToA);
+    final untouched = await rewrite(
+      sdp,
+      'text/plain',
+      'call-1',
+      B2buaBodyPhase.aOfferToB,
+    );
+
+    expect(
+      transport.requests.map((r) => '${r.method} ${r.path}'),
+      [
+        allOf(startsWith('POST'), contains('call-1'), contains('offer')),
+        allOf(startsWith('POST'), contains('call-1'), contains('answer')),
+      ],
+    );
+    expect(untouched, same(sdp));
+  });
+}
