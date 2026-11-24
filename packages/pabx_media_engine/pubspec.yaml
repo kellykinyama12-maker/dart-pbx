@@ -1,0 +1,22 @@
+name: pabx_media_engine
+description: 'In-process media engine implementing sip_media''s RtpengineTransport on top of pabx_rtp, pabx_webrtc and pabx_media.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  sip_media:
+    path: ../../../dart_sip/packages/sip_media
+  pabx_rtp:
+    path: ../pabx_rtp
+  pabx_webrtc:
+    path: ../pabx_webrtc
+  pabx_media:
+    path: ../pabx_media
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

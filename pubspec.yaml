@@ -1,0 +1,24 @@
+name: dart_pabx_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+workspace:
+  - packages/pabx_admin
+  - packages/pabx_apps
+  - packages/pabx_call
+  - packages/pabx_cdr
+  - packages/pabx_core
+  - packages/pabx_dialplan
+  - packages/pabx_media
+  - packages/pabx_media_engine
+  - packages/pabx_presence
+  - packages/pabx_rtp
+  - packages/pabx_server
+  - packages/pabx_store
+  - packages/pabx_testkit
+  - packages/pabx_webrtc
+
+dev_dependencies:
+  lints: ^5.0.0

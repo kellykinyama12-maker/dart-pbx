@@ -1,0 +1,32 @@
+name: pabx_server
+description: 'Deployable dart_pabx server: configuration loading and wiring of all packages into one process.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  pabx_core:
+    path: ../pabx_core
+  pabx_store:
+    path: ../pabx_store
+  pabx_dialplan:
+    path: ../pabx_dialplan
+  pabx_call:
+    path: ../pabx_call
+  pabx_media_engine:
+    path: ../pabx_media_engine
+  pabx_presence:
+    path: ../pabx_presence
+  pabx_apps:
+    path: ../pabx_apps
+  pabx_cdr:
+    path: ../pabx_cdr
+  pabx_admin:
+    path: ../pabx_admin
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

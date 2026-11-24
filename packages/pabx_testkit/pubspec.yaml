@@ -1,0 +1,26 @@
+name: pabx_testkit
+description: 'Test harness for dart_pabx: virtual SIP phones, RTP generators, tone/DTMF detectors, scenario runner.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  pabx_rtp:
+    path: ../pabx_rtp
+  sip_auth:
+    path: ../../../dart_sip/packages/sip_auth
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
+  sip_testnet:
+    path: ../../../dart_sip/packages/sip_testnet
+  sip_transport:
+    path: ../../../dart_sip/packages/sip_transport
+
+dev_dependencies:
+  lints: ^5.0.0
+  sip_registrar:
+    path: ../../../dart_sip/packages/sip_registrar
+  test: ^1.25.0

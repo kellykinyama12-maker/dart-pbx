@@ -1,0 +1,16 @@
+name: pabx_dialplan
+description: 'Dial-plan engine: contexts, number patterns, time conditions and routing decisions for dart_pabx.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  pabx_core:
+    path: ../pabx_core
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

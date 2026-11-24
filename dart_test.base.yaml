@@ -1,0 +1,23 @@
+# Shared test configuration. Each package with tests has a dart_test.yaml
+# that includes this file. Tags match dart_sip so both repos run the same
+# subsets in CI.
+#
+#   unit      pure logic and virtual-network scenarios, no real I/O
+#   loopback  real sockets on 127.0.0.1
+#   interop   external processes or devices (SIPp, browsers, phones)
+#   soak      long-running stability runs (nightly only)
+#   perf      benchmarks with regression gates
+
+tags:
+  unit:
+  loopback:
+    timeout: 2x
+  interop:
+    timeout: 4x
+  soak:
+    timeout: none
+  perf:
+    timeout: 2x
+
+add_tags:
+  - unit

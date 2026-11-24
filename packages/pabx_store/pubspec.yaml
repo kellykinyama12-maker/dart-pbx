@@ -1,0 +1,16 @@
+name: pabx_store
+description: 'Persistence for dart_pabx: repository interfaces, in-memory and SQL-backed implementations, migrations.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  pabx_core:
+    path: ../pabx_core
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
