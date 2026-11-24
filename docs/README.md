@@ -6,7 +6,8 @@
 | [DECISIONS.md](DECISIONS.md) | Architecture decision log (why things are the way they are) |
 | [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip` / `dart-webrtc` for dart_pabx, with API notes |
 | [phases/P0.md](phases/P0.md) | P0 Workspace foundations: plan, log, verification |
-| [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: detailed work plan |
+| [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: work plan and log |
+| [interop/p1-softphones.md](interop/p1-softphones.md) | P1 manual exit check with real softphones and a trunk |
 
 ## How we work
 

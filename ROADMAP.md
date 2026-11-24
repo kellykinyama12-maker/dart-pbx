@@ -271,6 +271,10 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
 | U-016 | `dart_sip` | `sip_registrar`: digest username must own the AOR (security fix), plus an admission `policy` hook | P1 | ✅ `47259bd` |
 | U-017 | `dart_sip` | `sip_proxy.AuthRouter`: tie the digest username to the `From` identity (same class of gap as U-016; the PBX doesn't use the proxy) | P8 | ⬜ |
+| U-018 | `dart_sip` | `sip_registrar`: keep the REGISTER's source address (received/rport, or the connection for TCP/WS) in `Binding`, so calls reach devices behind NAT and WebRTC clients | P3 | ⬜ |
+| U-019 | `dart_sip` | `sip_b2bua`: `callEvents` lifecycle stream (answered / ended with reason) | P1 | ✅ `5a5ac23` |
+| U-020 | `dart_sip` | `sip_b2bua`: answer 401/407 from a B-leg with per-route credentials (carriers that use digest auth) | P1 exit (credentialed trunks) | ⬜ |
+| U-021 | `dart_sip` | `sip_b2bua`: per-route B-leg transport, so TCP/TLS trunks and phones work next to UDP | P4 | ⬜ |
 
 ---
 

@@ -9,11 +9,23 @@ A pure-Dart PABX built on:
 - [`media-codecs`](../media-codecs/) for G.711, G.722, Opus and friends.
 - [`dart-ffmpeg`](../dart-ffmpeg/) for prompt and recording file formats.
 
-> Status: **P0 done; P1 planned and unblocked** (the upstream
-> `sip_b2bua` changes it needed have landed). Only `pabx_testkit` has
-> behaviour so far. See [ROADMAP.md](ROADMAP.md) for phases and
-> [docs/](docs/README.md) for phase plans, logs, decisions and upstream
-> changes.
+> Status: **P0 done; P1 code complete.** The server registers phones,
+> routes calls between extensions and trunks, and runs the P1 scenarios
+> end to end in CI. What remains for P1 is the manual
+> [interop checklist](docs/interop/p1-softphones.md) with real phones.
+> See [ROADMAP.md](ROADMAP.md) for phases and [docs/](docs/README.md)
+> for phase plans, logs, decisions and upstream changes.
+
+## Quick start
+
+```bash
+dart pub get
+cp packages/pabx_server/example/pabx.yaml pabx.yaml   # then edit addresses
+dart run pabx_server:pabx_server --config pabx.yaml
+```
+
+Point two softphones at the PBX (accounts `alice` / `bob` from the
+example) and dial `100` / `101`.
 
 ## Layout
 

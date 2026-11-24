@@ -9,6 +9,7 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `5a5ac23` | U-019 | `sip_b2bua`: `callEvents` stream: `B2buaCallAnswered`, `B2buaCallEnded(reason, statusCode)` |
 | `47259bd` | U-016 | `sip_registrar`: the digest username must own the AOR (403 otherwise; `authorizeAor` overrides); `policy` admission hook with `RegistrationAttempt` / `RegistrationRejection` |
 | `5b5c650` | — | `ROADMAP.md`: records the work below as phase P42 |
 | `da2ab8e` | U-012 | `sip_b2bua`: A-leg and B-leg can share one transport |
@@ -65,6 +66,17 @@ default rule is now "digest username equals the `To` user part"
 before any binding changes. `pabx_call` uses it for extension device
 limits. Tests: 5 new (`registrar_policy_test.dart`); all 34 registrar
 tests pass.
+
+### Call lifecycle events (U-019)
+
+`B2bua.callEvents` is a synchronous broadcast stream keyed by the A-leg
+Call-ID. `B2buaCallAnswered` fires when a B-leg 2xx is bridged.
+`B2buaCallEnded` fires with `callerHangup` / `calleeHangup` for answered
+calls, or with `rejected` / `cancelled` / `noAnswer` plus the final
+status for INVITEs that were never answered (route rejections
+included). `pabx_server` turns these into `CallAnswered` / `CallEnded`
+PBX events and tears down rtpengine media on `CallEnded`. Tests: 5 new;
+all 38 `sip_b2bua` tests pass.
 
 ## dart-webrtc (branch `master`)
 
