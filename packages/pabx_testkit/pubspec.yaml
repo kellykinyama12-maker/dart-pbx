@@ -14,10 +14,18 @@ dependencies:
     path: ../../../dart_sip/packages/sip_auth
   sip_core:
     path: ../../../dart_sip/packages/sip_core
+  sip_dialog:
+    path: ../../../dart_sip/packages/sip_dialog
   sip_testnet:
     path: ../../../dart_sip/packages/sip_testnet
+  sip_transaction:
+    path: ../../../dart_sip/packages/sip_transaction
   sip_transport:
     path: ../../../dart_sip/packages/sip_transport
+  sip_uac:
+    path: ../../../dart_sip/packages/sip_uac
+  sip_uas:
+    path: ../../../dart_sip/packages/sip_uas
 
 dev_dependencies:
   lints: ^5.0.0
