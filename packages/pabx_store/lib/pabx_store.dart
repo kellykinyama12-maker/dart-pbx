@@ -1,5 +1,7 @@
-/// Persistence for dart_pabx: repository interfaces, in-memory and SQL-backed implementations, migrations.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Persistence for dart_pabx: repository interfaces, an in-memory store,
+/// and an atomic JSON snapshot of the whole store.
 library;
+
+export 'src/in_memory_store.dart';
+export 'src/json_snapshot.dart';
+export 'src/repositories.dart';

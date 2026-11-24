@@ -1,0 +1,96 @@
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:test/test.dart';
+
+const ha1 = '0123456789abcdef0123456789abcdef';
+
+Extension ext(String number, String user, {bool enabled = true}) => Extension(
+      number: ExtensionNumber(number),
+      sipUser: SipUser(user),
+      ha1: ha1,
+      enabled: enabled,
+    );
+
+Trunk trunk(String id, String host) => Trunk(id: TrunkId(id), host: host);
+
+InboundRoute did(String number, String target) => InboundRoute(
+      number: E164Number(number),
+      target: ExtensionNumber(target),
+    );
+
+/// Behaviour every [PabxStore] implementation must have. Call from a
+/// test file with a factory for a fresh, empty store.
+void runStoreContract(String name, Future<PabxStore> Function() create) {
+  group('$name contract', () {
+    late PabxStore store;
+    setUp(() async => store = await create());
+
+    test('extensions: put, look up by number and SIP user, list in order',
+        () async {
+      await store.extensions.put(ext('200', 'bob'));
+      await store.extensions.put(ext('100', 'alice'));
+
+      expect((await store.extensions.byNumber(ExtensionNumber('100')))?.sipUser,
+          SipUser('alice'));
+      expect((await store.extensions.bySipUser(SipUser('bob')))?.number,
+          ExtensionNumber('200'));
+      expect(await store.extensions.byNumber(ExtensionNumber('300')), isNull);
+      expect((await store.extensions.all()).map((e) => e.number.value),
+          ['100', '200']);
+    });
+
+    test('extensions: put replaces by number', () async {
+      await store.extensions.put(ext('100', 'alice'));
+      await store.extensions.put(ext('100', 'alice', enabled: false));
+
+      final all = await store.extensions.all();
+      expect(all, hasLength(1));
+      expect(all.single.enabled, isFalse);
+    });
+
+    test('extensions: a SIP user belongs to one extension only', () async {
+      await store.extensions.put(ext('100', 'alice'));
+
+      await expectLater(
+        store.extensions.put(ext('101', 'alice')),
+        throwsA(isA<StoreConflict>()),
+      );
+      expect(await store.extensions.byNumber(ExtensionNumber('101')), isNull);
+    });
+
+    test('extensions: remove', () async {
+      await store.extensions.put(ext('100', 'alice'));
+
+      expect(await store.extensions.remove(ExtensionNumber('100')), isTrue);
+      expect(await store.extensions.remove(ExtensionNumber('100')), isFalse);
+      expect(await store.extensions.bySipUser(SipUser('alice')), isNull);
+    });
+
+    test('trunks: put, look up by id and host, remove', () async {
+      await store.trunks.put(trunk('b', 'sip.carrier.example'));
+      await store.trunks.put(trunk('a', 'SIP.Carrier.example'));
+      await store.trunks.put(trunk('c', 'other.example'));
+
+      expect((await store.trunks.byId(TrunkId('c')))?.host, 'other.example');
+      expect(
+        (await store.trunks.byHost('sip.carrier.EXAMPLE'))
+            .map((t) => t.id.value),
+        ['a', 'b'],
+      );
+      expect(await store.trunks.remove(TrunkId('c')), isTrue);
+      expect((await store.trunks.all()).map((t) => t.id.value), ['a', 'b']);
+    });
+
+    test('inbound routes: put replaces by number, remove', () async {
+      await store.inboundRoutes.put(did('+260211000100', '100'));
+      await store.inboundRoutes.put(did('+260211000100', '200'));
+
+      final route =
+          await store.inboundRoutes.byNumber(E164Number('+260211000100'));
+      expect(route?.target, ExtensionNumber('200'));
+      expect(await store.inboundRoutes.remove(E164Number('+260211000100')),
+          isTrue);
+      expect(await store.inboundRoutes.all(), isEmpty);
+    });
+  });
+}
