@@ -20,7 +20,20 @@ void main() {
   late InMemoryPabxStore store;
   late PabxSipStack pbx;
   late Endpoint carrierEndpoint;
+  late List<PabxEvent> pbxEvents;
   final phones = <VirtualPhone>[];
+
+  /// Call events published so far, compactly.
+  List<String> callLog() => [
+        for (final e in pbxEvents)
+          switch (e) {
+            CallStarted() => 'started',
+            CallAnswered() => 'answered',
+            CallEnded(:final disposition, :final sipStatus) =>
+              'ended:${disposition.name}${sipStatus == null ? '' : ' $sipStatus'}',
+            _ => null,
+          },
+      ].nonNulls.toList();
 
   Extension ext(String number, String user, {int maxDevices = 3}) => Extension(
         number: ExtensionNumber(number),
@@ -76,6 +89,8 @@ void main() {
       transport: await bed.transport(),
       scheduler: bed.scheduler,
     );
+    pbxEvents = [];
+    pbx.events.events.listen(pbxEvents.add);
     await pbx.start();
   }
 
@@ -150,6 +165,7 @@ void main() {
 
     expect(await bed.run(call.hangup()), 200);
     await bed.run(incoming.remoteHangup);
+    expect(callLog(), ['started', 'answered', 'ended:answered']);
   });
 
   test('2. extension to extension, callee hangs up', () async {
@@ -172,6 +188,7 @@ void main() {
     incoming.reject(486, 'Busy Here');
 
     expect((await bed.run(call.finalResponse)).statusCode, 486);
+    expect(callLog(), ['started', 'ended:busy 486']);
   });
 
   test('4. no answer: the ring timeout ends the call with 480', () async {
@@ -185,6 +202,7 @@ void main() {
     await bed.run(incoming.cancelled);
     expect(
         bed.scheduler.now, greaterThanOrEqualTo(const Duration(seconds: 20)));
+    expect(callLog(), ['started', 'ended:noAnswer 480']);
   });
 
   test('5. caller cancels while ringing: 487, callee sees CANCEL', () async {
@@ -196,6 +214,7 @@ void main() {
 
     expect((await bed.run(call.finalResponse)).statusCode, 487);
     await bed.run(incoming.cancelled);
+    expect(callLog(), ['started', 'ended:cancelled 487']);
   });
 
   test('6. unregistered callee: 480', () async {
@@ -285,5 +304,6 @@ void main() {
     final call = await impostor.call('101');
 
     expect((await bed.run(call.finalResponse)).statusCode, 407);
+    expect(callLog(), isEmpty, reason: 'auth failures are not calls');
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
@@ -101,6 +103,9 @@ final class PabxSipStack {
   late final SipTransportDemux<PabxLane> _demux;
 
   Future<void> start() async {
+    _callEventsSub = b2bua.callEvents.listen(_onCallEvent);
+    _startedSub =
+        events.on<CallStarted>().listen((e) => _started.add(e.callId));
     await registrar.start();
     await b2bua.start();
     _demux.start();
@@ -110,5 +115,48 @@ final class PabxSipStack {
     await b2bua.stop();
     await registrar.stop();
     await _demux.stop();
+    await _callEventsSub?.cancel();
+    await _startedSub?.cancel();
   }
+
+  // A-leg Call-IDs the CallRouter routed. INVITEs it refused before
+  // routing (digest challenges, malformed requests) are not calls.
+  final Set<String> _started = <String>{};
+  StreamSubscription<B2buaCallEvent>? _callEventsSub;
+  StreamSubscription<CallStarted>? _startedSub;
+
+  void _onCallEvent(B2buaCallEvent event) {
+    if (!_started.contains(event.aCallId)) return;
+    final now = DateTime.now();
+    switch (event) {
+      case B2buaCallAnswered(:final aCallId):
+        events.emit(CallAnswered(now, callId: aCallId));
+      case B2buaCallEnded(:final aCallId, :final statusCode):
+        _started.remove(aCallId);
+        events.emit(
+          CallEnded(
+            now,
+            callId: aCallId,
+            disposition: dispositionFor(event),
+            sipStatus: statusCode,
+          ),
+        );
+    }
+  }
+
+  /// How a finished B2BUA call is reported in [CallEnded].
+  static CallDisposition dispositionFor(B2buaCallEnded event) =>
+      switch (event.reason) {
+        B2buaEndReason.callerHangup ||
+        B2buaEndReason.calleeHangup =>
+          CallDisposition.answered,
+        B2buaEndReason.cancelled => CallDisposition.cancelled,
+        B2buaEndReason.noAnswer => CallDisposition.noAnswer,
+        B2buaEndReason.rejected => switch (event.statusCode) {
+            486 || 600 => CallDisposition.busy,
+            final code? when code >= 500 && code < 600 =>
+              CallDisposition.failed,
+            _ => CallDisposition.rejected,
+          },
+      };
 }
