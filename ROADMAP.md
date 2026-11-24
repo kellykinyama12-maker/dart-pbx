@@ -269,6 +269,8 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-013 | `dart_sip` | `sip_b2bua` parallel/sequential forking to several targets (ring groups, multi-device extensions) | P1 / P5 | ✅ `ad4ef1e` |
 | U-014 | `dart_sip` | P23 persistence, P29 topology hiding | P7 | ⬜ |
 | U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
+| U-016 | `dart_sip` | `sip_registrar`: digest username must own the AOR (security fix), plus an admission `policy` hook | P1 | ✅ `47259bd` |
+| U-017 | `dart_sip` | `sip_proxy.AuthRouter`: tie the digest username to the `From` identity (same class of gap as U-016; the PBX doesn't use the proxy) | P8 | ⬜ |
 
 ---
 

@@ -9,6 +9,7 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `47259bd` | U-016 | `sip_registrar`: the digest username must own the AOR (403 otherwise; `authorizeAor` overrides); `policy` admission hook with `RegistrationAttempt` / `RegistrationRejection` |
 | `5b5c650` | — | `ROADMAP.md`: records the work below as phase P42 |
 | `da2ab8e` | U-012 | `sip_b2bua`: A-leg and B-leg can share one transport |
 | `ad4ef1e` | U-010, U-011, U-013 | `sip_b2bua`: `B2buaReject`, ring timeouts, `cancelPending`, parallel/sequential `B2buaFork` |
@@ -52,6 +53,18 @@ Behaviour notes:
 Tests: 5 demux tests and 14 new B2BUA tests. All 33 `sip_b2bua` tests
 (including UDP/TCP/TLS/WS/WSS loopback) and 36 `sip_transport` tests
 pass.
+
+### Registrar identity fix (U-016)
+
+Before `47259bd`, a registrar with an authenticator accepted any valid
+account for any AOR. Bob's credentials could register contacts for
+`sip:alice@…` and take Alice's calls. RFC 3261 §10.3 step 5 requires the
+registrar to check that the authenticated user may modify the AOR. The
+default rule is now "digest username equals the `To` user part"
+(`authorizeAor` replaces it). The new `policy` hook runs after that and
+before any binding changes. `pabx_call` uses it for extension device
+limits. Tests: 5 new (`registrar_policy_test.dart`); all 34 registrar
+tests pass.
 
 ## dart-webrtc (branch `master`)
 
