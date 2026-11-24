@@ -1,0 +1,88 @@
+import 'dart:async';
+
+import 'values.dart';
+
+/// Something that happened in the PBX. Consumed by CDRs, the admin API
+/// and presence.
+sealed class PabxEvent {
+  const PabxEvent(this.at);
+  final DateTime at;
+}
+
+final class DeviceRegistered extends PabxEvent {
+  const DeviceRegistered(
+    super.at, {
+    required this.extension,
+    required this.contact,
+    required this.expires,
+  });
+
+  final ExtensionNumber extension;
+  final String contact;
+  final Duration expires;
+}
+
+final class DeviceUnregistered extends PabxEvent {
+  const DeviceUnregistered(
+    super.at, {
+    required this.extension,
+    required this.contact,
+  });
+
+  final ExtensionNumber extension;
+  final String contact;
+}
+
+final class CallStarted extends PabxEvent {
+  const CallStarted(
+    super.at, {
+    required this.callId,
+    required this.from,
+    required this.to,
+  });
+
+  /// A-leg Call-ID.
+  final String callId;
+  final String from;
+  final String to;
+}
+
+final class CallAnswered extends PabxEvent {
+  const CallAnswered(super.at, {required this.callId});
+  final String callId;
+}
+
+enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }
+
+final class CallEnded extends PabxEvent {
+  const CallEnded(
+    super.at, {
+    required this.callId,
+    required this.disposition,
+    this.sipStatus,
+  });
+
+  final String callId;
+  final CallDisposition disposition;
+
+  /// Final SIP status of an unanswered call.
+  final int? sipStatus;
+}
+
+/// In-process broadcast bus for [PabxEvent]s. Events emitted with no
+/// listeners are dropped.
+final class EventBus {
+  final StreamController<PabxEvent> _controller =
+      StreamController<PabxEvent>.broadcast(sync: true);
+
+  Stream<PabxEvent> get events => _controller.stream;
+
+  /// Events of type [T] only.
+  Stream<T> on<T extends PabxEvent>() => events.where((e) => e is T).cast<T>();
+
+  void emit(PabxEvent event) {
+    if (!_controller.isClosed) _controller.add(event);
+  }
+
+  Future<void> close() => _controller.close();
+}

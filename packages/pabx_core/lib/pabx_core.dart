@@ -1,5 +1,10 @@
-/// Domain model for dart_pabx: tenants, extensions, devices, trunks, DIDs, ids, configuration schema and the internal event bus.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Domain model for dart_pabx: validated value types, extensions, trunks,
+/// inbound routes, server configuration and the internal event bus.
 library;
+
+export 'src/config.dart';
+export 'src/events.dart';
+export 'src/extension.dart';
+export 'src/inbound_route.dart';
+export 'src/trunk.dart';
+export 'src/values.dart';

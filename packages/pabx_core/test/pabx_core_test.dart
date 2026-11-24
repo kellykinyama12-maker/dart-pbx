@@ -1,0 +1,180 @@
+import 'package:pabx_core/pabx_core.dart';
+import 'package:test/test.dart';
+
+const _ha1 = '0123456789abcdef0123456789abcdef';
+
+void main() {
+  group('value types', () {
+    final cases =
+        <(String, Object? Function(String), List<String>, List<String>)>[
+      (
+        'ExtensionNumber',
+        ExtensionNumber.tryParse,
+        ['10', '100', '2001', '0123456789'],
+        ['', '1', '10a', '12345678901', '+100', ' 100']
+      ),
+      (
+        'E164Number',
+        E164Number.tryParse,
+        ['+12', '+260211123456', '+123456789012345'],
+        ['260211', '+0211', '+1', '+1234567890123456', '+26 021']
+      ),
+      (
+        'SipUser',
+        SipUser.tryParse,
+        ['alice', 'a.b_c-d+1', 'A' * 64],
+        ['', 'a b', 'a@b', 'a:b', 'A' * 65]
+      ),
+      (
+        'TrunkId',
+        TrunkId.tryParse,
+        ['carrier1', 'my-trunk_2', 'a' * 32],
+        ['', 'Carrier', '-x', 'a b', 'a' * 33]
+      ),
+    ];
+    for (final (name, parse, valid, invalid) in cases) {
+      test('$name accepts valid and rejects invalid input', () {
+        for (final v in valid) {
+          expect(parse(v), isNotNull, reason: '"$v" should be valid');
+        }
+        for (final v in invalid) {
+          expect(parse(v), isNull, reason: '"$v" should be invalid');
+        }
+      });
+    }
+
+    test('constructors throw FormatException on invalid input', () {
+      expect(() => ExtensionNumber('1'), throwsFormatException);
+      expect(() => E164Number('0211'), throwsFormatException);
+      expect(() => SipUser('a b'), throwsFormatException);
+      expect(() => TrunkId('UPPER'), throwsFormatException);
+    });
+
+    test('equality is by type and value', () {
+      expect(ExtensionNumber('100'), ExtensionNumber('100'));
+      expect(ExtensionNumber('100').hashCode, ExtensionNumber('100').hashCode);
+      expect(ExtensionNumber('100'), isNot(equals(SipUser('100'))));
+    });
+  });
+
+  group('Extension', () {
+    test('round-trips through JSON', () {
+      final ext = Extension(
+        number: ExtensionNumber('100'),
+        sipUser: SipUser('alice'),
+        ha1: _ha1,
+        displayName: 'Alice',
+        maxDevices: 2,
+        enabled: false,
+      );
+      final copy = Extension.fromJson(ext.toJson());
+      expect(copy.toJson(), ext.toJson());
+    });
+
+    test('applies defaults for optional JSON fields', () {
+      final ext = Extension.fromJson(
+        {'number': '100', 'sipUser': 'alice', 'ha1': _ha1},
+      );
+      expect(ext.maxDevices, 3);
+      expect(ext.enabled, isTrue);
+      expect(ext.displayName, isNull);
+    });
+
+    test('rejects a malformed HA1 and a zero device limit', () {
+      Extension make({String ha1 = _ha1, int maxDevices = 1}) => Extension(
+            number: ExtensionNumber('100'),
+            sipUser: SipUser('alice'),
+            ha1: ha1,
+            maxDevices: maxDevices,
+          );
+      expect(() => make(ha1: 'secret'), throwsFormatException);
+      expect(() => make(ha1: _ha1.toUpperCase()), throwsFormatException);
+      expect(() => make(maxDevices: 0), throwsArgumentError);
+    });
+
+    test('JSON errors name the offending key', () {
+      expect(
+        () => Extension.fromJson({'number': 100, 'sipUser': 'a', 'ha1': _ha1}),
+        throwsA(
+          isA<FormatException>()
+              .having((e) => e.message, 'message', contains('"number"')),
+        ),
+      );
+    });
+  });
+
+  group('Trunk', () {
+    test('round-trips through JSON', () {
+      final trunk = Trunk(
+        id: TrunkId('carrier'),
+        host: 'sip.carrier.example',
+        port: 5061,
+        transport: TrunkTransport.tls,
+        credentials: const TrunkCredentials(
+          username: 'acct',
+          password: 'pw',
+          realm: 'carrier',
+        ),
+        register: true,
+        callerId: E164Number('+260211000000'),
+        fromDomain: 'pbx.example',
+        maxChannels: 4,
+      );
+      expect(Trunk.fromJson(trunk.toJson()).toJson(), trunk.toJson());
+    });
+
+    test('rejects invalid settings', () {
+      expect(
+        () => Trunk(id: TrunkId('t'), host: 'bad host'),
+        throwsFormatException,
+      );
+      expect(
+        () => Trunk(id: TrunkId('t'), host: 'h', port: 0),
+        throwsArgumentError,
+      );
+      expect(
+        () => Trunk(id: TrunkId('t'), host: 'h', register: true),
+        throwsArgumentError,
+        reason: 'registering needs credentials',
+      );
+      expect(
+        () => Trunk.fromJson({'id': 't', 'host': 'h', 'transport': 'sctp'}),
+        throwsFormatException,
+      );
+    });
+  });
+
+  test('InboundRoute round-trips through JSON', () {
+    final route = InboundRoute(
+      number: E164Number('+260211000100'),
+      target: ExtensionNumber('100'),
+      description: 'reception',
+    );
+    expect(InboundRoute.fromJson(route.toJson()).toJson(), route.toJson());
+  });
+
+  group('PabxConfig', () {
+    test('round-trips through JSON', () {
+      final config = PabxConfig(
+        domain: 'pbx.example.com',
+        sipPort: 5070,
+        media: MediaMode.rtpengine,
+        rtpengineUrl: Uri.parse('http://127.0.0.1:2223'),
+        ringTimeout: const Duration(seconds: 20),
+      );
+      expect(PabxConfig.fromJson(config.toJson()).toJson(), config.toJson());
+    });
+
+    test('rtpengine media requires a URL', () {
+      expect(
+        () => PabxConfig(domain: 'pbx.example', media: MediaMode.rtpengine),
+        throwsArgumentError,
+      );
+    });
+
+    test('rejects an invalid domain', () {
+      expect(() => PabxConfig(domain: 'pbx example'), throwsFormatException);
+      expect(() => PabxConfig(domain: '-pbx'), throwsFormatException);
+    });
+  });
+}
