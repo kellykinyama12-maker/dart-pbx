@@ -1,0 +1,24 @@
+# dart_pabx documentation
+
+| Document | Purpose |
+|---|---|
+| [../ROADMAP.md](../ROADMAP.md) | Phases, packages, upstream work, standards targets |
+| [DECISIONS.md](DECISIONS.md) | Architecture decision log (why things are the way they are) |
+| [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip` / `dart-webrtc` for dart_pabx, with API notes |
+| [phases/P0.md](phases/P0.md) | P0 Workspace foundations: plan, log, verification |
+| [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: detailed work plan |
+
+## How we work
+
+1. Each roadmap phase gets a file in `phases/`. It starts as a **plan**
+   (work items, design notes, exit criteria) and becomes a **log** as
+   items land (what changed, how it was verified, what was deferred).
+2. Any choice that constrains later work goes into
+   [DECISIONS.md](DECISIONS.md) with a `D-NNN` id, and the phase file
+   links to it.
+3. Gaps found in sibling repos (`dart_sip`, `dart-webrtc`, …) are added to
+   the **Upstream work** table in [ROADMAP.md](../ROADMAP.md#5-upstream-work-required)
+   with a `U-NNN` id and the phase that needs them.
+4. A phase is closed only when its exit criteria pass via
+   `dart run tool/ci.dart` (plus any listed manual checks). The roadmap
+   status marker is updated in the same change.

@@ -1,0 +1,310 @@
+# dart_pabx roadmap
+
+A PABX written entirely in Dart. SIP signalling comes from
+[`dart_sip`](../dart_sip/), WebRTC transport from
+[`dart-webrtc`](../dart-webrtc/), codecs from
+[`media-codecs`](../media-codecs/), and file/container work from
+[`dart-ffmpeg`](../dart-ffmpeg/). This workspace contains the PBX-specific
+packages that glue those together and add call control, media processing
+and applications.
+
+Status legend: ⬜ not started · 🟨 in progress · ✅ done
+
+---
+
+## 1. Goals
+
+1. **One process, pure Dart.** SIP, RTP, SRTP, DTLS and media processing run
+   in Dart. External services such as rtpengine and coturn are optional.
+2. **SIP phones and browsers are both first-class.** Desk phones and
+   softphones use UDP/TCP/TLS with RTP or SDES-SRTP. Browsers use SIP over
+   WSS with DTLS-SRTP and ICE.
+3. **Small, testable packages.** Every package has deterministic unit tests.
+   Cross-package behaviour is covered by `pabx_testkit` scenarios that
+   require no real network.
+4. **Incremental value.** Every phase ends with a deployable PBX that does
+   more than the previous one.
+
+### Non-goals for v1
+
+- Video conferencing. The ion-style SFU in `dart-webrtc` can be integrated
+  after v1.
+- Fax (T.38), SS7/ISDN, and hardware TDM cards.
+- A replacement for carrier-grade SBC clusters. Single-node first, HA in P8.
+
+---
+
+## 2. Architecture
+
+```
+          SIP phones / trunks                 Browsers (SIP.js / JsSIP)
+       UDP · TCP · TLS  │  RTP / SDES-SRTP        WSS │  DTLS-SRTP + ICE
+                        ▼                             ▼
+ ┌────────────────────────────── pabx_server ─────────────────────────────────┐
+ │  dart_sip: transport · transaction · registrar · auth · guard · obs        │
+ │        │                                                                   │
+ │        ▼                                                                   │
+ │  pabx_call ◄── pabx_dialplan ◄── pabx_core / pabx_store                    │
+ │   (per-call controller on sip_b2bua)        ▲                              │
+ │        │ SDP via sip_media.MediaAnchor      │                              │
+ │        ▼                                    │                              │
+ │  pabx_media_engine  (implements RtpengineTransport in-process)             │
+ │     ├── pabx_rtp     plain RTP/RTCP, SDES-SRTP legs                        │
+ │     ├── pabx_webrtc  ICE-lite + DTLS-SRTP legs (dart-webrtc)               │
+ │     └── pabx_media   jitter buffer · PLC · transcode · DTMF · mixer ·      │
+ │                      player · recorder (media-codecs)                      │
+ │                                                                            │
+ │  pabx_apps (IVR · voicemail · MoH · conference · queues · park)            │
+ │  pabx_presence (BLF / MWI)   pabx_cdr   pabx_admin (REST + WS)             │
+ └────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Key design decision:** `dart_sip`'s `sip_media` already rewrites SDP
+through the `RtpengineTransport` interface
+(`dart_sip/packages/sip_media/lib/src/client.dart`).
+`pabx_media_engine` implements that same interface in-process, so
+`MediaAnchor` and the B2BUA stay unchanged. External rtpengine
+(`HttpRtpengineTransport`) remains a supported drop-in alternative.
+
+---
+
+## 3. Packages
+
+| Package | Responsibility | Depends on |
+|---|---|---|
+| `pabx_core` | Domain model (tenant, extension, device, trunk, DID, ring group, queue), typed IDs, config schema, internal event bus | — |
+| `pabx_store` | Repository interfaces, in-memory store, SQL store (SQLite → Postgres), migrations | `pabx_core` |
+| `pabx_dialplan` | Contexts, pattern matching (`_NXXNXXXXXX`-style and regex), time conditions, routing decisions as pure data | `pabx_core` |
+| `pabx_rtp` | RTP/RTCP sockets, port pool, symmetric RTP/latching, SDES-SRTP keying, RTCP stats | `pure_dart_webrtc` |
+| `pabx_webrtc` | WebRTC legs: ICE-lite, DTLS-SRTP, RTCP feedback, SDP munging for browsers | `pure_dart_webrtc`, `pabx_rtp` |
+| `pabx_media` | Media graph: playout jitter buffer, PLC, transcoding, RFC 4733 DTMF, tone generation, mixer, player, recorder, VAD | `media_codecs`, `pabx_rtp` |
+| `pabx_media_engine` | `RtpengineTransport` implementation: offer/answer/delete/query, leg lifecycle, bridging, media-plane commands (play, record, DTMF) | `sip_media`, `pabx_rtp`, `pabx_webrtc`, `pabx_media` |
+| `pabx_call` | Call controller and state machine over `sip_b2bua`: bridging, hold, transfer, forwarding, pickup, park, caller ID policy | `pabx_core`, `pabx_dialplan`, `sip_*` |
+| `pabx_presence` | Dialog-info (BLF), PIDF presence, message-summary (MWI) state over `sip_event` | `pabx_core`, `sip_event` |
+| `pabx_apps` | IVR, voicemail, music on hold, conference, ACD queues, parking lot | `pabx_core`, `pabx_call`, `pabx_media`, `dart_ffmpeg` |
+| `pabx_cdr` | Call detail records, CSV/JSON/webhook export | `pabx_core`, `pabx_store` |
+| `pabx_admin` | Admin/provisioning REST API, WebSocket event stream, auth | `pabx_core`, `pabx_store` |
+| `pabx_server` | Config loading, process wiring, `bin/pabx_server.dart`, Docker image | all |
+| `pabx_testkit` | Virtual SIP phones, RTP generators, tone/DTMF detectors, scenario DSL on `sip_testnet` | `sip_testnet`, `pabx_rtp` |
+
+Dependency rule: media packages (`pabx_rtp`, `pabx_webrtc`, `pabx_media`)
+never import signalling or domain packages. This keeps them reusable and
+lets them move into worker isolates later (P8).
+
+---
+
+## 4. Phases
+
+Each phase lists **deliverables** and **exit criteria**. A phase is done
+only when its exit criteria pass in CI.
+
+### P0 — Workspace foundations ✅
+
+Details: [docs/phases/P0.md](docs/phases/P0.md).
+
+- ✅ Pub workspace with path dependencies on `dart_sip`, `dart-webrtc`,
+  `media-codecs` and `dart-ffmpeg`.
+- ✅ CI (`dart run tool/ci.dart`): `dart format`, `dart analyze
+  --fatal-infos`, `dart test` with the same tag taxonomy as `dart_sip`.
+- ✅ `pabx_testkit` v0: `Testbed` plus a `VirtualPhone` that registers
+  (with digest) on `sip_testnet.VirtualNetwork`. Call support moves to
+  P1.8.
+- ✅ `dart-webrtc` library entry point now exports the WebRTC API.
+- ✅ Duplicate `dart-webrtc` modules consolidated (`rtp`/`rtp2` → `src/rtp/`, `dtls3` → `src/dtls/`).
+
+**Exit:** `dart pub get && dart analyze && dart test` is green from the
+workspace root. A testkit UA registers against a `sip_registrar` in a
+unit test.
+
+### P1 — Basic calling MVP (external media) ⬜
+
+Detailed plan: [docs/phases/P1.md](docs/phases/P1.md).
+
+- `pabx_core`: extensions, devices, SIP credentials, trunks, DIDs.
+- `pabx_store`: in-memory repositories plus a JSON-file snapshot.
+- `pabx_dialplan` v1: internal extensions, outbound prefix routing to
+  trunks, inbound DID → extension, emergency-number pinning.
+- `pabx_call` v1: INVITE → dialplan → B2BUA bridge, CANCEL/BYE,
+  early media, failure mapping (busy, no answer, unavailable).
+- Registrar wired to `pabx_store` credentials (digest via `sip_auth`).
+- Media through external rtpengine using the existing
+  `HttpRtpengineTransport`.
+- `pabx_server` v1 with YAML config.
+
+**Exit:** two softphones (e.g. Linphone, MicroSIP) register and call each
+other with audio. Outbound and inbound calls work through one SIP trunk.
+Testkit scenario covers busy, no answer and cancel.
+
+### P2 — In-process media engine (plain RTP) ⬜
+
+- `pabx_rtp`: UDP port pool, RTP/RTCP session, symmetric RTP latching,
+  SSRC/sequence/timestamp rewriting, RTCP SR/RR generation.
+- `pabx_media_engine`: `offer` / `answer` / `delete` / `query` over
+  `RtpengineTransport`; same-codec relay; media timeout detection.
+- Engine selection in config: `media.engine: inprocess | rtpengine`.
+
+**Exit:** all P1 scenarios pass with rtpengine removed. 200 concurrent
+relayed G.711 calls on one core with <1 ms added latency (perf tag).
+
+### P3 — WebRTC endpoints ⬜
+
+- SIP over WSS through `sip_transport` (`WssSipTransport`).
+- `pabx_webrtc`: wrap `RTCPeerConnection` as a media leg; ICE-lite with
+  the PBX's public IP; DTLS server role (`a=setup:passive` in answers,
+  `actpass` in offers); `rtcp-mux`; Opus and PCMU/PCMA.
+- Bridging WebRTC ↔ RTP legs in `pabx_media_engine` (no transcode
+  when codecs match).
+- TURN: document coturn deployment. Native TURN remains upstream work.
+- Upstream `dart-webrtc`: forward remote trickle candidates to the agent;
+  add DTLS client role.
+
+**Exit:** a browser running SIP.js calls a desk phone and vice versa,
+tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
+
+### P4 — Media processing and secure SIP media ⬜
+
+- `pabx_media`:
+  - Adaptive playout jitter buffer and packet-loss concealment
+    (needed for mixing, recording and IVR).
+  - Transcoding matrix: PCMU ↔ PCMA ↔ G.722 ↔ Opus, with resampling
+    (8 / 16 / 48 kHz).
+  - RFC 4733 telephone-event send/receive, SIP INFO DTMF, in-band
+    Goertzel detector as fallback.
+  - Tone generator for dial, ringback, busy and congestion, with locale
+    tone plans.
+- `pabx_rtp`: SRTP `AES_CM_128_HMAC_SHA1_80/32` and SDES keying
+  (`a=crypto`, RFC 4568). `dart-webrtc` currently supports only
+  `SRTP_AEAD_AES_128_GCM`.
+- Comfort noise (RFC 3389) and RED (RFC 2198) using `media-codecs`.
+
+**Exit:** a browser on Opus calls a G.711 trunk through the transcoder.
+DTMF from every source reaches the call controller as events. TLS + SRTP
+calls work with at least one hardware phone.
+
+### P5 — Call features ⬜
+
+- Hold/resume (re-INVITE `sendonly`/`inactive`) with music on hold.
+- Blind transfer (REFER, RFC 3515) and attended transfer (REFER with
+  `Replaces`, RFC 3891). Upstream: `Replaces` handling in `dart_sip`.
+- Call forwarding: unconditional, busy, no answer, unreachable. Also
+  do-not-disturb and follow-me.
+- Ring groups (ring-all, sequential, round-robin), call waiting,
+  call pickup (group and directed), call park and retrieve.
+- Caller ID policy: `P-Asserted-Identity`, `Privacy`, trunk CLI
+  normalisation (E.164).
+- `pabx_presence`: BLF via dialog event package (RFC 4235). Upstream:
+  `dialog` event package in `sip_event`.
+- `pabx_cdr` v1: start/answer/end, disposition, legs, export to CSV and
+  webhooks.
+
+**Exit:** a feature matrix test in `pabx_testkit` covers every feature
+above. BLF lamps track state on a hardware phone.
+
+### P6 — PBX applications ⬜
+
+- **IVR:** menu trees as data, prompt playback (WAV/FLAC via
+  `dart-ffmpeg`), DTMF collection with timeouts, time-based branching.
+- **Voicemail:** greeting, record, PIN-protected mailbox menu, MWI
+  (`message-summary`, RFC 3842), optional email delivery.
+- **Conference:** audio mixer (N-way, per-participant codec),
+  PIN, mute, kick, talker detection (RFC 6464 audio level).
+- **Queues / ACD:** strategies (ring-all, longest-idle, round-robin),
+  position announcements, agent login/logout, wrap-up time.
+- **Call recording:** on-demand and policy-based, mixed or dual-channel.
+
+**Exit:** auto-attendant → queue → agent → voicemail flow passes end to
+end in testkit and with real phones. A 20-party conference runs on one
+core.
+
+### P7 — Administration and operations ⬜
+
+- `pabx_store`: SQL backend (SQLite for single node, Postgres for
+  production) with migrations. Builds on `dart_sip` P23 persistence.
+- `pabx_admin`: REST CRUD for all `pabx_core` entities, WebSocket
+  live-call events, JWT auth, role-based access, audit log.
+- Multi-tenancy: per-tenant dialplans, numbering and limits.
+- Device provisioning: templated config files for common phone brands.
+- Observability: `sip_obs` metrics and HEP3, media quality (MOS, jitter,
+  loss) per call, health endpoints.
+- Packaging: AOT-compiled executable, Docker image, systemd unit,
+  backup/restore.
+
+**Exit:** a fresh install is provisioned entirely through the API. A
+Grafana dashboard shows calls, registrations and media quality.
+
+### P8 — Hardening and scale ⬜
+
+- Interop matrix: Yealink, Poly, Grandstream, Cisco, Linphone,
+  Zoiper, SIP.js, JsSIP, and two commercial trunk providers.
+- Load: SIPp call-rate tests, 1-hour RTP soak, memory-leak gates.
+- Security: `sip_guard` rate limits, auto-ban on failed auth, TLS
+  certificate management (ACME), toll-fraud rules in the dialplan.
+- Scale: media legs in worker isolates; optional split of signalling
+  and media nodes; active/standby HA with shared store.
+- Conformance: RFC traceability matrix shared with `dart_sip` T6/T10.
+
+**Exit:** 1,000 registered devices, 300 concurrent calls (50 transcoded)
+on a 4-core VM for 24 hours with no leaks or call drops.
+
+---
+
+## 5. Upstream work required
+
+Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
+
+| Id | Repo | Item | Needed by | Status |
+|---|---|---|---|---|
+| U-001 | `dart-webrtc` | Real package entry point | P0 | ✅ `10f9531` |
+| U-002 | `dart-webrtc` | Remove duplicate/commented-out modules (`rtp`/`rtp2`, `dtls`/`dtls3`) | P3 | ✅ `2f142f0`, `3e62cb5` |
+| U-003 | `dart-webrtc` | Forward remote trickle ICE candidates to the agent | P3 | ⬜ |
+| U-004 | `dart-webrtc` | DTLS client role | P3 | ⬜ |
+| U-005 | `dart-webrtc` | SRTP `AES_CM_128_HMAC_SHA1_80/32` profiles (or implemented in `pabx_rtp`) | P4 | ⬜ |
+| U-006 | `dart-webrtc` | TURN client (relay candidates); until then use coturn | P8 | ⬜ |
+| U-007 | `dart_sip` | `Replaces` header handling (RFC 3891) | P5 | ⬜ |
+| U-008 | `dart_sip` | Dialog event package (RFC 4235) and message-summary (RFC 3842) in `sip_event` | P5–P6 | ⬜ |
+| U-009 | `dart_sip` | Session timers (RFC 4028) complete; SIP Outbound (RFC 5626) | P5 / P8 | ⬜ |
+| U-010 | `dart_sip` | `sip_b2bua` route callback can reject with status and headers (407 challenge, 480, 403) | P1 | ✅ `ad4ef1e` |
+| U-011 | `dart_sip` | `sip_b2bua` ring/no-answer timeout or public cancel of the pending B-leg | P1 | ✅ `ad4ef1e` |
+| U-012 | `dart_sip` | `sip_b2bua` A-leg and B-leg on one shared transport (NAT-friendly) | P1 | ✅ `6a43893`, `da2ab8e` |
+| U-013 | `dart_sip` | `sip_b2bua` parallel/sequential forking to several targets (ring groups, multi-device extensions) | P1 / P5 | ✅ `ad4ef1e` |
+| U-014 | `dart_sip` | P23 persistence, P29 topology hiding | P7 | ⬜ |
+| U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
+
+---
+
+## 6. Standards coverage target (v1)
+
+| Area | RFCs |
+|---|---|
+| SIP core | 3261, 3263, 3262, 3311, 3581, 4028, 7616 |
+| Call features | 3515 (REFER), 3891 (Replaces), 3892 (Referred-By), 3325 (P-Asserted-Identity), 3323 (Privacy) |
+| Events | 6665, 4235 (dialog), 3842 (MWI), 3856/3863 (presence) |
+| Transport | 7118 (WebSocket), 5626 (Outbound, P8) |
+| Media | 3550/3551 (RTP), 3711 (SRTP), 4568 (SDES), 5763/5764 (DTLS-SRTP), 8445 (ICE), 4733 (DTMF), 3389 (CN), 2198 (RED), 6464 (audio level), 3264 (offer/answer) |
+
+---
+
+## 7. Testing strategy
+
+- **Unit:** pure logic (dialplan, call state machine, jitter buffer,
+  codecs) with deterministic clocks (`sip_testnet.FakeScheduler`).
+- **Scenario:** `pabx_testkit` drives virtual phones over
+  `VirtualNetwork`. RTP generators and tone detectors verify that audio
+  actually flows, not just that signalling completes.
+- **Loopback:** real sockets on `127.0.0.1` (`loopback` tag).
+- **Interop:** SIPp, real browsers via Playwright, and hardware phones
+  (`interop` tag, opt-in).
+- **Perf / soak:** benchmark harness in the same JSON format as
+  `dart_sip/tool/bench`, with regression gates in CI.
+
+---
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward |
+| Pure-Dart SRTP/DTLS throughput | Benchmark early in P2/P3; keep the rtpengine engine option as a fallback |
+| Transcoding CPU cost (Opus) | FFI Opus via `media-codecs`; avoid transcoding when codecs match |
+| `dart-webrtc` maturity (server-only DTLS, GCM-only SRTP) | Upstream items scheduled before the phases that need them |
+| Interop quirks with hardware phones | Interop matrix from P4; SDP normalisation layer in `pabx_media_engine` |
