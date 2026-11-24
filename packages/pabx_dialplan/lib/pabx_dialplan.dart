@@ -1,5 +1,7 @@
-/// Dial-plan engine: contexts, number patterns, time conditions and routing decisions for dart_pabx.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Dial-plan engine for dart_pabx: Asterisk-style patterns, outbound
+/// rules, emergency routing and DID lookup, producing a RouteDecision for
+/// each call.
 library;
+
+export 'src/dialplan.dart';
+export 'src/pattern.dart';
