@@ -1,5 +1,5 @@
-/// Deployable dart_pabx server: configuration loading and wiring of all packages into one process.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Deployable dart_pabx server: wires the store, dial plan, registrar and
+/// B2BUA onto one SIP socket.
 library;
+
+export 'src/sip_stack.dart';

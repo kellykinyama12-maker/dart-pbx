@@ -8,25 +8,41 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
-  pabx_core:
-    path: ../pabx_core
-  pabx_store:
-    path: ../pabx_store
-  pabx_dialplan:
-    path: ../pabx_dialplan
+  pabx_admin:
+    path: ../pabx_admin
+  pabx_apps:
+    path: ../pabx_apps
   pabx_call:
     path: ../pabx_call
+  pabx_cdr:
+    path: ../pabx_cdr
+  pabx_core:
+    path: ../pabx_core
+  pabx_dialplan:
+    path: ../pabx_dialplan
   pabx_media_engine:
     path: ../pabx_media_engine
   pabx_presence:
     path: ../pabx_presence
-  pabx_apps:
-    path: ../pabx_apps
-  pabx_cdr:
-    path: ../pabx_cdr
-  pabx_admin:
-    path: ../pabx_admin
+  pabx_store:
+    path: ../pabx_store
+  sip_auth:
+    path: ../../../dart_sip/packages/sip_auth
+  sip_b2bua:
+    path: ../../../dart_sip/packages/sip_b2bua
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
+  sip_registrar:
+    path: ../../../dart_sip/packages/sip_registrar
+  sip_transaction:
+    path: ../../../dart_sip/packages/sip_transaction
+  sip_transport:
+    path: ../../../dart_sip/packages/sip_transport
 
 dev_dependencies:
   lints: ^5.0.0
+  pabx_testkit:
+    path: ../pabx_testkit
+  sip_testnet:
+    path: ../../../dart_sip/packages/sip_testnet
   test: ^1.25.0
