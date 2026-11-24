@@ -1,0 +1,255 @@
+import 'dart:io';
+
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_dialplan/pabx_dialplan.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_auth/sip_auth.dart';
+import 'package:sip_b2bua/sip_b2bua.dart';
+import 'package:sip_core/sip_core.dart';
+import 'package:sip_registrar/sip_registrar.dart';
+import 'package:sip_transport/sip_transport.dart';
+
+/// Resolves a trunk host name to an address. `null` when it can't.
+typedef HostResolver = Future<InternetAddress?> Function(String host);
+
+Future<InternetAddress?> _defaultResolver(String host) async {
+  final literal = InternetAddress.tryParse(host);
+  if (literal != null) return literal;
+  try {
+    final found = await InternetAddress.lookup(host);
+    return found.isEmpty ? null : found.first;
+  } on SocketException {
+    return null;
+  }
+}
+
+/// [DialplanDirectory] backed by a [PabxStore].
+final class StoreDialplanDirectory implements DialplanDirectory {
+  const StoreDialplanDirectory(this.store);
+  final PabxStore store;
+
+  @override
+  Future<Extension?> extension(ExtensionNumber number) =>
+      store.extensions.byNumber(number);
+
+  @override
+  Future<Trunk?> trunk(TrunkId id) => store.trunks.byId(id);
+
+  @override
+  Future<InboundRoute?> inboundRoute(E164Number number) =>
+      store.inboundRoutes.byNumber(number);
+}
+
+/// The PBX's [B2buaRouteFn] (decision D-007): turns an inbound INVITE into
+/// a B2BUA route, fork or rejection.
+///
+/// 1. **Origin.** A source address matching an enabled trunk's host is
+///    that trunk and is trusted without authentication. Anything else
+///    must be an extension: it answers a 407 digest challenge, and the
+///    digest username must be the `From` user (else 403).
+/// 2. **Dial plan.** The Request-URI user is routed by [Dialplan].
+/// 3. **Target.** An extension rings every live registered device. One
+///    device gives a [B2buaRoute], several give a parallel [B2buaFork],
+///    and none gives 480. A trunk gets a [B2buaRoute] to its resolved
+///    host, with the caller ID chosen by the dial plan.
+///
+/// P1 limits: only UDP trunks (others get 503), and devices are reached
+/// at their registered Contact address, so NAT traversal is not handled.
+/// Publishes [CallStarted] for every INVITE that is routed.
+final class CallRouter {
+  CallRouter({
+    required this.config,
+    required this.store,
+    required this.locations,
+    required this.dialplan,
+    required this.authenticator,
+    required this.events,
+    HostResolver? resolveHost,
+    DateTime Function()? clock,
+  })  : _resolve = resolveHost ?? _defaultResolver,
+        _clock = clock ?? DateTime.now;
+
+  final PabxConfig config;
+  final PabxStore store;
+  final LocationService locations;
+  final Dialplan dialplan;
+
+  /// Challenger for the PBX realm, normally backed by
+  /// [extensionPasswordLookup].
+  final DigestChallenger authenticator;
+  final EventBus events;
+  final HostResolver _resolve;
+  final DateTime Function() _clock;
+
+  Future<B2buaRouteResult?> route(InboundSipMessage inbound) async {
+    final req = inbound.message as SipRequest;
+    final String? dialled;
+    final NameAddr from;
+    try {
+      dialled = SipUri.parse(req.requestUri).user;
+      from = req.parseFrom();
+    } on SipParseError {
+      return const B2buaReject(400, 'Bad Request');
+    }
+    if (dialled == null) return const B2buaReject(484, 'Address Incomplete');
+
+    final origin = await _origin(inbound, req, from);
+    if (origin case _Rejected(:final reject)) return reject;
+    final callOrigin = (origin as _Identified).origin;
+
+    final decision = await dialplan.route(callOrigin, dialled);
+    events.emit(
+      CallStarted(
+        _clock(),
+        callId: req.callId ?? '',
+        from: from.uri.toString(),
+        to: dialled,
+      ),
+    );
+    return switch (decision) {
+      Reject(:final status, :final reason) => B2buaReject(status, reason),
+      ToExtension(:final extension) =>
+        _toExtension(extension, _callerIdentity(callOrigin, from)),
+      ToTrunk() => _toTrunk(decision, callOrigin),
+    };
+  }
+
+  Future<_Origin> _origin(
+    InboundSipMessage inbound,
+    SipRequest req,
+    NameAddr from,
+  ) async {
+    final trunks = await store.trunks.byHost(inbound.source.address.address);
+    for (final trunk in trunks) {
+      if (trunk.enabled) return _Identified(FromTrunk(trunk));
+    }
+
+    final verdict = await authenticator.verifyRequest(
+      req,
+      headerName: 'proxy-authorization',
+    );
+    if (!verdict.authenticated) {
+      final challenge = authenticator.buildChallenge(
+        stale: verdict.result == AuthResult.stale,
+      );
+      return _Rejected(
+        B2buaReject(
+          407,
+          'Proxy Authentication Required',
+          extraHeaders: [MapEntry('Proxy-Authenticate', '$challenge')],
+        ),
+      );
+    }
+    final username = verdict.username!;
+    final user = SipUser.tryParse(username);
+    final caller = user == null ? null : await store.extensions.bySipUser(user);
+    if (caller == null || from.uri.user != username) {
+      return const _Rejected(B2buaReject(403, 'Forbidden'));
+    }
+    return _Identified(FromExtension(caller));
+  }
+
+  /// Who the callee sees: extension callers by number and display name,
+  /// trunk callers as the carrier presented them.
+  NameAddr _callerIdentity(CallOrigin origin, NameAddr from) =>
+      switch (origin) {
+        FromExtension(:final extension) => _nameAddr(
+            extension.displayName,
+            'sip:${extension.number}@${config.domain}',
+          ),
+        FromTrunk() => _nameAddr(from.displayName, from.uri.toString()),
+      };
+
+  Future<B2buaRouteResult> _toExtension(
+    Extension callee,
+    NameAddr caller,
+  ) async {
+    final aor = canonicalAor(
+      SipUri.parse('sip:${callee.sipUser.value}@${config.domain}'),
+    );
+    final now = _clock();
+    final live = (await locations.get(aor))
+        .where((b) => b.expiresAt.isAfter(now))
+        .toList()
+      ..sort((a, b) => (b.q ?? 1.0).compareTo(a.q ?? 1.0));
+    final to = _nameAddr(
+      callee.displayName,
+      'sip:${callee.number}@${config.domain}',
+    );
+    final targets = <B2buaRoute>[
+      for (final binding in live)
+        if (_udpEndpoint(binding.contact.uri) case final destination?)
+          B2buaRoute(
+            destination: destination,
+            requestUri: binding.contact.uri,
+            to: to,
+            from: caller,
+            ringTimeout: config.ringTimeout,
+          ),
+    ];
+    if (targets.isEmpty) {
+      return const B2buaReject(480, 'Temporarily Unavailable');
+    }
+    if (targets.length == 1) return targets.single;
+    return B2buaFork(targets: targets, ringTimeout: config.ringTimeout);
+  }
+
+  Future<B2buaRouteResult> _toTrunk(ToTrunk decision, CallOrigin origin) async {
+    final trunk = decision.trunk;
+    if (trunk.transport != TrunkTransport.udp) {
+      return const B2buaReject(503, 'Service Unavailable');
+    }
+    final address = await _resolve(trunk.host);
+    if (address == null) return const B2buaReject(503, 'Service Unavailable');
+    final dial = decision.dialString;
+    final fromUser = decision.callerId?.value ??
+        switch (origin) {
+          FromExtension(:final extension) => extension.number.value,
+          FromTrunk() => 'anonymous',
+        };
+    final fromDomain = trunk.fromDomain ?? trunk.host;
+    return B2buaRoute(
+      destination: Endpoint(
+        address: address,
+        port: trunk.port,
+        protocol: TransportProtocol.udp,
+      ),
+      requestUri: SipUri.parse('sip:$dial@${trunk.host}:${trunk.port}'),
+      to: NameAddr.parse('<sip:$dial@${trunk.host}>'),
+      from: NameAddr.parse('<sip:$fromUser@$fromDomain>'),
+    );
+  }
+
+  static Endpoint? _udpEndpoint(SipUri uri) {
+    final transport = uri.transport;
+    if (transport != null && transport != 'udp') return null;
+    final address = InternetAddress.tryParse(uri.host);
+    if (address == null) return null;
+    return Endpoint(
+      address: address,
+      port: uri.port ?? 5060,
+      protocol: TransportProtocol.udp,
+    );
+  }
+
+  static NameAddr _nameAddr(String? displayName, String uri) {
+    final name = displayName?.replaceAll(RegExp(r'["\\\r\n]'), '').trim();
+    return NameAddr.parse(
+      name == null || name.isEmpty ? '<$uri>' : '"$name" <$uri>',
+    );
+  }
+}
+
+sealed class _Origin {
+  const _Origin();
+}
+
+final class _Identified extends _Origin {
+  const _Identified(this.origin);
+  final CallOrigin origin;
+}
+
+final class _Rejected extends _Origin {
+  const _Rejected(this.reject);
+  final B2buaReject reject;
+}

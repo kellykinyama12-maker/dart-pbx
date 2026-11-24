@@ -1,0 +1,292 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:pabx_call/pabx_call.dart';
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_dialplan/pabx_dialplan.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_auth/sip_auth.dart';
+import 'package:sip_b2bua/sip_b2bua.dart';
+import 'package:sip_core/sip_core.dart';
+import 'package:sip_registrar/sip_registrar.dart';
+import 'package:sip_transport/sip_transport.dart';
+import 'package:test/test.dart';
+
+const _domain = 'pbx.test';
+const _carrierIp = '203.0.113.5';
+final _now = DateTime.utc(2026, 11, 24, 12);
+
+Endpoint _ep(String ip, [int port = 5060]) => Endpoint(
+      address: InternetAddress(ip),
+      port: port,
+      protocol: TransportProtocol.udp,
+    );
+
+String _ha1(String user, String password) => computeHa1(
+      algorithm: DigestAlgorithm.md5,
+      username: user,
+      realm: _domain,
+      password: password,
+    );
+
+InboundSipMessage _invite({
+  required String to,
+  String fromUser = 'alice',
+  String fromHost = _domain,
+  Endpoint? source,
+  String? proxyAuthorization,
+}) {
+  final wire = StringBuffer()
+    ..write('INVITE sip:$to@$_domain SIP/2.0\r\n')
+    ..write('Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-r\r\n')
+    ..write('Max-Forwards: 70\r\n')
+    ..write('From: "Caller" <sip:$fromUser@$fromHost>;tag=a\r\n')
+    ..write('To: <sip:$to@$_domain>\r\n')
+    ..write('Call-ID: call-1\r\n')
+    ..write('CSeq: 2 INVITE\r\n');
+  if (proxyAuthorization != null) {
+    wire.write('Proxy-Authorization: $proxyAuthorization\r\n');
+  }
+  wire.write('Content-Length: 0\r\n\r\n');
+  return InboundSipMessage(
+    message: const SipParser().parse(
+      Uint8List.fromList(utf8.encode(wire.toString())),
+    ),
+    source: source ?? _ep('10.0.0.1'),
+    local: _ep('10.0.0.254'),
+    receivedAt: _now,
+  );
+}
+
+void main() {
+  late InMemoryPabxStore store;
+  late InMemoryLocationService locations;
+  late EventBus bus;
+  late List<PabxEvent> events;
+  late CallRouter router;
+  final responder = DigestResponder();
+
+  Future<void> bind(String user, String contact, {double? q}) =>
+      locations.upsert(
+        Binding(
+          aor: 'sip:$user@$_domain',
+          contactUriKey: canonicalContactKey(SipUri.parse(contact)),
+          contact: NameAddr.parse('<$contact>'),
+          callId: 'reg-$contact',
+          cseq: 1,
+          expiresAt: _now.add(const Duration(minutes: 10)),
+          q: q,
+        ),
+      );
+
+  setUp(() async {
+    store = InMemoryPabxStore();
+    for (final (number, user, name) in [
+      ('100', 'alice', 'Alice'),
+      ('101', 'bob', 'Bob'),
+      ('102', 'carol', null),
+    ]) {
+      await store.extensions.put(
+        Extension(
+          number: ExtensionNumber(number),
+          sipUser: SipUser(user),
+          ha1: _ha1(user, 'pw-$user'),
+          displayName: name,
+        ),
+      );
+    }
+    await store.trunks.put(
+      Trunk(
+        id: TrunkId('carrier'),
+        host: _carrierIp,
+        callerId: E164Number('+260211000000'),
+        fromDomain: 'pbx.example.com',
+      ),
+    );
+    await store.trunks.put(
+      Trunk(
+          id: TrunkId('secure'),
+          host: 'tls.carrier.example',
+          transport: TrunkTransport.tls),
+    );
+    await store.inboundRoutes.put(
+      InboundRoute(
+        number: E164Number('+260211000100'),
+        target: ExtensionNumber('100'),
+      ),
+    );
+    locations = InMemoryLocationService();
+    bus = EventBus();
+    events = [];
+    bus.events.listen(events.add);
+    router = CallRouter(
+      config: PabxConfig(
+        domain: _domain,
+        ringTimeout: const Duration(seconds: 25),
+      ),
+      store: store,
+      locations: locations,
+      dialplan: Dialplan(
+        DialplanConfig(
+          outboundRules: [
+            OutboundRule(
+              pattern: DialPattern('_0Z.'),
+              trunk: TrunkId('carrier'),
+              strip: 1,
+              prepend: '+260',
+            ),
+            OutboundRule(
+                pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
+          ],
+        ),
+        StoreDialplanDirectory(store),
+      ),
+      authenticator: DigestChallenger(
+        realm: _domain,
+        passwordLookup:
+            extensionPasswordLookup(store.extensions, realm: _domain),
+      ),
+      events: bus,
+      clock: () => _now,
+    );
+  });
+
+  tearDown(() => bus.close());
+
+  /// Route [to] as an authenticated extension: first INVITE gets the 407,
+  /// the retry carries digest credentials for [authUser].
+  Future<B2buaRouteResult?> routeAs(
+    String to, {
+    String user = 'alice',
+    String? authUser,
+  }) async {
+    final first = await router.route(_invite(to: to, fromUser: user));
+    final challenge = AuthHeader.parse(
+      (first! as B2buaReject).extraHeaders.single.value,
+    );
+    final username = authUser ?? user;
+    final credentials = responder.answer(
+      challenge: challenge,
+      method: 'INVITE',
+      digestUri: 'sip:$to@$_domain',
+      username: username,
+      password: 'pw-$username',
+    );
+    return router.route(
+      _invite(to: to, fromUser: user, proxyAuthorization: '$credentials'),
+    );
+  }
+
+  group('extension callers', () {
+    test('without credentials get a 407 digest challenge', () async {
+      final result = await router.route(_invite(to: '101'));
+
+      final reject = result! as B2buaReject;
+      expect(reject.statusCode, 407);
+      expect(reject.extraHeaders.single.key, 'Proxy-Authenticate');
+      expect(
+        AuthHeader.parse(reject.extraHeaders.single.value).params['realm'],
+        _domain,
+      );
+      expect(events, isEmpty, reason: 'unauthenticated INVITEs are not calls');
+    });
+
+    test("can't use another extension's credentials", () async {
+      final result = await routeAs('101', user: 'alice', authUser: 'bob');
+
+      expect((result! as B2buaReject).statusCode, 403);
+    });
+
+    test('ring the single registered device of the callee', () async {
+      await bind('bob', 'sip:bob@10.0.0.20:5062');
+
+      final route = (await routeAs('101'))! as B2buaRoute;
+
+      expect(route.destination, _ep('10.0.0.20', 5062));
+      expect(route.requestUri.toString(), 'sip:bob@10.0.0.20:5062');
+      expect(route.to.uri.toString(), 'sip:101@$_domain');
+      expect(route.from?.uri.toString(), 'sip:100@$_domain');
+      expect(route.from?.displayName, 'Alice');
+      expect(route.ringTimeout, const Duration(seconds: 25));
+    });
+
+    test('ring every device of a multi-device callee in parallel', () async {
+      await bind('bob', 'sip:bob@10.0.0.20:5060', q: 0.5);
+      await bind('bob', 'sip:bob@10.0.0.21:5060', q: 1.0);
+
+      final fork = (await routeAs('101'))! as B2buaFork;
+
+      expect(fork.mode, B2buaForkMode.parallel);
+      expect(fork.ringTimeout, const Duration(seconds: 25));
+      expect(
+        fork.targets.map((t) => t.destination.address.address),
+        ['10.0.0.21', '10.0.0.20'],
+        reason: 'highest q first',
+      );
+    });
+
+    test('get 480 when the callee has no registered device', () async {
+      final result = await routeAs('102');
+
+      expect((result! as B2buaReject).statusCode, 480);
+    });
+
+    test('dial out through the trunk with its caller ID', () async {
+      final route = (await routeAs('0977123456'))! as B2buaRoute;
+
+      expect(route.destination, _ep(_carrierIp));
+      expect(route.requestUri.toString(), 'sip:+260977123456@$_carrierIp:5060');
+      expect(route.to.uri.toString(), 'sip:+260977123456@$_carrierIp');
+      expect(route.from?.uri.toString(), 'sip:+260211000000@pbx.example.com');
+    });
+
+    test('get 503 for a trunk transport P1 does not support', () async {
+      final result = await routeAs('9123');
+
+      expect((result! as B2buaReject).statusCode, 503);
+    });
+
+    test('get the dial plan rejection for unroutable numbers', () async {
+      final result = await routeAs('555');
+
+      expect((result! as B2buaReject).statusCode, 404);
+    });
+
+    test('publish CallStarted once routed', () async {
+      await routeAs('555');
+
+      final started = events.whereType<CallStarted>().single;
+      expect(started.callId, 'call-1');
+      expect(started.to, '555');
+    });
+  });
+
+  group('trunk callers', () {
+    test('reach the DID target without authentication', () async {
+      await bind('alice', 'sip:alice@10.0.0.10:5060');
+
+      final route = (await router.route(
+        _invite(
+          to: '+260211000100',
+          fromUser: '+260977000001',
+          fromHost: _carrierIp,
+          source: _ep(_carrierIp, 5080),
+        ),
+      ))! as B2buaRoute;
+
+      expect(route.destination, _ep('10.0.0.10'));
+      expect(route.from?.uri.toString(), 'sip:+260977000001@$_carrierIp');
+      expect(route.to.uri.toString(), 'sip:100@$_domain');
+    });
+
+    test('a request that only claims to be from the carrier is challenged',
+        () async {
+      final result = await router.route(
+        _invite(to: '+260211000100', fromHost: _carrierIp),
+      );
+
+      expect((result! as B2buaReject).statusCode, 407);
+    });
+  });
+}
