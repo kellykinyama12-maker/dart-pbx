@@ -147,17 +147,21 @@ and real audio over TLS↔WSS and TCP↔WS on Windows.
 
 ## D-010 SRTP: SDES for SIP phones, DTLS-SRTP for WebRTC
 
-**Status:** accepted (P1.10); implementation is U-028
+**Status:** accepted (P1.10); implemented in flutter_sip_ua `7848dd2`
+(U-028) and the PBX policy in `fa406a9`
 
 - Desk and soft phones use SDES (RFC 4568): keys in `a=crypto` lines,
   `AES_CM_128_HMAC_SHA1_80` and `_32`, `RTP/SAVP`. SDES keys travel in
   the SDP, so they are only safe over TLS or WSS signalling.
 - In `media: direct` the B2BUA passes SDP through untouched, so SRTP
-  works end to end once both phones support it. Each extension gets an
-  SRTP policy: `off`, `optional` (offer `RTP/AVP` with `a=crypto`), or
-  `required` (`RTP/SAVP`, reject plain RTP). In `media: rtpengine` the
+  works end to end when both phones support it. Each extension has an
+  `srtp` policy that the router checks against the INVITE's offer:
+  `optional` (default) admits anything; `required` refuses calls from
+  or to the extension whose offer has no `a=crypto`; `off` refuses
+  `RTP/SAVP` offers to it. Refusals are 488. In `media: rtpengine` the
   engine terminates SRTP per leg.
 - WebRTC (P3) uses DTLS-SRTP from `dart-webrtc`. The PBX-side media
   engine (P2, `pabx_rtp`) will bridge SDES ↔ DTLS-SRTP ↔ RTP.
-- The reference client flutter_sip_ua has no SRTP yet; it gets SDES
-  first, so both ends of the policy can be tested automatically.
+- The reference client flutter_sip_ua got SDES (`SrtpMode` off /
+  optional / required), so both the phone and PBX sides of the policy
+  are tested automatically (`interop/flutter_sip_ua/test/srtp_interop_test.dart`).

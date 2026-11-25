@@ -14,7 +14,8 @@ dart run tool/ci.dart --interop
 # Real audio (microphone + speaker) on Windows; transports are optional.
 flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=TALK_SECONDS=20 \
-  --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss
+  --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss \
+  --dart-define=SRTP=required
 ```
 
 - **Separate package.** `flutter_sip_ua` depends on Flutter plugins
@@ -32,6 +33,9 @@ flutter test integration_test/audio_call_test.dart -d windows \
 - `test/softphone_interop_test.dart` covers the P1 signalling checks over
   UDP; `test/transport_matrix_test.dart` has phones on every transport
   call each other, so every call crosses two transports.
+  `test/srtp_interop_test.dart` checks SDES-SRTP negotiation between
+  phones in each `SrtpMode`, 488s from phones and from the PBX's
+  per-extension `srtp` policy, and hold/resume on an SRTP call.
 - **No media under `flutter test`.** There is no microphone there. The
   tests answer the `record` plugin's platform channel with "no
   permission", and the UA takes its "media: failed to start" path.

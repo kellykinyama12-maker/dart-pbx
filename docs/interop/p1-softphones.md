@@ -82,7 +82,9 @@ and the engine has no leftover sessions after each call (teardown on
 - Devices are reached over the flow they registered on (U-018), and
   every transport works (U-021). TLS/WSS phones need the PBX
   certificate to be trusted.
-- No SRTP yet (U-028).
+- SDES-SRTP works between phones that support it (the PBX passes
+  `a=crypto` through); set `srtp: required` on extensions that must
+  never fall back to plain RTP.
 
 ## Results log
 
@@ -90,4 +92,5 @@ and the engine has no leftover sessions after each call (teardown on
 |---|---|---|---|---|
 | 2026-11-25 | dart_pabx (this commit), dart_sip `fadaa23` | flutter_sip_ua `c9277a9` ×3 (automated, loopback UDP) | 1–11 (signalling) | Automated suite; 5 of 5 consecutive runs green. Found and fixed U-022…U-025 |
 | 2026-11-25 | dart_pabx `22ab0e8`, dart_sip `552f20a` | flutter_sip_ua `b4f05ee` (automated: UDP/TCP/TLS/WS/WSS matrix; Windows real-audio probe) | 1–11 on all transports; audio | 15/15 tests, 2 runs green. Audio ~95 % of frames UDP, TLS↔WSS, TCP↔WS. Found U-026, U-027 |
+| 2026-11-25 | dart_pabx `fa406a9`, dart_sip `552f20a` | flutter_sip_ua `7848dd2` (automated: SRTP policy matrix over TLS; Windows audio probe with `SRTP=required`) | SDES-SRTP | 24/24 harness tests. Encrypted audio TLS↔WSS ~3.7 s of 4 s each way |
 | | | | | |

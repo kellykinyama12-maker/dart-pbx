@@ -281,7 +281,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-025 | `flutter_sip_ua` | Same UDP send queue for the SIP transport | P1 | ✅ `c9277a9` |
 | U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ✅ `b4f05ee` |
 | U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
-| U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ⬜ |
+| U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ✅ `7848dd2` |
 
 ---
 

@@ -127,11 +127,34 @@ The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-refer
 
 | Commit | Item | Change |
 |---|---|---|
+| `7848dd2` | U-028 | SDES-SRTP for audio: `lib/sip/srtp/` (SRTP/SRTCP, `AES_CM_128_HMAC_SHA1_80/32`), `a=crypto` and `RTP/SAVP` in `sdp.dart`, `SipAccount.srtp` (`SrtpMode`), `SipCall.secure`, `MediaSession.srtp` |
 | `b4f05ee` | U-026 | `UdpSendQueue` for RTP, RTCP, DTMF and video sockets: frames the socket can't take yet wait for the next write event (were lost, ~1 in 3 on Windows) |
 | `c9277a9` | U-025 | `transport_udp_io`: queue SIP datagrams the socket can't take yet (same issue as U-024) |
 | `1bcb9e2` | U-022 | `sip_user_agent`: CANCEL without the provisional's To-tag (RFC 3261 §9.1); `stop()` no longer crashes when the un-REGISTER's retransmitter fires after close |
 
-Open: U-028, SDES-SRTP.
+### SDES-SRTP (U-028)
+
+- **Crypto.** Pure Dart: AES block from pointycastle (now a direct
+  dependency), HMAC-SHA1 from `crypto`. RFC 3711 key derivation (rate
+  0), ROC tracking and estimation, 64-packet replay windows for SRTP and
+  SRTCP, constant-time tag checks. SRTCP always uses the 80-bit tag.
+  Tests use the RFC 3711 B.2/B.3 and libsrtp known answers; the `_32`,
+  SRTCP and ROC vectors were cross-checked with an independent Python
+  (`cryptography`) implementation.
+- **Negotiation.** `SrtpMode.optional` offers `RTP/AVP` with one
+  `a=crypto` per suite; `required` offers `RTP/SAVP`. The answer's tag
+  picks the pair. Offers that can't be met get 488 before ringing; a
+  `required` caller hangs up on an answer without SRTP.
+- **Bug found while testing:** the auth (407) and 422 retries rebuilt
+  the offer without the pending keys, so the retried INVITE said
+  `RTP/SAVP` with no `a=crypto`. Retries now resend the same keys.
+- **Re-INVITEs.** Hold/resume re-offers keep the negotiated key. A peer
+  re-key replaces only the inbound context, so our keystream and SRTCP
+  index never restart under the same key.
+- Video stays plain RTP. MKIs, several keys per line, session
+  parameters and the GCM suites are not supported (offers using only
+  them are treated as having no usable key).
+
 
 ## dart-webrtc (branch `master`)
 
