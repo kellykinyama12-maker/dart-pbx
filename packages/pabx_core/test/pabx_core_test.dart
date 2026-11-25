@@ -112,6 +112,31 @@ void main() {
       expect(() => CallForwarding(always: 'sip:x'), throwsFormatException);
     });
 
+    test('reads a codec list and rejects unknown codecs', () {
+      final ext = Extension.fromJson({
+        'number': '100',
+        'sipUser': 'a',
+        'ha1': _ha1,
+        'codecs': ['g722', 'pcma'],
+      });
+
+      expect(ext.codecs, ['g722', 'pcma']);
+      expect(Extension.fromJson(ext.toJson()).codecs, ['g722', 'pcma']);
+      for (final bad in [
+        ['opus'],
+        <String>[],
+        'pcmu',
+      ]) {
+        expect(
+          () => Extension.fromJson(
+            {'number': '100', 'sipUser': 'a', 'ha1': _ha1, 'codecs': bad},
+          ),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
+
     test('rejects an unknown SRTP policy', () {
       expect(
         () => Extension.fromJson(

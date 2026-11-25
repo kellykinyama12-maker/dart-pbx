@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:media_codecs/media_codecs.dart';
+import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_media/sip_media.dart';
@@ -348,6 +350,154 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(timeouts, isEmpty);
+    });
+  });
+
+  group('codec translation', () {
+    final policy = <bool, List<AudioCodec>?>{};
+
+    setUp(() async {
+      await engine.close();
+      policy.clear();
+      engine = InProcessMediaEngine(
+        pool: pool,
+        advertisedAddress: InternetAddress('192.0.2.10'),
+        clock: () => now,
+        codecPolicy: (_, {required caller}) => policy[caller],
+      );
+      client = RtpengineClient(transport: engine);
+    });
+
+    String sdp(String user, int port, List<int> pts, {String extra = ''}) =>
+        'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+        'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+        'm=audio $port RTP/AVP ${[...pts, 101].join(' ')}\r\n'
+        '${[
+          for (final pt in pts)
+            'a=rtpmap:$pt ${AudioCodec.values.firstWhere((c) => c.payloadType == pt).rtpmap}\r\n',
+        ].join()}'
+        'a=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\n'
+        '$extra';
+
+    Future<(String, String)> call(List<int> alicePts, List<int> bobPts,
+        {String extra = ''}) async {
+      final offer = await client.offer(
+        OfferRequest(
+          callId: 'c1',
+          fromTag: 'a-leg',
+          sdp: sdp('alice', alice.port, alicePts, extra: extra),
+        ),
+      );
+      final answer = await client.answer(
+        AnswerRequest(
+          callId: 'c1',
+          fromTag: 'a-leg',
+          toTag: 'b-leg',
+          sdp: sdp('bob', bob.port, bobPts, extra: extra),
+        ),
+      );
+      return (offer.sdp, answer.sdp);
+    }
+
+    List<int> pts(String sdp) => sdpFormats(sdp, 0).payloadTypes;
+
+    Uint8List rtp(int pt, List<int> payload) => Uint8List.fromList(
+        [0x80, pt, 0, 1, 0, 0, 0, 160, 1, 2, 3, 4, ...payload]);
+
+    test('a shared codec is used without translation', () async {
+      policy[false] = [AudioCodec.pcma];
+      final (offer, answer) = await call([0, 8], [8]);
+
+      expect(pts(offer), [8, 101], reason: 'bob may only use PCMA');
+      expect(pts(answer), [8, 101]);
+      final atBob = bob.next();
+      alice.send(rtp(8, [1, 2, 3]), parseSdpMedia(answer).first.port);
+      expect((await atBob).data.sublist(12), [1, 2, 3], reason: 'untouched');
+    });
+
+    test('different codecs are translated both ways, DTMF mapped', () async {
+      policy[false] = [AudioCodec.pcma];
+      final (offer, answer) = await call([0], [8]);
+
+      expect(pts(offer), [8, 101]);
+      expect(offer, contains('a=rtpmap:8 PCMA/8000'));
+      expect(pts(answer), [0, 101], reason: 'alice keeps PCMU');
+      expect(answer, contains('a=rtpmap:0 PCMU/8000'));
+      expect(answer, isNot(contains('PCMA')));
+
+      final toAlicePort = parseSdpMedia(answer).first.port;
+      final toBobPort = parseSdpMedia(offer).first.port;
+      final tone = Int16List.fromList([
+        for (var i = 0; i < 160; i++) (i.isEven ? 6000 : -6000),
+      ]);
+      final atBob = bob.next();
+      alice.send(rtp(0, G711Encoder().encode(tone)), toAlicePort);
+      final translated = await atBob;
+      expect(translated.data[1], 8);
+      expect(
+        G711Decoder(law: G711Law.aLaw).decode(translated.data.sublist(12))[1],
+        // A-law steps are 256 wide here, plus the µ-law error.
+        closeTo(-6000, 400),
+      );
+
+      final atAlice = alice.next();
+      bob.send(rtp(8, G711Encoder(law: G711Law.aLaw).encode(tone)), toBobPort);
+      expect((await atAlice).data[1], 0);
+
+      final dtmf = bob.next();
+      alice.send(rtp(101, [1, 0x0A, 0, 160]), toAlicePort);
+      expect((await dtmf).data.sublist(12), [1, 0x0A, 0, 160]);
+      final detail = (await client.getCall('c1')).legStats;
+      expect(detail.keys, unorderedEquals(['a-leg', 'b-leg']));
+    });
+
+    test('never translates SRTP', () async {
+      policy[false] = [AudioCodec.pcma];
+      final (offer, _) = await call(
+        [0],
+        [0],
+        extra: 'a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:abc\r\n',
+      );
+
+      expect(pts(offer), [0, 101], reason: 'left for the callee to refuse');
+    });
+
+    test("the caller's own list limits what it can use", () async {
+      policy[true] = [AudioCodec.pcmu];
+      final (offer, _) = await call([9, 0, 8], [0]);
+
+      expect(pts(offer), [0, 101]);
+      expect(offer, isNot(contains('G722')));
+    });
+
+    test('a translated call keeps each leg on its codec through hold',
+        () async {
+      policy[false] = [AudioCodec.g722];
+      final (offer, answer) = await call([0], [9]);
+      expect(pts(answer), [0, 101]);
+
+      final hold = await client.offer(
+        OfferRequest(
+          callId: 'c1',
+          fromTag: 'a-leg',
+          sdp: sdp('alice', alice.port, [0], extra: 'a=sendonly\r\n'),
+        ),
+      );
+      final held = await client.answer(
+        AnswerRequest(
+          callId: 'c1',
+          fromTag: 'a-leg',
+          toTag: 'b-leg',
+          sdp: sdp('bob', bob.port, [9], extra: 'a=recvonly\r\n'),
+        ),
+      );
+
+      expect(pts(hold.sdp), [9, 101]);
+      expect(pts(held.sdp), [0, 101]);
+      expect(
+        parseSdpMedia(hold.sdp).first.port,
+        parseSdpMedia(offer).first.port,
+      );
     });
   });
 

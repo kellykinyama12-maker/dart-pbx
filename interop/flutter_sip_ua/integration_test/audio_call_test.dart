@@ -15,6 +15,8 @@
 // --dart-define=MEDIA=inprocess relays the audio through the PBX's own
 // media engine instead of phone to phone. --dart-define=HOLD=true puts the
 // call on hold and back, then checks audio flows again both ways.
+// --dart-define=ALICE_CODECS=pcmu --dart-define=BOB_CODECS=pcma (with
+// MEDIA=inprocess) makes the PBX translate between the two phones.
 import 'dart:io';
 
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
@@ -45,6 +47,13 @@ final _srtp = SrtpMode.values.byName(
 
 const _media = String.fromEnvironment('MEDIA', defaultValue: 'direct');
 const _hold = bool.fromEnvironment('HOLD');
+const _codecs = {
+  'alice': String.fromEnvironment('ALICE_CODECS'),
+  'bob': String.fromEnvironment('BOB_CODECS'),
+};
+
+String _codecsYaml(String user) =>
+    _codecs[user]!.isEmpty ? '' : ', codecs: [${_codecs[user]}]';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -62,10 +71,11 @@ void main() {
       domain: _domain,
       transports: _transports.values.toSet(),
       media: _media,
-      configBody: '''
+      configBody:
+          '''
 extensions:
-  - {number: '100', sipUser: alice, password: pw-alice}
-  - {number: '101', sipUser: bob, password: pw-bob}
+  - {number: '100', sipUser: alice, password: pw-alice${_codecsYaml('alice')}}
+  - {number: '101', sipUser: bob, password: pw-bob${_codecsYaml('bob')}}
 ''',
     );
     addTearDown(pbx.stop);
@@ -160,6 +170,18 @@ bob RTP tap:
         expect(int.parse(m[2]!), greaterThan(minPackets), reason: '$tag out');
       }
       expect(pbx.output.where((l) => l.contains('no media')), isEmpty);
+    }
+
+    // Each phone sends the payload type of its own codec list's first codec.
+    for (final user in ['alice', 'bob']) {
+      final codec = _codecs[user]!.split(',').first.trim();
+      if (codec.isEmpty) continue;
+      final pt = {'pcmu': 0, 'pcma': 8}[codec]!;
+      expect(
+        taps[user]!.where((l) => l.startsWith('rtpOut n=')),
+        everyElement(contains(' PT=$pt ')),
+        reason: '$user sends $codec',
+      );
     }
 
     final micErrors = [

@@ -43,11 +43,15 @@ Future<void> main(List<String> args) async {
 
   final pbx = config.pbx;
   InProcessMediaEngine? engine;
+  // Set once the stack exists; the engine asks it for each call's codecs.
+  PabxSipStack? stackRef;
   if (pbx.media == MediaMode.inprocess) {
     try {
       engine = inProcessMediaEngine(
         pbx,
         advertiseAddress: config.advertiseAddress,
+        codecsFor: (callId, {required caller}) =>
+            stackRef?.router.activity.codecsFor(callId, caller: caller),
       );
     } on FormatException catch (e) {
       _log('error', '$configPath: ${e.message} (${e.source})');
@@ -98,6 +102,7 @@ Future<void> main(List<String> args) async {
       unawaited(_endMedia(mediaClient!, anchor, event.callId));
     }
   });
+  stackRef = stack;
   await stack.start();
   engine?.mediaTimeouts.listen((callId) {
     _log('warn',

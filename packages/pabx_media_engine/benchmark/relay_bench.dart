@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_media/sip_media.dart';
@@ -30,6 +31,10 @@ enum BenchMode {
 
   /// Phones send to each other: what the harness itself adds.
   direct,
+
+  /// Through the engine, callers on PCMU and callees on PCMA: every
+  /// packet is translated.
+  transcode,
 }
 
 final class BenchResult {
@@ -67,6 +72,10 @@ Future<BenchResult> runRelayBench({
   final engine = InProcessMediaEngine(
     pool: RtpPortPool(bindAddress: lo, minPort: 44000, maxPort: 47999),
     advertisedAddress: lo,
+    codecPolicy: mode == BenchMode.transcode
+        ? (_, {required caller}) =>
+            [if (caller) AudioCodec.pcmu else AudioCodec.pcma]
+        : null,
   );
   final client = RtpengineClient(transport: engine);
   final bare = <RawDatagramSocket>[];
@@ -96,10 +105,12 @@ Future<BenchResult> runRelayBench({
           });
           targets.add(s.port);
         }
-      case BenchMode.engine:
+      case BenchMode.engine || BenchMode.transcode:
+        final bobPt = mode == BenchMode.transcode ? 8 : 0;
         for (var i = 0; i < calls; i++) {
-          String sdp(int port) => 'v=0\r\no=p 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
-              'c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio $port RTP/AVP 0\r\n';
+          String sdp(int port, [int pt = 0]) =>
+              'v=0\r\no=p 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+              'c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio $port RTP/AVP $pt\r\n';
           final offer = await client.offer(
             OfferRequest(
               callId: 'c$i',
@@ -112,7 +123,7 @@ Future<BenchResult> runRelayBench({
               callId: 'c$i',
               fromTag: 'a',
               toTag: 'b',
-              sdp: sdp(phonePorts[2 * i + 1]),
+              sdp: sdp(phonePorts[2 * i + 1], bobPt),
             ),
           );
           // alice sends to the port in the answer, bob to the offer's.
@@ -121,7 +132,8 @@ Future<BenchResult> runRelayBench({
             ..add(parseSdpMedia(offer.sdp).first.port);
         }
     }
-    toPhones.send(targets);
+    // Callees (odd sockets) send PCMA when the engine translates.
+    toPhones.send((targets, mode == BenchMode.transcode ? 8 : 0));
 
     await messages.moveNext();
     final r = messages.current as (int, int, Uint32List);
@@ -136,7 +148,8 @@ Future<BenchResult> runRelayBench({
 }
 
 /// The phones: 2 sockets per call, each sending one 172-byte G.711 packet
-/// per 20 ms stamped with its send time, and timing what comes back.
+/// per 20 ms with its send time (µs) as the RTP timestamp, and timing what
+/// comes back.
 Future<void> _phones((SendPort, int, int) args) async {
   final (toBench, calls, seconds) = args;
   final lo = InternetAddress.loopbackIPv4;
@@ -146,7 +159,7 @@ Future<void> _phones((SendPort, int, int) args) async {
     for (var i = 0; i < 2 * calls; i++) await RawDatagramSocket.bind(lo, 0),
   ];
   toBench.send((inbox.sendPort, [for (final s in sockets) s.port]));
-  final targets = (await inbox.first) as List<int>;
+  final (targets, calleePt) = (await inbox.first) as (List<int>, int);
 
   var received = 0;
   final latencies = <int>[];
@@ -160,7 +173,8 @@ Future<void> _phones((SendPort, int, int) args) async {
       final dg = s.receive();
       if (dg == null) return;
       received++;
-      final sentAt = ByteData.sublistView(dg.data).getUint32(12);
+      // The send time rides in the RTP timestamp, which translation keeps.
+      final sentAt = ByteData.sublistView(dg.data).getUint32(4);
       latencies.add(clock.elapsedMicroseconds - sentAt);
     });
   }
@@ -172,8 +186,10 @@ Future<void> _phones((SendPort, int, int) args) async {
     // Spread each 20 ms tick's packets over the tick, as real phones are
     // not synchronised.
     for (var i = 0; i < sockets.length; i++) {
-      final packet = Uint8List(172)..[0] = 0x80;
-      ByteData.sublistView(packet).setUint32(12, clock.elapsedMicroseconds);
+      final packet = Uint8List(172)
+        ..[0] = 0x80
+        ..[1] = i.isOdd ? calleePt : 0;
+      ByteData.sublistView(packet).setUint32(4, clock.elapsedMicroseconds);
       queues[i].send(packet, lo, targets[i]);
       sent++;
       if (i % 20 == 19) await Future<void>.delayed(Duration.zero);

@@ -177,6 +177,24 @@ void main() {
       expect(toBob.counters.packetsOut, 0);
     });
 
+    test('transforms RTP but not RTCP on the way through', () async {
+      final bobRtcp = await _Phone.bind();
+      addTearDown(bobRtcp.close);
+      toAlice
+        ..setTarget(MediaTarget(_lo, alice.port, alice.port + 1))
+        ..rtpTransform = (p) => p[0] == 0 ? null : _bytes([...p, 0xFF]);
+      toBob.setTarget(MediaTarget(_lo, bob.port, bobRtcp.port));
+
+      final atBob = bob.next();
+      alice.send([0], toAlice.rtpPort); // dropped by the transform
+      alice.send([7], toAlice.rtpPort);
+      expect((await atBob).data, [7, 0xFF]);
+      final rtcp = bobRtcp.next();
+      alice.send([0x80, 0xc8], toAlice.rtcpPort);
+      expect((await rtcp).data, [0x80, 0xc8]);
+      expect(toAlice.counters.packetsDropped, 1);
+    });
+
     test('a burst of 200 packets arrives complete and in order', () async {
       toAlice.setTarget(MediaTarget(_lo, alice.port, alice.port + 1));
       toBob.setTarget(MediaTarget(_lo, bob.port, bob.port + 1));

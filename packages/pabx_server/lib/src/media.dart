@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
@@ -37,10 +38,13 @@ B2buaBodyRewriter anchorBodyRewriter(MediaAnchor anchor) {
 ///
 /// SDP tells phones to send media to [advertiseAddress], or to the bind
 /// address when that is a concrete IP. Throws [FormatException] when
-/// neither is a usable IP address.
+/// neither is a usable IP address. [codecsFor] gives each call party's
+/// allowed codec names (`ExtensionActivity.codecsFor`); the engine
+/// translates between them when needed.
 InProcessMediaEngine inProcessMediaEngine(
   PabxConfig pbx, {
   String? advertiseAddress,
+  List<String>? Function(String callId, {required bool caller})? codecsFor,
 }) {
   final host = advertiseAddress ?? pbx.bindAddress;
   final address = InternetAddress.tryParse(host);
@@ -59,5 +63,11 @@ InProcessMediaEngine inProcessMediaEngine(
     ),
     advertisedAddress: address,
     mediaTimeout: pbx.mediaTimeout,
+    codecPolicy: codecsFor == null
+        ? null
+        : (callId, {required caller}) => codecsFor(callId, caller: caller)
+            ?.map(AudioCodec.byName)
+            .whereType<AudioCodec>()
+            .toList(),
   );
 }

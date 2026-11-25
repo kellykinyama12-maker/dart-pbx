@@ -3,10 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_media/sip_media.dart';
 
 import 'sdp.dart';
+
+/// The codecs a call party may use, in preference order; `null` for no
+/// restriction. [caller] is the party whose offer created the call.
+typedef CodecPolicy = List<AudioCodec>? Function(
+  String callId, {
+  required bool caller,
+});
 
 /// An rtpengine-compatible media relay running inside the PBX process
 /// (decision D-002): [RtpengineClient] and [MediaAnchor] talk to it
@@ -25,6 +33,15 @@ import 'sdp.dart';
 /// call); `POST /calls/{id}/legs/{tag}/block|unblock/media`. DTMF
 /// control, recording, ICE, DTLS and profile changes get 501.
 ///
+/// **Codecs.** With a [codecPolicy], each party gets only the codecs it
+/// allows. The engine negotiates the first audio stream per leg: the
+/// offer to the callee lists the callee's allowed codecs, the caller's own
+/// first. If the callee picks one the caller offered, media is relayed
+/// unchanged as before; otherwise the caller is answered with its own
+/// first codec and an [RtpTranscoder] translates each direction (G.711
+/// µ-law / A-law, G.722; DTMF payload types mapped). SRTP streams
+/// (`a=crypto`) are never transcoded: the keys are end to end.
+///
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
 /// [mediaTimeouts].
@@ -35,6 +52,7 @@ final class InProcessMediaEngine implements RtpengineTransport {
     this.mediaTimeout = const Duration(seconds: 60),
     Duration checkInterval = const Duration(seconds: 5),
     DateTime Function()? clock,
+    this.codecPolicy,
   }) : _clock = clock ?? DateTime.now {
     _timer = Timer.periodic(checkInterval, (_) => checkTimeouts());
   }
@@ -44,6 +62,7 @@ final class InProcessMediaEngine implements RtpengineTransport {
   /// The address put into rewritten SDP: where parties send media.
   final InternetAddress advertisedAddress;
   final Duration mediaTimeout;
+  final CodecPolicy? codecPolicy;
   final DateTime Function() _clock;
   late final Timer _timer;
 
@@ -146,6 +165,7 @@ final class InProcessMediaEngine implements RtpengineTransport {
     if (op == 'offer') {
       call = _calls.putIfAbsent(callId, () => _Call(_clock()));
       sender = call.party(fromTag);
+      call.callerTag ??= fromTag;
       peer = call.otherThan(sender);
     } else {
       final existing = _calls[callId];
@@ -184,15 +204,148 @@ final class InProcessMediaEngine implements RtpengineTransport {
         ..answeredAt = _clock();
     }
 
+    var negotiated = sdp;
+    final audio = media.indexWhere((m) => m.kind == 'audio' && m.port != 0);
+    if (audio >= 0) {
+      negotiated = op == 'offer'
+          ? _negotiateOffer(callId, call, sender, peer, sdp, audio,
+              secure: media[audio].hasCrypto)
+          : _negotiateAnswer(call, sender, peer, sdp, audio);
+    }
+
     return _json({
       'sdp': rewriteSdp(
-        sdp,
+        negotiated,
         address: advertisedAddress,
         ports: ports,
         replaceOrigin: flags['replaceOrigin'] != false,
       ),
     });
   }
+
+  /// The offer [sender] makes to [peer], limited to [peer]'s codecs.
+  String _negotiateOffer(
+    String callId,
+    _Call call,
+    _Party sender,
+    _Party peer,
+    String sdp,
+    int audio, {
+    required bool secure,
+  }) {
+    if (sender.codec != null) return _toEstablished(sdp, audio, peer);
+    final policy = codecPolicy;
+    if (policy == null) return sdp;
+    final mine = policy(callId, caller: sender.tag == call.callerTag);
+    final theirs = policy(callId, caller: peer.tag == call.callerTag);
+    if (mine == null && theirs == null) return sdp;
+
+    final formats = sdpFormats(sdp, audio);
+    final offered = <AudioCodec>{
+      for (final pt in formats.payloadTypes)
+        if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?)
+          if (mine == null || mine.contains(c)) c,
+    }.toList();
+    if (offered.isEmpty) return sdp;
+    final toPeer = theirs == null
+        ? offered
+        : [
+            ...theirs.where(offered.contains),
+            if (!secure) ...theirs.where((c) => !offered.contains(c)),
+          ];
+    if (toPeer.isEmpty) return sdp;
+    final te = formats.telephoneEvent;
+    call.pendingOffer = (sender, offered, te);
+    return setSdpFormats(
+      sdp,
+      audio,
+      payloadTypes: [for (final c in toPeer) c.payloadType, if (te != null) te],
+      add: [
+        for (final c in toPeer)
+          if (!formats.payloadTypes.contains(c.payloadType))
+            'a=rtpmap:${c.payloadType} ${c.rtpmap}',
+      ],
+    );
+  }
+
+  /// [sender]'s answer to [peer]'s offer: pass-through if they share a
+  /// codec, else translated.
+  String _negotiateAnswer(
+    _Call call,
+    _Party sender,
+    _Party peer,
+    String sdp,
+    int audio,
+  ) {
+    if (sender.codec != null) return _toEstablished(sdp, audio, peer);
+    final pending = call.pendingOffer;
+    if (pending == null || pending.$1 != peer) return sdp;
+    call.pendingOffer = null;
+    final (_, offered, offeredTe) = pending;
+    final formats = sdpFormats(sdp, audio);
+    final picked = [
+      for (final pt in formats.payloadTypes)
+        if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?) c,
+    ].firstOrNull;
+    if (picked == null) return sdp;
+    final answeredTe = formats.telephoneEvent;
+    final dtmf = offeredTe != null && answeredTe != null;
+    sender
+      ..codec = picked
+      ..telephoneEvent = dtmf ? answeredTe : null;
+    if (offered.contains(picked)) {
+      peer
+        ..codec = picked
+        ..telephoneEvent = dtmf ? offeredTe : null;
+      return sdp;
+    }
+
+    final mine = offered.first;
+    peer
+      ..codec = mine
+      ..telephoneEvent = dtmf ? offeredTe : null;
+    final fromPeer = peer.legs[audio]!;
+    final fromSender = sender.legs[audio]!;
+    fromPeer.rtpTransform = RtpTranscoder(
+      from: mine,
+      to: picked,
+      fromTelephoneEvent: peer.telephoneEvent,
+      toTelephoneEvent: sender.telephoneEvent,
+    ).translate;
+    fromSender.rtpTransform = RtpTranscoder(
+      from: picked,
+      to: mine,
+      fromTelephoneEvent: sender.telephoneEvent,
+      toTelephoneEvent: peer.telephoneEvent,
+    ).translate;
+    call.transcoding = true;
+    return _toEstablished(sdp, audio, peer);
+  }
+
+  /// Rewrites [sdp]'s audio formats to what [to] uses on its leg, once
+  /// the call is translated (re-INVITEs, the translated answer).
+  String _toEstablished(String sdp, int audio, _Party to) {
+    final codec = to.codec;
+    if (codec == null || !_callOf(to).transcoding) return sdp;
+    final te = to.telephoneEvent;
+    final formats = sdpFormats(sdp, audio);
+    return setSdpFormats(
+      sdp,
+      audio,
+      payloadTypes: [codec.payloadType, if (te != null) te],
+      add: [
+        if (formats.rtpmap[codec.payloadType] != codec.rtpmap)
+          'a=rtpmap:${codec.payloadType} ${codec.rtpmap}',
+        if (te != null && !formats.payloadTypes.contains(te)) ...[
+          'a=rtpmap:$te telephone-event/8000',
+          'a=fmtp:$te 0-15',
+        ],
+      ],
+    );
+  }
+
+  _Call _callOf(_Party party) =>
+      _calls.values.firstWhere((c) => c.parties.containsValue(party));
 
   /// Reports answered, un-held calls without media for [mediaTimeout].
   /// Runs periodically; public for tests.
@@ -238,6 +391,16 @@ final class _Call {
 
   /// The side an offer is heading to, before its answer names it.
   _Party? pending;
+
+  /// Tag of the party whose offer created the call.
+  String? callerTag;
+
+  /// The initial offer while codecs are negotiated: who offered, the
+  /// codecs it may use (its preference order), its telephone-event PT.
+  (_Party, List<AudioCodec>, int?)? pendingOffer;
+
+  /// The parties use different codecs and the engine translates.
+  bool transcoding = false;
   bool answered = false;
   DateTime? answeredAt;
   bool timedOut = false;
@@ -305,6 +468,11 @@ final class _Party {
   bool held = false;
   bool srtp = false;
 
+  /// The codec and telephone-event PT this party's leg uses, once
+  /// negotiated through a [CodecPolicy].
+  AudioCodec? codec;
+  int? telephoneEvent;
+
   Future<RelayLeg> leg(
     int index,
     RtpPortPool pool,
@@ -337,6 +505,7 @@ final class _Party {
       if (first != null) 'peerRtcpPort': first.rtcpPort,
       if (last != null) 'lastPacketAt': last.toUtc().toIso8601String(),
       'srtp': srtp,
+      if (codec != null) 'codec': codec!.encodingName,
     };
   }
 }

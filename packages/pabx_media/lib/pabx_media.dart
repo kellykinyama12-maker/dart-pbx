@@ -1,5 +1,8 @@
-/// Media graph for dart_pabx: jitter buffer, PLC, transcoding, RFC 4733 DTMF, mixer, player and recorder nodes.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Media processing for dart_pabx. So far: the codecs the PBX can
+/// translate (G.711 µ-law/A-law, G.722), an 8/16 kHz resampler, and an
+/// RTP translator that converts one stream between them.
 library;
+
+export 'src/codec.dart';
+export 'src/resample.dart';
+export 'src/transcoder.dart';

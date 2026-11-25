@@ -66,6 +66,10 @@ extensions:
     #   unreachable: '0977123456' # no device registered
     # dnd: false
     # callWaiting: true
+    # Codecs this extension's phones may use (pcmu, pcma, g722), preferred
+    # first. With media: inprocess the PBX translates between callers that
+    # share no codec (never for SRTP calls, whose keys are end to end).
+    # codecs: [g722, pcmu]
   - number: '101'
     sipUser: bob
     password: change-me-101

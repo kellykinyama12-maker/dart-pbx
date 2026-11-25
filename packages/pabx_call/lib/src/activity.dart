@@ -15,8 +15,19 @@ final class ExtensionActivity {
     String callId, {
     ExtensionNumber? caller,
     Map<B2buaRoute, ExtensionNumber> targets = const {},
+    List<String>? callerCodecs,
+    List<String>? calleeCodecs,
   }) {
-    _calls[callId] = _Call(caller, Map.of(targets));
+    _calls[callId] = _Call(caller, Map.of(targets))
+      ..callerCodecs = callerCodecs
+      ..calleeCodecs = calleeCodecs;
+  }
+
+  /// The codecs the caller's or the callee's side of [callId] may use
+  /// ([Extension.codecs]); `null` for no restriction.
+  List<String>? codecsFor(String callId, {required bool caller}) {
+    final call = _calls[callId];
+    return caller ? call?.callerCodecs : call?.calleeCodecs;
   }
 
   /// Records the answer; returns the extension that answered, if any.
@@ -44,4 +55,6 @@ final class _Call {
   final Map<B2buaRoute, ExtensionNumber> targets;
   bool answered = false;
   ExtensionNumber? answeredBy;
+  List<String>? callerCodecs;
+  List<String>? calleeCodecs;
 }

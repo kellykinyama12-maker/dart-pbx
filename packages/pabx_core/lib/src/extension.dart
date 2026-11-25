@@ -16,6 +16,9 @@ enum SrtpPolicy {
   required,
 }
 
+/// Codec names an extension can list in [Extension.codecs].
+const supportedCodecs = ['pcmu', 'pcma', 'g722'];
+
 /// Where an extension's calls go instead of (or after) ringing it.
 /// Targets are dial strings, routed as if the extension dialled them.
 final class CallForwarding {
@@ -96,7 +99,10 @@ final class Extension {
     CallForwarding? forward,
     this.dnd = false,
     this.callWaiting = true,
+    List<String>? codecs,
   })  : forward = forward ?? CallForwarding.none,
+        codecs =
+            codecs == null ? null : List.unmodifiable(_checkCodecs(codecs)),
         ha1 = _checkHa1(ha1) {
     if (maxDevices < 1) {
       throw ArgumentError.value(maxDevices, 'maxDevices', 'must be >= 1');
@@ -118,6 +124,13 @@ final class Extension {
         },
         dnd: readBool(json, 'dnd', fallback: false),
         callWaiting: readBool(json, 'callWaiting', fallback: true),
+        codecs: switch (json['codecs']) {
+          null => null,
+          final List<Object?> l when l.every((c) => c is String) =>
+            l.cast<String>(),
+          _ =>
+            throw const FormatException('"codecs": expected a list of names'),
+        },
       );
 
   final ExtensionNumber number;
@@ -143,6 +156,23 @@ final class Extension {
 
   /// Whether a second call rings while the extension is in a call.
   final bool callWaiting;
+
+  /// Codecs this extension's phones may use, in preference order (from
+  /// [supportedCodecs]); `null` for whatever they offer. With
+  /// `media: inprocess` the PBX translates when the other party has no
+  /// codec in common.
+  final List<String>? codecs;
+
+  static List<String> _checkCodecs(List<String> codecs) {
+    if (codecs.isEmpty) throw const FormatException('codecs: empty list');
+    for (final c in codecs) {
+      if (!supportedCodecs.contains(c)) {
+        throw FormatException(
+            'codecs: unknown codec (${supportedCodecs.join(', ')})', c);
+      }
+    }
+    return codecs;
+  }
 
   static SrtpPolicy _readSrtp(Map<String, Object?> json) {
     final name = readOptionalString(json, 'srtp');
@@ -172,6 +202,7 @@ final class Extension {
     CallForwarding? forward,
     bool? dnd,
     bool? callWaiting,
+    List<String>? codecs,
   }) =>
       Extension(
         number: number,
@@ -184,6 +215,7 @@ final class Extension {
         forward: forward ?? this.forward,
         dnd: dnd ?? this.dnd,
         callWaiting: callWaiting ?? this.callWaiting,
+        codecs: codecs ?? this.codecs,
       );
 
   Map<String, Object?> toJson() => {
@@ -197,6 +229,7 @@ final class Extension {
         if (!forward.isEmpty) 'forward': forward.toJson(),
         if (dnd) 'dnd': true,
         if (!callWaiting) 'callWaiting': false,
+        if (codecs != null) 'codecs': codecs,
       };
 
   @override

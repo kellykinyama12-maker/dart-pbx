@@ -170,3 +170,91 @@ String rewriteSdp(
   endSection();
   return '${out.join('\r\n')}\r\n';
 }
+
+/// The payload formats of one `m=` section.
+final class SdpFormats {
+  const SdpFormats(this.payloadTypes, this.rtpmap);
+
+  /// In the `m=` line's (preference) order.
+  final List<int> payloadTypes;
+
+  /// `a=rtpmap` values by payload type, e.g. `{0: 'PCMU/8000'}`.
+  final Map<int, String> rtpmap;
+
+  /// The RFC 4733 `telephone-event` payload type, if offered.
+  int? get telephoneEvent => [
+        for (final pt in payloadTypes)
+          if (rtpmap[pt]?.toLowerCase().startsWith('telephone-event/') ?? false)
+            pt,
+      ].firstOrNull;
+}
+
+/// Formats of `m=` section [index] of [sdp].
+SdpFormats sdpFormats(String sdp, int index) {
+  var i = -1;
+  final pts = <int>[];
+  final rtpmap = <int, String>{};
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+      if (i == index) {
+        pts.addAll(
+          line.split(' ').skip(3).map(int.tryParse).whereType<int>(),
+        );
+      }
+    } else if (i == index && line.startsWith('a=rtpmap:')) {
+      final rest = line.substring(9);
+      final sp = rest.indexOf(' ');
+      final pt = sp < 0 ? null : int.tryParse(rest.substring(0, sp));
+      if (pt != null) rtpmap[pt] = rest.substring(sp + 1).trim();
+    }
+  }
+  return SdpFormats(pts, rtpmap);
+}
+
+/// Rewrites `m=` section [index] of [sdp] to offer exactly
+/// [payloadTypes]. `a=rtpmap` / `a=fmtp` lines of other payload types are
+/// removed; [add] supplies attribute lines (`a=rtpmap:...`) for payload
+/// types the section doesn't describe yet. They go before the section's
+/// first attribute, keeping RFC 4566 line order.
+String setSdpFormats(
+  String sdp,
+  int index, {
+  required List<int> payloadTypes,
+  List<String> add = const [],
+}) {
+  final keep = payloadTypes.toSet();
+  final out = <String>[];
+  var i = -1;
+  var pending = <String>[];
+  bool formatLineFor(String line, String prefix) {
+    if (!line.startsWith(prefix)) return false;
+    final rest = line.substring(prefix.length);
+    final pt = int.tryParse(rest.split(' ').first);
+    return pt != null && !keep.contains(pt);
+  }
+
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      out.addAll(pending);
+      pending = [];
+      i++;
+      if (i == index) {
+        out.add([...line.split(' ').take(3), ...payloadTypes].join(' '));
+        pending = [...add];
+        continue;
+      }
+    } else if (i == index) {
+      if (formatLineFor(line, 'a=rtpmap:') || formatLineFor(line, 'a=fmtp:')) {
+        continue;
+      }
+      if (line.startsWith('a=') && pending.isNotEmpty) {
+        out.addAll(pending);
+        pending = [];
+      }
+    }
+    out.add(line);
+  }
+  out.addAll(pending);
+  return '${out.join('\r\n')}\r\n';
+}

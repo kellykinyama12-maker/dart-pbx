@@ -169,6 +169,15 @@ final class CallRouter {
         FromTrunk() => null,
       },
       targets: targets,
+      callerCodecs: switch (callOrigin) {
+        FromExtension(:final extension) => extension.codecs,
+        FromTrunk() => null,
+      },
+      // The dialled extension's list, also for its forward targets.
+      calleeCodecs: switch (decision) {
+        ToExtension(:final extension) => extension.codecs,
+        _ => null,
+      },
     );
     return result;
   }

@@ -88,6 +88,11 @@ final class RelayLeg {
   /// Drop media from the party instead of forwarding it.
   bool blocked = false;
 
+  /// Applied to RTP from the party before it is forwarded (e.g. codec
+  /// translation); returning `null` drops the packet. RTCP is never
+  /// transformed.
+  Uint8List? Function(Uint8List packet)? rtpTransform;
+
   MediaTarget? _target;
   bool _rtpLatched = false;
   bool _rtcpLatched = false;
@@ -138,9 +143,21 @@ final class RelayLeg {
     }
     _latch(dg, rtcp: rtcp);
     final p = peer;
-    if (blocked || p == null || !p._send(dg.data, rtcp: rtcp)) {
+    if (blocked || p == null) {
       counters.packetsDropped++;
+      return;
     }
+    var data = dg.data;
+    final transform = rtcp ? null : rtpTransform;
+    if (transform != null) {
+      final out = transform(data);
+      if (out == null) {
+        counters.packetsDropped++;
+        return;
+      }
+      data = out;
+    }
+    if (!p._send(data, rtcp: rtcp)) counters.packetsDropped++;
   }
 
   void _latch(Datagram dg, {required bool rtcp}) {

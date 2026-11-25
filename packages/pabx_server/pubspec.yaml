@@ -20,6 +20,8 @@ dependencies:
     path: ../pabx_core
   pabx_dialplan:
     path: ../pabx_dialplan
+  pabx_media:
+    path: ../pabx_media
   pabx_media_engine:
     path: ../pabx_media_engine
   pabx_presence:
