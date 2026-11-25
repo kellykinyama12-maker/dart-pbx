@@ -16,6 +16,13 @@ flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=TALK_SECONDS=20 \
   --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss \
   --dart-define=SRTP=required
+
+# Media through the PBX's own relay; HOLD=true also checks hold/resume.
+flutter test integration_test/audio_call_test.dart -d windows \
+  --dart-define=MEDIA=inprocess --dart-define=HOLD=true
+
+# Every suite with the PBX relaying media (PowerShell: $env:PBX_MEDIA=...)
+PBX_MEDIA=inprocess flutter test
 ```
 
 - **Separate package.** `flutter_sip_ua` depends on Flutter plugins

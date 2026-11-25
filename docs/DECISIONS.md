@@ -165,3 +165,33 @@ and real audio over TLS↔WSS and TCP↔WS on Windows.
 - The reference client flutter_sip_ua got SDES (`SrtpMode` off /
   optional / required), so both the phone and PBX sides of the policy
   are tested automatically (`interop/flutter_sip_ua/test/srtp_interop_test.dart`).
+
+## D-011 In-process media relay
+
+**Status:** accepted (P2)
+
+`media: inprocess` anchors call media in the PBX process with
+`pabx_media_engine.InProcessMediaEngine`, which implements
+`RtpengineTransport` (D-002). `MediaAnchor` and `RtpengineClient` drive
+it exactly as they drive an external rtpengine.
+
+- **Sender model.** Every request carries the SDP of the party that
+  sent it: `offer` the `fromTag`'s, `answer` the `toTag`'s. The engine
+  points that party's legs at its SDP and returns the SDP rewritten to
+  the legs facing the other party. This requires the B2BUA to label
+  each body with the leg that sent it, including re-INVITE answers
+  (U-029).
+- **One leg per party per `m=` line.** An RTP/RTCP port pair facing
+  each party, from `rtpPorts`. Ports stay the same for the call, so
+  re-INVITEs (hold) change nothing on the wire.
+- **Opaque relay.** Datagrams are forwarded unchanged. No transcoding,
+  and SDES-SRTP keys stay end to end (the PBX can't read the media).
+  Terminating media (recording, IVR, transcoding, SRTP↔RTP) is P4.
+- **Symmetric RTP.** The first packet's source after each SDP update
+  becomes the target, so phones behind NAT work. Before that packet,
+  anyone who can reach the port could claim the stream (same as
+  rtpengine's default); strict-source mode is a later option.
+- **Media timeout.** An answered, un-held call with no packets for
+  `mediaTimeoutSeconds` is hung up with `B2bua.hangup` (U-030).
+- The SDP must name an IP the phones can reach: `advertiseAddress`, or
+  the bind address when it is one.

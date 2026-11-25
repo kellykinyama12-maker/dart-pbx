@@ -7,6 +7,7 @@
 | [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip` / `dart-webrtc` for dart_pabx, with API notes |
 | [phases/P0.md](phases/P0.md) | P0 Workspace foundations: plan, log, verification |
 | [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: work plan and log |
+| [phases/P2.md](phases/P2.md) | P2 In-process media engine: plan, log, benchmarks |
 | [interop/p1-softphones.md](interop/p1-softphones.md) | P1 exit check; checks 1–11 automated with flutter_sip_ua |
 
 ## How we work

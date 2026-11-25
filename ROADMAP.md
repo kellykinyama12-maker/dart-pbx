@@ -135,16 +135,29 @@ Detailed plan: [docs/phases/P1.md](docs/phases/P1.md).
 other with audio. Outbound and inbound calls work through one SIP trunk.
 Testkit scenario covers busy, no answer and cancel.
 
-### P2 — In-process media engine (plain RTP) ⬜
+### P2 — In-process media engine (plain RTP) 🟨
 
-- `pabx_rtp`: UDP port pool, RTP/RTCP session, symmetric RTP latching,
-  SSRC/sequence/timestamp rewriting, RTCP SR/RR generation.
-- `pabx_media_engine`: `offer` / `answer` / `delete` / `query` over
-  `RtpengineTransport`; same-codec relay; media timeout detection.
-- Engine selection in config: `media.engine: inprocess | rtpengine`.
+Log: [docs/phases/P2.md](docs/phases/P2.md). Design: [D-011](docs/DECISIONS.md#d-011-in-process-media-relay).
 
-**Exit:** all P1 scenarios pass with rtpengine removed. 200 concurrent
-relayed G.711 calls on one core with <1 ms added latency (perf tag).
+- ✅ `pabx_rtp`: UDP port pool, relay legs, symmetric RTP latching.
+- ✅ `pabx_media_engine`: `offer` / `answer` / `delete` / `query` /
+  `stats` / block over `RtpengineTransport`; same-codec opaque relay
+  (end-to-end SRTP passes); media timeout detection and hang-up.
+- ✅ Engine selection in config: `media: direct | rtpengine | inprocess`.
+- ⬜ SSRC/sequence/timestamp rewriting when a party's media source
+  changes (transfer, re-INVITE to another device), and RTCP SR/RR
+  generation. Needed once the PBX terminates media (P4); the relay
+  passes RTCP end to end today.
+- ⬜ Latency target: relay workers on several isolates, or batched
+  `recvmmsg`/`sendmmsg` through FFI.
+
+**Exit:** all P1 scenarios pass with rtpengine removed — ✅ all 24
+flutter_sip_ua interop tests and the real-audio probes (UDP, TLS↔WSS
+with SRTP, hold/resume) pass with `media: inprocess`. 200 concurrent
+relayed G.711 calls on one core with <1 ms added latency (perf tag) —
+🟨 200 calls with 0 loss, but ~1.5–2 ms median added on Linux; a bare
+`dart:io` relay already adds ~1.0–1.2 ms, so this needs the latency item
+above.
 
 ### P3 — WebRTC endpoints ⬜
 
@@ -282,6 +295,8 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ✅ `b4f05ee` |
 | U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
 | U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ✅ `7848dd2` |
+| U-029 | `dart_sip` | `sip_b2bua`: a re-INVITE/UPDATE 2xx body was rewritten with the request's phase, so a media anchor took the answerer's address for the offerer and audio broke after hold; phases now name the sender | P2 | ✅ `92bd3bd` |
+| U-030 | `dart_sip` | `sip_b2bua`: `hangup(aCallId)` for answered calls (BYE both legs, `B2buaEndReason.terminated`), for media timeouts and admin hang-up | P2 | ✅ `02ce1b0` |
 
 ---
 
@@ -316,7 +331,8 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 | Risk | Mitigation |
 |---|---|
-| Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward |
+| Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward (`relay_perf_test.dart`) |
+| `dart:io` per-datagram cost (one event per packet; on Windows most back-to-back sends are refused) | Linux is the production platform; relay workers across isolates or FFI batch I/O for the P2 latency target |
 | Pure-Dart SRTP/DTLS throughput | Benchmark early in P2/P3; keep the rtpengine engine option as a fallback |
 | Transcoding CPU cost (Opus) | FFI Opus via `media-codecs`; avoid transcoding when codecs match |
 | `dart-webrtc` maturity (server-only DTLS, GCM-only SRTP) | Upstream items scheduled before the phases that need them |

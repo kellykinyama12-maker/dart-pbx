@@ -9,6 +9,8 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `02ce1b0` | U-030 | `sip_b2bua`: `hangup(aCallId)` sends BYE on both legs of an answered call; `activeCallIds`; `B2buaEndReason.terminated` |
+| `92bd3bd` | U-029 | `sip_b2bua`: re-INVITE/UPDATE 2xx bodies are rewritten with the phase of the leg that sent them; `sip_media` `BodyPhase` docs say phases name the sender |
 | `552f20a` | U-027 | `sip_b2bua`: random 16-character branch for every in-dialog request (was the clock's leading digits); unused `clock:` parameter removed |
 | `0f751a8` | U-021 | `sip_transport`: `MultiSipTransport` merges UDP/TCP/TLS/WS/WSS listeners, routes `send` by `destination.protocol`, and rewrites the top Via of outgoing requests to the listener used |
 | `1c631df` | U-018 | `sip_registrar`: `Binding.source`, the flow a REGISTER arrived on (`Registrar.handle(source:)`, `RegistrarRunner`, persisted by `JsonFileLocationService`) |
@@ -101,6 +103,20 @@ show:
   "short write" and dropped them, so a UAS's 487 right after its 200 to
   CANCEL could vanish. Datagrams now wait in a FIFO and go out on the
   next write event. The new burst test lost 6 of 20 without the fix.
+
+### Media engine fixes (U-029, U-030)
+
+- **Re-INVITE answer phase (U-029).** The B2BUA rewrote the 2xx answer
+  to A's hold re-INVITE with A's phase (`aReinviteToB`). `MediaAnchor`
+  turns that phase into an offer from the A leg, so an engine would
+  take B's address as A's target, and both parties' media would loop
+  to B after the first hold. Found while designing the in-process
+  engine (it relies on "the body's phase names its sender"). The
+  regression test fails without the fix; a Windows real-audio probe
+  through the engine now gets audio back in both directions after
+  hold/resume.
+- **`hangup` (U-030).** The B2BUA could only end unanswered calls
+  (`cancelPending`). The media timeout needs to end answered ones.
 
 ### All transports (U-018, U-021) and unique branches (U-027)
 
