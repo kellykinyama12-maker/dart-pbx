@@ -32,6 +32,7 @@ final class Softphone {
     required String domain,
     int? pbxPort,
     Uri? serverUri,
+    SrtpMode srtp = SrtpMode.off,
   }) async {
     _subs
       ..add(ua.callStream.listen((c) => calls[c.id] = c))
@@ -42,6 +43,7 @@ final class Softphone {
         password: password,
         domain: domain,
         serverUri: serverUri ?? Uri.parse('sip:127.0.0.1:$pbxPort'),
+        srtp: srtp,
       ),
     );
   }

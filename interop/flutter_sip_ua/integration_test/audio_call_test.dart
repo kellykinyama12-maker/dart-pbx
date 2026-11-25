@@ -10,7 +10,8 @@
 // (your microphone, looped back) plays on the speakers for the duration.
 //
 // Each phone's SIP transport (udp, tcp, tls, ws, wss) is chosen with
-// --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss.
+// --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss, and
+// SDES-SRTP for both with --dart-define=SRTP=required (or optional).
 import 'dart:io';
 
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
@@ -34,6 +35,10 @@ const _transports = {
   'alice': String.fromEnvironment('ALICE_TRANSPORT', defaultValue: 'udp'),
   'bob': String.fromEnvironment('BOB_TRANSPORT', defaultValue: 'udp'),
 };
+
+final _srtp = SrtpMode.values.byName(
+  const String.fromEnvironment('SRTP', defaultValue: 'off'),
+);
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -77,6 +82,7 @@ extensions:
       await p.start(
         domain: _domain,
         serverUri: pbx.serverUri(_transports[p.username]!),
+        srtp: _srtp,
       );
       addTearDown(p.stop);
       expect(await p.registered(), RegistrationState.registered);
@@ -87,12 +93,15 @@ extensions:
     await bob.ua.answer(inc.id);
     await alice.expectState(out, CallState.active);
     await pbx.waitForEvent('answered');
+    final secure = _srtp != SrtpMode.off;
+    expect(alice.calls[out.id]!.secure, secure, reason: 'alice SRTP');
+    expect(bob.calls[inc.id]!.secure, secure, reason: 'bob SRTP');
 
     await Future<void>.delayed(_talkTime);
 
     // ignore: avoid_print
     print('''
---- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call) ---
+--- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call, ${_transports['alice']} -> ${_transports['bob']}, SRTP ${_srtp.name}) ---
 alice heard: $aliceHears
 bob heard:   $bobHears
 alice RTP tap:

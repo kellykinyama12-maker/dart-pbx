@@ -48,6 +48,9 @@ extensions:
     sipUser: alice
     password: change-me-100
     displayName: Alice
+    # SDES-SRTP policy: off, optional (default) or required. Keys travel in
+    # the SDP, so pair 'required' with TLS or WSS listeners.
+    # srtp: required
   - number: '101'
     sipUser: bob
     password: change-me-101

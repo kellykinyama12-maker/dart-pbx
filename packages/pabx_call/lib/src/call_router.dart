@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:pabx_core/pabx_core.dart';
@@ -58,6 +59,10 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 /// WebSocket clients. Bindings without a source fall back to their Contact
 /// URI. Destinations whose transport the PBX does not listen on
 /// ([transports]) are skipped; a trunk on such a transport gets 503.
+/// Each extension's [SrtpPolicy] is checked against the SDP offer: a
+/// `required` caller or callee needs `a=crypto` in it, and an `off`
+/// callee can't take an `RTP/SAVP` offer. Both get 488.
+///
 /// Publishes [CallStarted] for every INVITE that is routed.
 final class CallRouter {
   CallRouter({
@@ -113,10 +118,16 @@ final class CallRouter {
         to: dialled,
       ),
     );
+    final offer = _SrtpOffer.of(req);
+    if (callOrigin case FromExtension(:final extension)
+        when extension.srtp == SrtpPolicy.required && !offer.hasCrypto) {
+      return _notAcceptable;
+    }
     return switch (decision) {
       Reject(:final status, :final reason) => B2buaReject(status, reason),
-      ToExtension(:final extension) =>
-        _toExtension(extension, _callerIdentity(callOrigin, from)),
+      ToExtension(:final extension) => offer.acceptableTo(extension)
+          ? _toExtension(extension, _callerIdentity(callOrigin, from))
+          : _notAcceptable,
       ToTrunk() => _toTrunk(decision, callOrigin),
     };
   }
@@ -262,6 +273,8 @@ final class CallRouter {
     );
   }
 
+  static const _notAcceptable = B2buaReject(488, 'Not Acceptable Here');
+
   static NameAddr _nameAddr(String? displayName, String uri) {
     final name = displayName?.replaceAll(RegExp(r'["\\\r\n]'), '').trim();
     return NameAddr.parse(
@@ -282,4 +295,41 @@ final class _Identified extends _Origin {
 final class _Rejected extends _Origin {
   const _Rejected(this.reject);
   final B2buaReject reject;
+}
+
+/// What an INVITE's SDP offer says about SRTP on its audio stream.
+final class _SrtpOffer {
+  const _SrtpOffer({required this.secureProfile, required this.hasCrypto});
+
+  factory _SrtpOffer.of(SipRequest req) {
+    var inAudio = false;
+    var secureProfile = false;
+    var hasCrypto = false;
+    for (final raw
+        in utf8.decode(req.bodyBytes(), allowMalformed: true).split('\n')) {
+      final line = raw.trim();
+      if (line.startsWith('m=')) {
+        inAudio = line.startsWith('m=audio ');
+        if (inAudio) {
+          final fields = line.split(RegExp(r'\s+'));
+          secureProfile = fields.length > 2 && fields[2].contains('SAVP');
+        }
+      } else if (inAudio && line.startsWith('a=crypto:')) {
+        hasCrypto = true;
+      }
+    }
+    return _SrtpOffer(secureProfile: secureProfile, hasCrypto: hasCrypto);
+  }
+
+  /// `RTP/SAVP` (or `SAVPF`): the offerer accepts SRTP only.
+  final bool secureProfile;
+
+  /// SDES keys (`a=crypto`) are offered.
+  final bool hasCrypto;
+
+  bool acceptableTo(Extension callee) => switch (callee.srtp) {
+        SrtpPolicy.off => !secureProfile,
+        SrtpPolicy.optional => true,
+        SrtpPolicy.required => hasCrypto,
+      };
 }

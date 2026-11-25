@@ -66,9 +66,11 @@ void main() {
         displayName: 'Alice',
         maxDevices: 2,
         enabled: false,
+        srtp: SrtpPolicy.required,
       );
       final copy = Extension.fromJson(ext.toJson());
       expect(copy.toJson(), ext.toJson());
+      expect(copy.srtp, SrtpPolicy.required);
     });
 
     test('applies defaults for optional JSON fields', () {
@@ -78,6 +80,17 @@ void main() {
       expect(ext.maxDevices, 3);
       expect(ext.enabled, isTrue);
       expect(ext.displayName, isNull);
+      expect(ext.srtp, SrtpPolicy.optional);
+      expect(ext.toJson(), isNot(contains('srtp')));
+    });
+
+    test('rejects an unknown SRTP policy', () {
+      expect(
+        () => Extension.fromJson(
+          {'number': '100', 'sipUser': 'a', 'ha1': _ha1, 'srtp': 'maybe'},
+        ),
+        throwsFormatException,
+      );
     });
 
     test('rejects a malformed HA1 and a zero device limit', () {

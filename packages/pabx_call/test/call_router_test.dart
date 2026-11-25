@@ -36,6 +36,7 @@ InboundSipMessage _invite({
   String fromHost = _domain,
   Endpoint? source,
   String? proxyAuthorization,
+  String sdp = '',
 }) {
   final wire = StringBuffer()
     ..write('INVITE sip:$to@$_domain SIP/2.0\r\n')
@@ -48,7 +49,8 @@ InboundSipMessage _invite({
   if (proxyAuthorization != null) {
     wire.write('Proxy-Authorization: $proxyAuthorization\r\n');
   }
-  wire.write('Content-Length: 0\r\n\r\n');
+  if (sdp.isNotEmpty) wire.write('Content-Type: application/sdp\r\n');
+  wire.write('Content-Length: ${utf8.encode(sdp).length}\r\n\r\n$sdp');
   return InboundSipMessage(
     message: const SipParser().parse(
       Uint8List.fromList(utf8.encode(wire.toString())),
@@ -176,6 +178,7 @@ void main() {
     String to, {
     String user = 'alice',
     String? authUser,
+    String sdp = '',
   }) async {
     final first = await router.route(_invite(to: to, fromUser: user));
     final challenge = AuthHeader.parse(
@@ -190,7 +193,12 @@ void main() {
       password: 'pw-$username',
     );
     return router.route(
-      _invite(to: to, fromUser: user, proxyAuthorization: '$credentials'),
+      _invite(
+        to: to,
+        fromUser: user,
+        proxyAuthorization: '$credentials',
+        sdp: sdp,
+      ),
     );
   }
 
@@ -314,6 +322,60 @@ void main() {
       final started = events.whereType<CallStarted>().single;
       expect(started.callId, 'call-1');
       expect(started.to, '555');
+    });
+  });
+
+  group('SRTP policy', () {
+    String offer(String profile, {bool crypto = false}) => 'v=0\r\n'
+        'o=a 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n'
+        'm=audio 4000 $profile 0\r\n'
+        '${crypto ? 'a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:'
+            'WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz\r\n' : ''}';
+    final plain = offer('RTP/AVP');
+    final optional = offer('RTP/AVP', crypto: true);
+    final secure = offer('RTP/SAVP', crypto: true);
+
+    Future<void> policy(String number, SrtpPolicy srtp) async {
+      final ext = (await store.extensions.byNumber(ExtensionNumber(number)))!;
+      await store.extensions.put(ext.copyWith(srtp: srtp));
+    }
+
+    setUp(() => bind('bob', 'sip:bob@10.0.0.20:5062'));
+
+    for (final (callee, sdp, routed) in [
+      (SrtpPolicy.required, plain, false),
+      (SrtpPolicy.required, optional, true),
+      (SrtpPolicy.required, secure, true),
+      (SrtpPolicy.off, secure, false),
+      (SrtpPolicy.off, optional, true),
+      (SrtpPolicy.optional, secure, true),
+      (SrtpPolicy.optional, plain, true),
+    ]) {
+      final kind =
+          sdp == plain ? 'plain' : (sdp == secure ? 'SAVP' : 'AVP+crypto');
+      test(
+          'a ${callee.name} callee ${routed ? 'takes' : 'refuses'} a $kind offer',
+          () async {
+        await policy('101', callee);
+
+        final result = await routeAs('101', sdp: sdp);
+
+        if (routed) {
+          expect(result, isA<B2buaRoute>());
+        } else {
+          expect((result! as B2buaReject).statusCode, 488);
+        }
+      });
+    }
+
+    test('a required caller must offer SRTP', () async {
+      await policy('100', SrtpPolicy.required);
+
+      expect(
+          ((await routeAs('101', sdp: plain))! as B2buaReject).statusCode, 488);
+      expect(await routeAs('101', sdp: optional), isA<B2buaRoute>());
+      expect(events.whereType<CallStarted>(), hasLength(2),
+          reason: 'refused calls are still reported');
     });
   });
 

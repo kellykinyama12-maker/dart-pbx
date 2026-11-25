@@ -26,6 +26,7 @@ import 'package:yaml/yaml.dart';
 /// extensions:
 ///   - {number: '100', sipUser: alice, ha1: <32 hex>, displayName: Alice}
 ///   - {number: '101', sipUser: bob, password: secret}   # warns
+///   - {number: '102', sipUser: carol, ha1: <32 hex>, srtp: required}
 /// trunks:
 ///   - {id: carrier, host: 203.0.113.5, callerId: '+260211000000'}
 /// inboundRoutes:

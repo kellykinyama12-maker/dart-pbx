@@ -1,5 +1,5 @@
 name: pabx_interop_flutter_sip_ua
-description: 'Interop harness: drives flutter_sip_ua SipUserAgent instances against a real pabx_server over UDP.'
+description: 'Interop harness: drives flutter_sip_ua SipUserAgent instances against a real pabx_server on every SIP transport, with RTP and SDES-SRTP.'
 version: 0.0.1
 publish_to: none
 
