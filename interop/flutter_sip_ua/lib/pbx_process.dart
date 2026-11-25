@@ -65,14 +65,19 @@ final class PbxProcess {
   /// Start the server with [configBody] appended to a generated `pbx:`
   /// section (domain, loopback bind, a free port per transport in
   /// [transports]). TLS and WSS use the self-signed test certificate in
-  /// pabx_server's test fixtures. [workspace] is the dart_pabx root.
+  /// pabx_server's test fixtures. [media] is `direct` or `inprocess`
+  /// (the PBX relays RTP); it defaults to `PBX_MEDIA` from the environment,
+  /// so `PBX_MEDIA=inprocess flutter test` runs every suite through the
+  /// PBX's media engine. [workspace] is the dart_pabx root.
   static Future<PbxProcess> start({
     required String workspace,
     required String domain,
     required String configBody,
     int ringTimeoutSeconds = 30,
     Set<String> transports = const {'udp'},
+    String? media,
   }) async {
+    media ??= Platform.environment['PBX_MEDIA'] ?? 'direct';
     final probe = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = probe.port;
     probe.close();
@@ -104,6 +109,7 @@ pbx:
   listeners:
 $listeners
   ringTimeoutSeconds: $ringTimeoutSeconds
+  media: $media
 $configBody
 ''');
     final process = await Process.start(

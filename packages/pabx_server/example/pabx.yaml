@@ -21,6 +21,10 @@ pbx:
   # bindAddress is 0.0.0.0, because it goes into Contact headers.
   advertiseAddress: 192.168.1.10
   media: direct          # phones send RTP to each other (LAN only)
+  # media: inprocess     # the PBX relays RTP itself (NAT-safe, no rtpengine);
+  #                      # SDP points phones at advertiseAddress
+  # rtpPorts: 10000-20000
+  # mediaTimeoutSeconds: 60   # hang up answered calls whose media stopped
   # media: rtpengine
   # rtpengineUrl: http://127.0.0.1:2223
   ringTimeoutSeconds: 30

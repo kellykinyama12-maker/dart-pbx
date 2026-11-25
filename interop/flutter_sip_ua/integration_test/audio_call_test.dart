@@ -12,6 +12,9 @@
 // Each phone's SIP transport (udp, tcp, tls, ws, wss) is chosen with
 // --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss, and
 // SDES-SRTP for both with --dart-define=SRTP=required (or optional).
+// --dart-define=MEDIA=inprocess relays the audio through the PBX's own
+// media engine instead of phone to phone. --dart-define=HOLD=true puts the
+// call on hold and back, then checks audio flows again both ways.
 import 'dart:io';
 
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
@@ -40,6 +43,9 @@ final _srtp = SrtpMode.values.byName(
   const String.fromEnvironment('SRTP', defaultValue: 'off'),
 );
 
+const _media = String.fromEnvironment('MEDIA', defaultValue: 'direct');
+const _hold = bool.fromEnvironment('HOLD');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -55,6 +61,7 @@ void main() {
       workspace: workspace,
       domain: _domain,
       transports: _transports.values.toSet(),
+      media: _media,
       configBody: '''
 extensions:
   - {number: '100', sipUser: alice, password: pw-alice}
@@ -99,9 +106,34 @@ extensions:
 
     await Future<void>.delayed(_talkTime);
 
+    if (_hold) {
+      for (final held in [true, false]) {
+        expect(alice.ua.setHold(out.id, held), held);
+        await bob.waitFor(
+          () => bob.calls[inc.id]!.held == held,
+          timeout: const Duration(seconds: 5),
+          what: 'bob to see hold=$held',
+        );
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      final (aliceBefore, bobBefore) = (aliceHears.frames, bobHears.frames);
+      await Future<void>.delayed(_talkTime);
+      final minAfter = _talkTime.inSeconds * 50 * 3 ~/ 4;
+      expect(
+        aliceHears.frames - aliceBefore,
+        greaterThan(minAfter),
+        reason: 'bob -> alice after resume',
+      );
+      expect(
+        bobHears.frames - bobBefore,
+        greaterThan(minAfter),
+        reason: 'alice -> bob after resume',
+      );
+    }
+
     // ignore: avoid_print
     print('''
---- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call, ${_transports['alice']} -> ${_transports['bob']}, SRTP ${_srtp.name}) ---
+--- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call, ${_transports['alice']} -> ${_transports['bob']}, SRTP ${_srtp.name}, media $_media) ---
 alice heard: $aliceHears
 bob heard:   $bobHears
 alice RTP tap:
@@ -113,6 +145,22 @@ bob RTP tap:
     alice.ua.hangup(out.id);
     await bob.expectState(inc, CallState.ended);
     await pbx.waitForEvent('ended: answered');
+
+    if (_media == 'inprocess') {
+      // The PBX relayed the audio: each side sent it most of the packets.
+      final stats = await pbx.waitForLine((l) => l.contains(' media call '));
+      // ignore: avoid_print
+      print(stats);
+      final minPackets = _talkTime.inSeconds * 50 * 3 ~/ 4;
+      for (final tag in ['a-leg', 'b-leg']) {
+        final m = RegExp(
+          '$tag in (\\d+) out (\\d+) dropped (\\d+)',
+        ).firstMatch(stats)!;
+        expect(int.parse(m[1]!), greaterThan(minPackets), reason: '$tag in');
+        expect(int.parse(m[2]!), greaterThan(minPackets), reason: '$tag out');
+      }
+      expect(pbx.output.where((l) => l.contains('no media')), isEmpty);
+    }
 
     final micErrors = [
       for (final t in taps.values) ...t.where((l) => l.contains('ERROR')),

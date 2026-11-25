@@ -7,6 +7,10 @@ enum MediaMode {
 
   /// Media is anchored in an external rtpengine (`rtpengineUrl`).
   rtpengine,
+
+  /// Media is relayed by the PBX process itself (`pabx_media_engine`),
+  /// on UDP ports from `rtpPorts`.
+  inprocess,
 }
 
 /// SIP transports the PBX can listen on.
@@ -91,6 +95,9 @@ final class PabxConfig {
     this.rtpengineUrl,
     this.ringTimeout = const Duration(seconds: 30),
     List<SipListener>? listeners,
+    this.rtpPortMin = 10000,
+    this.rtpPortMax = 20000,
+    this.mediaTimeout = const Duration(seconds: 60),
   }) : listeners = List.unmodifiable(
           listeners ??
               [SipListener(transport: SipTransportKind.udp, port: sipPort)],
@@ -114,6 +121,14 @@ final class PabxConfig {
     if (ringTimeout <= Duration.zero) {
       throw ArgumentError.value(ringTimeout, 'ringTimeout', 'must be > 0');
     }
+    if (rtpPortMin < 1024 ||
+        rtpPortMax > 65535 ||
+        rtpPortMax - rtpPortMin < 3) {
+      throw ArgumentError('rtpPorts must be a range within 1024..65535');
+    }
+    if (mediaTimeout <= Duration.zero) {
+      throw ArgumentError.value(mediaTimeout, 'mediaTimeout', 'must be > 0');
+    }
   }
 
   factory PabxConfig.fromJson(Map<String, Object?> json) {
@@ -124,6 +139,7 @@ final class PabxConfig {
     );
     final url = readOptionalString(json, 'rtpengineUrl');
     final listeners = json['listeners'];
+    final (portMin, portMax) = _readPortRange(json['rtpPorts']);
     if (listeners != null &&
         (listeners is! List<Object?> ||
             listeners.any((l) => l is! Map<String, Object?>))) {
@@ -145,7 +161,24 @@ final class PabxConfig {
                   in (listeners as List<Object?>).cast<Map<String, Object?>>())
                 SipListener.fromJson(l),
             ],
+      rtpPortMin: portMin,
+      rtpPortMax: portMax,
+      mediaTimeout: Duration(
+        seconds: readInt(json, 'mediaTimeoutSeconds', fallback: 60),
+      ),
     );
+  }
+
+  /// `rtpPorts: 10000-20000`.
+  static (int, int) _readPortRange(Object? value) {
+    if (value == null) return (10000, 20000);
+    final m = value is String
+        ? RegExp(r'^\s*(\d+)\s*-\s*(\d+)\s*$').firstMatch(value)
+        : null;
+    if (m == null) {
+      throw const FormatException('"rtpPorts": expected "<min>-<max>"');
+    }
+    return (int.parse(m[1]!), int.parse(m[2]!));
   }
 
   /// SIP domain and digest realm, e.g. `pbx.example.com`.
@@ -163,6 +196,14 @@ final class PabxConfig {
   /// Default no-answer timeout for calls to extensions.
   final Duration ringTimeout;
 
+  /// UDP ports for `media: inprocess` relay legs (RTP even, RTCP + 1).
+  final int rtpPortMin;
+  final int rtpPortMax;
+
+  /// `media: inprocess` hangs up answered calls whose media stopped for
+  /// this long (calls on hold excepted).
+  final Duration mediaTimeout;
+
   static final _hostRe = RegExp(r'^[A-Za-z0-9]([A-Za-z0-9\-.]*[A-Za-z0-9])?$');
 
   Map<String, Object?> toJson() => {
@@ -173,5 +214,7 @@ final class PabxConfig {
         if (rtpengineUrl != null) 'rtpengineUrl': rtpengineUrl.toString(),
         'ringTimeoutSeconds': ringTimeout.inSeconds,
         'listeners': [for (final l in listeners) l.toJson()],
+        'rtpPorts': '$rtpPortMin-$rtpPortMax',
+        'mediaTimeoutSeconds': mediaTimeout.inSeconds,
       };
 }

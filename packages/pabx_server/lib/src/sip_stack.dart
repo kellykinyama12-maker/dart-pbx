@@ -152,7 +152,8 @@ final class PabxSipStack {
   static CallDisposition dispositionFor(B2buaCallEnded event) =>
       switch (event.reason) {
         B2buaEndReason.callerHangup ||
-        B2buaEndReason.calleeHangup =>
+        B2buaEndReason.calleeHangup ||
+        B2buaEndReason.terminated =>
           CallDisposition.answered,
         B2buaEndReason.cancelled => CallDisposition.cancelled,
         B2buaEndReason.noAnswer => CallDisposition.noAnswer,

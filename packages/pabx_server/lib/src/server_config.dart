@@ -14,7 +14,9 @@ import 'package:yaml/yaml.dart';
 ///     - {transport: udp, port: 5060}
 ///     - {transport: tls, port: 5061, certificate: pbx.pem, privateKey: pbx.key}
 ///   advertiseAddress: 192.0.2.10   # Contact host when binding 0.0.0.0
-///   media: direct                  # or rtpengine + rtpengineUrl
+///   media: direct                  # inprocess, or rtpengine + rtpengineUrl
+///   rtpPorts: 10000-20000          # media: inprocess relay ports
+///   mediaTimeoutSeconds: 60
 ///   ringTimeoutSeconds: 30
 /// store:
 ///   snapshot: data/pbx.json        # optional; persisted across restarts

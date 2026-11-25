@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_media/sip_media.dart';
@@ -41,6 +42,20 @@ Future<void> main(List<String> args) async {
   await snapshot?.save(store);
 
   final pbx = config.pbx;
+  InProcessMediaEngine? engine;
+  if (pbx.media == MediaMode.inprocess) {
+    try {
+      engine = inProcessMediaEngine(
+        pbx,
+        advertiseAddress: config.advertiseAddress,
+      );
+    } on FormatException catch (e) {
+      _log('error', '$configPath: ${e.message} (${e.source})');
+      exitCode = 2;
+      return;
+    }
+  }
+
   final MultiSipTransport transport;
   try {
     transport = await openSipTransports(
@@ -54,15 +69,17 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  MediaAnchor? anchor;
-  if (pbx.media == MediaMode.rtpengine) {
-    anchor = MediaAnchor(
-      client: RtpengineClient(
-        transport: HttpRtpengineTransport(baseUri: pbx.rtpengineUrl!),
-      ),
-      defaultFlags: sipPhoneFlags,
-    );
-  }
+  final RtpengineTransport? engineTransport = switch (pbx.media) {
+    MediaMode.direct => null,
+    MediaMode.rtpengine => HttpRtpengineTransport(baseUri: pbx.rtpengineUrl!),
+    MediaMode.inprocess => engine,
+  };
+  final mediaClient = engineTransport == null
+      ? null
+      : RtpengineClient(transport: engineTransport);
+  final anchor = mediaClient == null
+      ? null
+      : MediaAnchor(client: mediaClient, defaultFlags: sipPhoneFlags);
 
   final events = EventBus();
   final stack = PabxSipStack(
@@ -78,15 +95,15 @@ Future<void> main(List<String> args) async {
   events.events.listen((event) {
     _log('event', _describe(event));
     if (event is CallEnded && anchor != null) {
-      unawaited(
-        anchor.tearDown(event.callId).then(
-              (_) {},
-              onError: (Object e) => _log('error', 'media teardown: $e'),
-            ),
-      );
+      unawaited(_endMedia(mediaClient!, anchor, event.callId));
     }
   });
   await stack.start();
+  engine?.mediaTimeouts.listen((callId) {
+    _log('warn',
+        'call $callId: no media for ${pbx.mediaTimeout.inSeconds}s, hanging up');
+    unawaited(stack.b2bua.hangup(callId));
+  });
 
   // Registrar bindings expire lazily; sweeping publishes the expiries.
   final sweeper = Timer.periodic(
@@ -121,10 +138,39 @@ Future<void> main(List<String> args) async {
     await s.cancel();
   }
   await stack.stop();
+  await engine?.close();
   await transport.close();
   await snapshot?.save(store);
   await events.close();
   _log('info', 'stopped');
+}
+
+/// Logs the call's relay counters, then releases its media.
+Future<void> _endMedia(
+  RtpengineClient client,
+  MediaAnchor anchor,
+  String callId,
+) async {
+  try {
+    final legs = (await client.getCall(callId)).legStats;
+    _log(
+      'media',
+      'call $callId: ${[
+        for (final MapEntry(key: tag, value: s) in legs.entries)
+          '$tag in ${s.packetsIn} out ${s.packetsOut} '
+              'dropped ${s.packetsDropped}',
+      ].join('; ')}',
+    );
+  } on RtpengineException {
+    // Never anchored (rejected before an offer) or already deleted.
+  } on Object catch (e) {
+    _log('error', 'media stats: $e');
+  }
+  try {
+    await anchor.tearDown(callId);
+  } on Object catch (e) {
+    _log('error', 'media teardown: $e');
+  }
 }
 
 String? _option(List<String> args, String name) {

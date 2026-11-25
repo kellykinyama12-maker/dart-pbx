@@ -1,3 +1,8 @@
+import 'dart:io';
+
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_media_engine/pabx_media_engine.dart';
+import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
 import 'package:sip_media/sip_media.dart';
 
@@ -25,4 +30,34 @@ B2buaBodyRewriter anchorBodyRewriter(MediaAnchor anchor) {
         callId,
         BodyPhase.values.byName(phase.name),
       );
+}
+
+/// The in-process engine for `media: inprocess`, relaying on [pbx]'s
+/// `rtpPorts` at [pbx]'s bind address.
+///
+/// SDP tells phones to send media to [advertiseAddress], or to the bind
+/// address when that is a concrete IP. Throws [FormatException] when
+/// neither is a usable IP address.
+InProcessMediaEngine inProcessMediaEngine(
+  PabxConfig pbx, {
+  String? advertiseAddress,
+}) {
+  final host = advertiseAddress ?? pbx.bindAddress;
+  final address = InternetAddress.tryParse(host);
+  if (address == null || address.rawAddress.every((b) => b == 0)) {
+    throw FormatException(
+      'media: inprocess needs advertiseAddress to be the IP address '
+      'phones reach the PBX on',
+      host,
+    );
+  }
+  return InProcessMediaEngine(
+    pool: RtpPortPool(
+      bindAddress: InternetAddress(pbx.bindAddress),
+      minPort: pbx.rtpPortMin,
+      maxPort: pbx.rtpPortMax,
+    ),
+    advertisedAddress: address,
+    mediaTimeout: pbx.mediaTimeout,
+  );
 }

@@ -92,6 +92,29 @@ extensions:
     });
   });
 
+  test('the in-process engine needs a concrete media address', () async {
+    final wildcard = PabxConfig(domain: 'pbx.test', media: MediaMode.inprocess);
+    expect(() => inProcessMediaEngine(wildcard), throwsFormatException);
+    expect(
+      () => inProcessMediaEngine(wildcard, advertiseAddress: 'pbx.lan'),
+      throwsFormatException,
+      reason: 'SDP needs an IP, not a name',
+    );
+
+    final engine = inProcessMediaEngine(
+      PabxConfig(
+        domain: 'pbx.test',
+        media: MediaMode.inprocess,
+        rtpPortMin: 30000,
+        rtpPortMax: 30099,
+      ),
+      advertiseAddress: '192.0.2.10',
+    );
+    addTearDown(engine.close);
+    expect(engine.advertisedAddress.address, '192.0.2.10');
+    expect((engine.pool.minPort, engine.pool.maxPort), (30000, 30099));
+  });
+
   test('anchorBodyRewriter offers the caller leg and answers the callee leg',
       () async {
     final engine = FakeRtpengine();

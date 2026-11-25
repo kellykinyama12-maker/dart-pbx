@@ -24,6 +24,8 @@ dependencies:
     path: ../pabx_media_engine
   pabx_presence:
     path: ../pabx_presence
+  pabx_rtp:
+    path: ../pabx_rtp
   pabx_store:
     path: ../pabx_store
   path: ^1.9.0

@@ -178,6 +178,28 @@ void main() {
       expect(PabxConfig.fromJson(config.toJson()).toJson(), config.toJson());
     });
 
+    test('reads in-process media settings', () {
+      final config = PabxConfig.fromJson({
+        'domain': 'pbx.test',
+        'media': 'inprocess',
+        'rtpPorts': '30000 - 30999',
+        'mediaTimeoutSeconds': 90,
+      });
+
+      expect(config.media, MediaMode.inprocess);
+      expect((config.rtpPortMin, config.rtpPortMax), (30000, 30999));
+      expect(config.mediaTimeout, const Duration(seconds: 90));
+      expect(PabxConfig.fromJson(config.toJson()).toJson(), config.toJson());
+      expect(
+        () => PabxConfig.fromJson({'domain': 'pbx.test', 'rtpPorts': 30000}),
+        throwsFormatException,
+      );
+      expect(
+        () => PabxConfig(domain: 'pbx.test', rtpPortMin: 80),
+        throwsArgumentError,
+      );
+    });
+
     test('rtpengine media requires a URL', () {
       expect(
         () => PabxConfig(domain: 'pbx.example', media: MediaMode.rtpengine),
