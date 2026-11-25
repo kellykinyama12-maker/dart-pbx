@@ -27,6 +27,21 @@ dart run pabx_server:pabx_server --config pabx.yaml
 Point two softphones at the PBX (accounts `alice` / `bob` from the
 example) and dial `100` / `101`.
 
+### Linux server binary
+
+Dart cross-compiles, so a Linux x64 AOT binary can be built on any host
+(Windows included) and copied to the server. It has no runtime
+dependencies:
+
+```bash
+dart run tool/ci.dart --linux      # or just the server:
+dart compile exe --target-os=linux --target-arch=x64 \
+    packages/pabx_server/bin/pabx_server.dart -o build/linux/pabx_server
+scp build/linux/pabx_server pabx.yaml server:/opt/pabx/
+```n
+Linux is the production platform: `dart:io` UDP on Windows is several
+times slower for media relaying ([P2 benchmark](docs/phases/P2.md#benchmark-relay_perf_testdart-tag-perf)).
+
 ## Layout
 
 ```
@@ -67,6 +82,7 @@ dart run tool/ci.dart     # format check, analyze, unit tests (CI gate)
 dart run tool/ci.dart --all       # also loopback tests
 dart run tool/ci.dart --interop   # also real flutter_sip_ua phones vs the
                                   # real server (needs the Flutter SDK)
+dart run tool/ci.dart --linux     # also cross-compile Linux AOT binaries
 ```
 
 The reference SIP client is [`flutter_sip_ua`](../flutter_sip_ua). See

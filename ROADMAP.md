@@ -155,8 +155,8 @@ Log: [docs/phases/P2.md](docs/phases/P2.md). Design: [D-011](docs/DECISIONS.md#d
 flutter_sip_ua interop tests and the real-audio probes (UDP, TLS↔WSS
 with SRTP, hold/resume) pass with `media: inprocess`. 200 concurrent
 relayed G.711 calls on one core with <1 ms added latency (perf tag) —
-🟨 200 calls with 0 loss, but ~1.5–2 ms median added on Linux; a bare
-`dart:io` relay already adds ~1.0–1.2 ms, so this needs the latency item
+🟨 200 calls with 0 loss; the Linux AOT build adds ~1.2–1.4 ms median,
+exactly what a bare `dart:io` relay adds, so this needs the latency item
 above.
 
 ### P3 — WebRTC endpoints ⬜
