@@ -271,15 +271,17 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
 | U-016 | `dart_sip` | `sip_registrar`: digest username must own the AOR (security fix), plus an admission `policy` hook | P1 | ✅ `47259bd` |
 | U-017 | `dart_sip` | `sip_proxy.AuthRouter`: tie the digest username to the `From` identity (same class of gap as U-016; the PBX doesn't use the proxy) | P8 | ⬜ |
-| U-018 | `dart_sip` | `sip_registrar`: keep the REGISTER's source address (received/rport, or the connection for TCP/WS) in `Binding`, so calls reach devices behind NAT and WebRTC clients | P3 | ⬜ |
+| U-018 | `dart_sip` | `sip_registrar`: keep the REGISTER's source address (received/rport, or the connection for TCP/WS) in `Binding`, so calls reach devices behind NAT and WebRTC clients | P3 | ✅ `1c631df` |
 | U-019 | `dart_sip` | `sip_b2bua`: `callEvents` lifecycle stream (answered / ended with reason) | P1 | ✅ `5a5ac23` |
 | U-020 | `dart_sip` | `sip_b2bua`: answer 401/407 from a B-leg with per-route credentials (carriers that use digest auth) | P1 exit (credentialed trunks) | ⬜ |
-| U-021 | `dart_sip` | `sip_b2bua`: per-route B-leg transport, so TCP/TLS trunks and phones work next to UDP | P4 | ⬜ |
+| U-021 | `dart_sip` | Per-route B-leg transport, so TCP/TLS trunks and phones work next to UDP. Done in `sip_transport` as `MultiSipTransport` (sends on the listener for the destination's protocol) | P4 | ✅ `0f751a8` |
 | U-022 | `flutter_sip_ua` | CANCEL must not carry the provisional's To-tag (RFC 3261 §9.1); `stop()` crashed on a retransmitter firing after close | P1 | ✅ `1bcb9e2` |
 | U-023 | `dart_sip` | `sip_uas`: match CANCEL by transaction even with a To-tag (RFC 3261 §9.2) | P1 | ✅ `b8aa076` |
 | U-024 | `dart_sip` | `sip_transport`: UDP `send()` dropped datagrams when the socket returned 0 (frequent on Windows); now queued until writable | P1 | ✅ `fadaa23` |
 | U-025 | `flutter_sip_ua` | Same UDP send queue for the SIP transport | P1 | ✅ `c9277a9` |
-| U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ⬜ |
+| U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ✅ `b4f05ee` |
+| U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
+| U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ⬜ |
 
 ---
 

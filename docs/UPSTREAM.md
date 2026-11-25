@@ -9,6 +9,9 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `552f20a` | U-027 | `sip_b2bua`: random 16-character branch for every in-dialog request (was the clock's leading digits); unused `clock:` parameter removed |
+| `0f751a8` | U-021 | `sip_transport`: `MultiSipTransport` merges UDP/TCP/TLS/WS/WSS listeners, routes `send` by `destination.protocol`, and rewrites the top Via of outgoing requests to the listener used |
+| `1c631df` | U-018 | `sip_registrar`: `Binding.source`, the flow a REGISTER arrived on (`Registrar.handle(source:)`, `RegistrarRunner`, persisted by `JsonFileLocationService`) |
 | `fadaa23` | U-024 | `sip_transport`: UDP datagrams the socket can't take yet are queued and sent on the next write event (were silently dropped) |
 | `b8aa076` | U-023 | `sip_uas`: CANCEL always takes the non-dialog path, so a tagged CANCEL still cancels its INVITE |
 | `5a5ac23` | U-019 | `sip_b2bua`: `callEvents` stream: `B2buaCallAnswered`, `B2buaCallEnded(reason, statusCode)` |
@@ -98,17 +101,38 @@ show:
   "short write" and dropped them, so a UAS's 487 right after its 200 to
   CANCEL could vanish. Datagrams now wait in a FIFO and go out on the
   next write event. The new burst test lost 6 of 20 without the fix.
+
+### All transports (U-018, U-021) and unique branches (U-027)
+
+- **`Binding.source` (U-018).** The registrar stores the flow each
+  REGISTER came in on (protocol, address, port). The PBX sends INVITEs
+  there, which reuses the phone's own TCP/TLS/WebSocket connection and
+  works behind NAT. A WebSocket phone's Contact host is a made-up
+  `.invalid` name, so the Contact alone can't reach it.
+- **`MultiSipTransport` (U-021).** One `SipTransport` made of several
+  listeners, so the registrar, demux and B2BUA stay transport-agnostic.
+  `send` picks the listener by `destination.protocol`. Outgoing
+  requests get their top Via rewritten to that listener's transport
+  token and sent-by (`advertisedHost` replaces a wildcard bind address);
+  responses keep the Via they were sent with. 8 tests.
+- **Duplicate branches (U-027).** Found by the flutter_sip_ua transport
+  matrix: the second answered call's BYE got 500. `_freshToken(7)` kept
+  the first 7 characters of `"<epoch µs>-<counter>"`, i.e. only the
+  clock's leading digits, so every in-dialog request the B2BUA sent in
+  a ~16 minute window had the same branch. The regression test (two
+  UPDATEs bridged in one dialog) fails without the fix.
 ## flutter_sip_ua (branch `master`)
 
 The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-reference-client)).
 
 | Commit | Item | Change |
 |---|---|---|
+| `b4f05ee` | U-026 | `UdpSendQueue` for RTP, RTCP, DTMF and video sockets: frames the socket can't take yet wait for the next write event (were lost, ~1 in 3 on Windows) |
 | `c9277a9` | U-025 | `transport_udp_io`: queue SIP datagrams the socket can't take yet (same issue as U-024) |
 | `1bcb9e2` | U-022 | `sip_user_agent`: CANCEL without the provisional's To-tag (RFC 3261 §9.1); `stop()` no longer crashes when the un-REGISTER's retransmitter fires after close |
 
-Open: U-026, the same unchecked `send()` in the RTP/RTCP and video
-sockets.
+Open: U-028, SDES-SRTP.
+
 ## dart-webrtc (branch `master`)
 
 | Commit | Item | Change |

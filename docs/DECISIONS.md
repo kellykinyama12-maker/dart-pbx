@@ -119,3 +119,45 @@ Consequences:
 - Fixes needed in the client are made in `flutter_sip_ua` itself,
   recorded in [UPSTREAM.md](UPSTREAM.md), and mirrored on the server
   side when real phones could show the same behaviour (U-023).
+
+## D-009 Every SIP transport on one logical transport
+
+**Status:** accepted (P1.10)
+
+The PBX listens on any mix of UDP, TCP, TLS, WS and WSS
+(`pbx.listeners` in the YAML; TLS/WSS take a certificate and key).
+`pabx_server` merges them into one `sip_transport.MultiSipTransport`,
+which the D-006 demux, registrar and B2BUA use unchanged.
+
+- Devices are reached over the flow they registered on
+  (`Binding.source`): same transport, address and port. Connection
+  transports reuse the phone's open connection, which is the only way
+  to reach WebSocket clients and phones behind NAT. Bindings without a
+  source fall back to the Contact URI (`;transport=`, `sips:`).
+- `CallRouter.transports` is the set of listener protocols. A device on
+  a transport the PBX doesn't serve is skipped. A trunk on one gets
+  503. TCP and TLS trunks work when the listener exists.
+- Known limit: the B2BUA's own Contact has no `;transport=` parameter.
+  The phones tested send in-dialog requests over their registration
+  connection anyway.
+
+Verified with flutter_sip_ua on every transport, every call crossing
+two transports (`interop/flutter_sip_ua/test/transport_matrix_test.dart`),
+and real audio over TLS↔WSS and TCP↔WS on Windows.
+
+## D-010 SRTP: SDES for SIP phones, DTLS-SRTP for WebRTC
+
+**Status:** accepted (P1.10); implementation is U-028
+
+- Desk and soft phones use SDES (RFC 4568): keys in `a=crypto` lines,
+  `AES_CM_128_HMAC_SHA1_80` and `_32`, `RTP/SAVP`. SDES keys travel in
+  the SDP, so they are only safe over TLS or WSS signalling.
+- In `media: direct` the B2BUA passes SDP through untouched, so SRTP
+  works end to end once both phones support it. Each extension gets an
+  SRTP policy: `off`, `optional` (offer `RTP/AVP` with `a=crypto`), or
+  `required` (`RTP/SAVP`, reject plain RTP). In `media: rtpengine` the
+  engine terminates SRTP per leg.
+- WebRTC (P3) uses DTLS-SRTP from `dart-webrtc`. The PBX-side media
+  engine (P2, `pabx_rtp`) will bridge SDES ↔ DTLS-SRTP ↔ RTP.
+- The reference client flutter_sip_ua has no SRTP yet; it gets SDES
+  first, so both ends of the policy can be tested automatically.

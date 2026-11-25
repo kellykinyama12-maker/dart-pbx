@@ -79,13 +79,15 @@ and the engine has no leftover sessions after each call (teardown on
 
 ## Known P1 limits (not failures)
 
-- Phones behind NAT relative to the PBX may not receive calls; devices
-  are reached at their registered Contact address (U-018).
-- Only UDP; TCP/TLS phones and trunks come later (U-021).
+- Devices are reached over the flow they registered on (U-018), and
+  every transport works (U-021). TLS/WSS phones need the PBX
+  certificate to be trusted.
+- No SRTP yet (U-028).
 
 ## Results log
 
 | Date | Server commit | Phones / versions | Passed | Notes |
 |---|---|---|---|---|
 | 2026-11-25 | dart_pabx (this commit), dart_sip `fadaa23` | flutter_sip_ua `c9277a9` ×3 (automated, loopback UDP) | 1–11 (signalling) | Automated suite; 5 of 5 consecutive runs green. Found and fixed U-022…U-025 |
+| 2026-11-25 | dart_pabx `22ab0e8`, dart_sip `552f20a` | flutter_sip_ua `b4f05ee` (automated: UDP/TCP/TLS/WS/WSS matrix; Windows real-audio probe) | 1–11 on all transports; audio | 15/15 tests, 2 runs green. Audio ~95 % of frames UDP, TLS↔WSS, TCP↔WS. Found U-026, U-027 |
 | | | | | |
