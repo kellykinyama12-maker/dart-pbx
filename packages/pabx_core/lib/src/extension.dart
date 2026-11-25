@@ -16,6 +16,69 @@ enum SrtpPolicy {
   required,
 }
 
+/// Where an extension's calls go instead of (or after) ringing it.
+/// Targets are dial strings, routed as if the extension dialled them.
+final class CallForwarding {
+  CallForwarding({
+    this.always,
+    this.busy,
+    this.noAnswer,
+    this.noAnswerAfter = const Duration(seconds: 20),
+    this.unreachable,
+  }) {
+    for (final (name, v) in [
+      ('always', always),
+      ('busy', busy),
+      ('noAnswer', noAnswer),
+      ('unreachable', unreachable),
+    ]) {
+      if (v != null && !_dialRe.hasMatch(v)) {
+        throw FormatException('forward.$name: invalid number', v);
+      }
+    }
+    if (noAnswerAfter <= Duration.zero) {
+      throw ArgumentError.value(noAnswerAfter, 'noAnswerAfter', 'must be > 0');
+    }
+  }
+
+  factory CallForwarding.fromJson(Map<String, Object?> json) => CallForwarding(
+        always: readOptionalString(json, 'always'),
+        busy: readOptionalString(json, 'busy'),
+        noAnswer: readOptionalString(json, 'noAnswer'),
+        noAnswerAfter:
+            Duration(seconds: readInt(json, 'noAnswerSeconds', fallback: 20)),
+        unreachable: readOptionalString(json, 'unreachable'),
+      );
+
+  static final none = CallForwarding();
+  static final _dialRe = RegExp(r'^[0-9*#+]+$');
+
+  /// Every call goes here; the extension never rings.
+  final String? always;
+
+  /// When every device is busy (486), DND is on, or the extension is in a
+  /// call with call waiting off.
+  final String? busy;
+
+  /// When the extension rings for [noAnswerAfter] without answering.
+  final String? noAnswer;
+  final Duration noAnswerAfter;
+
+  /// When no device is registered.
+  final String? unreachable;
+
+  bool get isEmpty =>
+      always == null && busy == null && noAnswer == null && unreachable == null;
+
+  Map<String, Object?> toJson() => {
+        if (always != null) 'always': always,
+        if (busy != null) 'busy': busy,
+        if (noAnswer != null) 'noAnswer': noAnswer,
+        'noAnswerSeconds': noAnswerAfter.inSeconds,
+        if (unreachable != null) 'unreachable': unreachable,
+      };
+}
+
 /// A PBX extension: a number people dial and the SIP account its devices
 /// use.
 ///
@@ -30,7 +93,11 @@ final class Extension {
     this.maxDevices = 3,
     this.enabled = true,
     this.srtp = SrtpPolicy.optional,
-  }) : ha1 = _checkHa1(ha1) {
+    CallForwarding? forward,
+    this.dnd = false,
+    this.callWaiting = true,
+  })  : forward = forward ?? CallForwarding.none,
+        ha1 = _checkHa1(ha1) {
     if (maxDevices < 1) {
       throw ArgumentError.value(maxDevices, 'maxDevices', 'must be >= 1');
     }
@@ -44,6 +111,13 @@ final class Extension {
         maxDevices: readInt(json, 'maxDevices', fallback: 3),
         enabled: readBool(json, 'enabled', fallback: true),
         srtp: _readSrtp(json),
+        forward: switch (json['forward']) {
+          null => null,
+          final Map<String, Object?> m => CallForwarding.fromJson(m),
+          _ => throw const FormatException('"forward": expected a mapping'),
+        },
+        dnd: readBool(json, 'dnd', fallback: false),
+        callWaiting: readBool(json, 'callWaiting', fallback: true),
       );
 
   final ExtensionNumber number;
@@ -61,6 +135,14 @@ final class Extension {
   final bool enabled;
 
   final SrtpPolicy srtp;
+
+  final CallForwarding forward;
+
+  /// Do not disturb: calls are treated as busy (and may forward).
+  final bool dnd;
+
+  /// Whether a second call rings while the extension is in a call.
+  final bool callWaiting;
 
   static SrtpPolicy _readSrtp(Map<String, Object?> json) {
     final name = readOptionalString(json, 'srtp');
@@ -87,6 +169,9 @@ final class Extension {
     int? maxDevices,
     bool? enabled,
     SrtpPolicy? srtp,
+    CallForwarding? forward,
+    bool? dnd,
+    bool? callWaiting,
   }) =>
       Extension(
         number: number,
@@ -96,6 +181,9 @@ final class Extension {
         maxDevices: maxDevices ?? this.maxDevices,
         enabled: enabled ?? this.enabled,
         srtp: srtp ?? this.srtp,
+        forward: forward ?? this.forward,
+        dnd: dnd ?? this.dnd,
+        callWaiting: callWaiting ?? this.callWaiting,
       );
 
   Map<String, Object?> toJson() => {
@@ -106,6 +194,9 @@ final class Extension {
         'maxDevices': maxDevices,
         'enabled': enabled,
         if (srtp != SrtpPolicy.optional) 'srtp': srtp.name,
+        if (!forward.isEmpty) 'forward': forward.toJson(),
+        if (dnd) 'dnd': true,
+        if (!callWaiting) 'callWaiting': false,
       };
 
   @override

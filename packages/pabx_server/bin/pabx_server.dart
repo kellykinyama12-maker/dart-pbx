@@ -193,7 +193,8 @@ String _describe(PabxEvent event) => switch (event) {
         'unregistered $extension at $contact',
       CallStarted(:final callId, :final from, :final to) =>
         'call $callId started: $from -> $to',
-      CallAnswered(:final callId) => 'call $callId answered',
+      CallAnswered(:final callId, :final answeredBy) =>
+        'call $callId answered${answeredBy == null ? '' : ' by $answeredBy'}',
       CallEnded(:final callId, :final disposition, :final sipStatus) =>
         'call $callId ended: ${disposition.name}'
             '${sipStatus == null ? '' : ' ($sipStatus)'}',

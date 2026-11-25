@@ -10,6 +10,8 @@ import 'package:sip_core/sip_core.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 import 'package:sip_transport/sip_transport.dart';
 
+import 'activity.dart';
+
 /// Resolves a trunk host name to an address. `null` when it can't.
 typedef HostResolver = Future<InternetAddress?> Function(String host);
 
@@ -53,6 +55,23 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 ///    device gives a [B2buaRoute], several give a parallel [B2buaFork],
 ///    and none gives 480. A trunk gets a [B2buaRoute] to its resolved
 ///    host, with the caller ID chosen by the dial plan.
+/// 4. **Extension features** ([Extension.forward], [Extension.dnd],
+///    [Extension.callWaiting]), checked in this order:
+///    - `always`: the extension doesn't ring; the call goes to the
+///      forward target.
+///    - busy (DND on, or in an answered call with call waiting off): the
+///      `busy` target, else 486.
+///    - unreachable (no usable device): the `unreachable` target, else
+///      480.
+///    - otherwise the devices ring, in a [B2buaHunt] when `busy` or
+///      `noAnswer` forwarding is set: devices for `noAnswerAfter`, then
+///      the busy target on 486, the no-answer target on timeout.
+///
+///    Forward targets are dial strings routed as if the forwarding
+///    extension dialled them. A target extension's own `always`
+///    forwarding is followed (each extension once, at most
+///    [maxForwardHops]); its DND makes it unusable; its other forwarding
+///    is not followed. The callee keeps seeing the original caller.
 ///
 /// Devices are reached over the flow they registered on ([Binding.source]):
 /// same transport, address and port, which works behind NAT and for
@@ -75,7 +94,9 @@ final class CallRouter {
     HostResolver? resolveHost,
     DateTime Function()? clock,
     this.transports = const {TransportProtocol.udp},
-  })  : _resolve = resolveHost ?? _defaultResolver,
+    ExtensionActivity? activity,
+  })  : activity = activity ?? ExtensionActivity(),
+        _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
 
   final PabxConfig config;
@@ -92,6 +113,12 @@ final class CallRouter {
 
   /// Transports the PBX has listeners for.
   final Set<TransportProtocol> transports;
+
+  /// Who is in a call; the router records every routed call here.
+  final ExtensionActivity activity;
+
+  /// Longest chain of `always` forwards followed.
+  static const maxForwardHops = 5;
 
   Future<B2buaRouteResult?> route(InboundSipMessage inbound) async {
     final req = inbound.message as SipRequest;
@@ -123,13 +150,27 @@ final class CallRouter {
         when extension.srtp == SrtpPolicy.required && !offer.hasCrypto) {
       return _notAcceptable;
     }
-    return switch (decision) {
+    final targets = <B2buaRoute, ExtensionNumber>{};
+    final result = switch (decision) {
       Reject(:final status, :final reason) => B2buaReject(status, reason),
       ToExtension(:final extension) => offer.acceptableTo(extension)
-          ? _toExtension(extension, _callerIdentity(callOrigin, from))
+          ? await _toExtension(
+              extension,
+              _callerIdentity(callOrigin, from),
+              targets,
+            )
           : _notAcceptable,
-      ToTrunk() => _toTrunk(decision, callOrigin),
+      ToTrunk() => await _toTrunk(decision, callOrigin),
     };
+    activity.routed(
+      req.callId ?? '',
+      caller: switch (callOrigin) {
+        FromExtension(:final extension) => extension.number,
+        FromTrunk() => null,
+      },
+      targets: targets,
+    );
+    return result;
   }
 
   Future<_Origin> _origin(
@@ -178,9 +219,101 @@ final class CallRouter {
         FromTrunk() => _nameAddr(from.displayName, from.uri.toString()),
       };
 
+  /// [targets] collects which extension each dialled route belongs to.
   Future<B2buaRouteResult> _toExtension(
     Extension callee,
     NameAddr caller,
+    Map<B2buaRoute, ExtensionNumber> targets,
+  ) async {
+    final fwd = callee.forward;
+    final visited = {callee.number};
+    Future<List<B2buaRoute>?> forwardTo(String? dial) async => dial == null
+        ? null
+        : _forwardTargets(callee, dial, caller, targets, visited);
+
+    if (fwd.always != null) {
+      return _ring(await forwardTo(fwd.always)) ??
+          const B2buaReject(480, 'Temporarily Unavailable');
+    }
+    final busy =
+        callee.dnd || (!callee.callWaiting && activity.isInCall(callee.number));
+    if (busy) {
+      return _ring(await forwardTo(fwd.busy)) ??
+          const B2buaReject(486, 'Busy Here');
+    }
+    final devices = await _devices(callee, caller, targets);
+    if (devices.isEmpty) {
+      return _ring(await forwardTo(fwd.unreachable)) ??
+          const B2buaReject(480, 'Temporarily Unavailable');
+    }
+    final onBusy = await forwardTo(fwd.busy);
+    final onNoAnswer = await forwardTo(fwd.noAnswer);
+    if (onBusy == null && onNoAnswer == null) return _ring(devices)!;
+    return B2buaHunt(
+      stages: [
+        B2buaHuntStage(
+          targets: devices,
+          ringTimeout:
+              onNoAnswer == null ? config.ringTimeout : fwd.noAnswerAfter,
+        ),
+        if (onBusy != null)
+          B2buaHuntStage(
+            targets: onBusy,
+            ringTimeout: config.ringTimeout,
+            when: const {B2buaHuntOutcome.busy},
+          ),
+        if (onNoAnswer != null)
+          B2buaHuntStage(
+            targets: onNoAnswer,
+            ringTimeout: config.ringTimeout,
+            when: const {B2buaHuntOutcome.noAnswer},
+          ),
+      ],
+    );
+  }
+
+  /// One target as a route, several as a parallel fork; `null` for none.
+  B2buaRouteResult? _ring(List<B2buaRoute>? routes) {
+    if (routes == null || routes.isEmpty) return null;
+    if (routes.length == 1) return routes.single;
+    return B2buaFork(targets: routes, ringTimeout: config.ringTimeout);
+  }
+
+  /// Routes for a forward target, dialled as [forwarder]; `null` when it
+  /// can't be reached (rejected by the dial plan, unregistered, DND, or a
+  /// forwarding loop).
+  Future<List<B2buaRoute>?> _forwardTargets(
+    Extension forwarder,
+    String dial,
+    NameAddr caller,
+    Map<B2buaRoute, ExtensionNumber> targets,
+    Set<ExtensionNumber> visited,
+  ) async {
+    final decision = await dialplan.route(FromExtension(forwarder), dial);
+    switch (decision) {
+      case ToExtension(:final extension):
+        if (visited.length > maxForwardHops || !visited.add(extension.number)) {
+          return null;
+        }
+        if (extension.forward.always case final next?) {
+          return _forwardTargets(extension, next, caller, targets, visited);
+        }
+        if (extension.dnd) return null;
+        final devices = await _devices(extension, caller, targets);
+        return devices.isEmpty ? null : devices;
+      case ToTrunk():
+        final route = await _toTrunk(decision, FromExtension(forwarder));
+        return route is B2buaRoute ? [route] : null;
+      case Reject():
+        return null;
+    }
+  }
+
+  /// Every live registered device of [callee] the PBX can reach.
+  Future<List<B2buaRoute>> _devices(
+    Extension callee,
+    NameAddr caller,
+    Map<B2buaRoute, ExtensionNumber> targets,
   ) async {
     final aor = canonicalAor(
       SipUri.parse('sip:${callee.sipUser.value}@${config.domain}'),
@@ -194,7 +327,7 @@ final class CallRouter {
       callee.displayName,
       'sip:${callee.number}@${config.domain}',
     );
-    final targets = <B2buaRoute>[
+    final routes = <B2buaRoute>[
       for (final binding in live)
         if (_deviceEndpoint(binding) case final destination?)
           B2buaRoute(
@@ -205,11 +338,10 @@ final class CallRouter {
             ringTimeout: config.ringTimeout,
           ),
     ];
-    if (targets.isEmpty) {
-      return const B2buaReject(480, 'Temporarily Unavailable');
+    for (final r in routes) {
+      targets[r] = callee.number;
     }
-    if (targets.length == 1) return targets.single;
-    return B2buaFork(targets: targets, ringTimeout: config.ringTimeout);
+    return routes;
   }
 
   Future<B2buaRouteResult> _toTrunk(ToTrunk decision, CallOrigin origin) async {

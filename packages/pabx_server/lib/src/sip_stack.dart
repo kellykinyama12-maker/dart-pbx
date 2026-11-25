@@ -133,10 +133,17 @@ final class PabxSipStack {
     if (!_started.contains(event.aCallId)) return;
     final now = DateTime.now();
     switch (event) {
-      case B2buaCallAnswered(:final aCallId):
-        events.emit(CallAnswered(now, callId: aCallId));
+      case B2buaCallAnswered(:final aCallId, :final target):
+        events.emit(
+          CallAnswered(
+            now,
+            callId: aCallId,
+            answeredBy: router.activity.answered(aCallId, target),
+          ),
+        );
       case B2buaCallEnded(:final aCallId, :final statusCode):
         _started.remove(aCallId);
+        router.activity.ended(aCallId);
         events.emit(
           CallEnded(
             now,

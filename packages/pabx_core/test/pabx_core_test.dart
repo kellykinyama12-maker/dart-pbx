@@ -84,6 +84,34 @@ void main() {
       expect(ext.toJson(), isNot(contains('srtp')));
     });
 
+    test('reads forwarding, DND and call waiting', () {
+      final ext = Extension.fromJson({
+        'number': '101',
+        'sipUser': 'bob',
+        'ha1': _ha1,
+        'forward': {
+          'busy': '200',
+          'noAnswer': '0977123456',
+          'noAnswerSeconds': 15
+        },
+        'dnd': true,
+        'callWaiting': false,
+      });
+
+      expect(ext.forward.busy, '200');
+      expect(ext.forward.noAnswer, '0977123456');
+      expect(ext.forward.noAnswerAfter, const Duration(seconds: 15));
+      expect(ext.forward.always, isNull);
+      expect((ext.dnd, ext.callWaiting), (true, false));
+      expect(Extension.fromJson(ext.toJson()).toJson(), ext.toJson());
+      expect(
+        Extension.fromJson({'number': '100', 'sipUser': 'a', 'ha1': _ha1})
+            .toJson(),
+        isNot(contains('forward')),
+      );
+      expect(() => CallForwarding(always: 'sip:x'), throwsFormatException);
+    });
+
     test('rejects an unknown SRTP policy', () {
       expect(
         () => Extension.fromJson(

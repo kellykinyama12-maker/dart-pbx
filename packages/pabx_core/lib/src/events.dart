@@ -48,8 +48,12 @@ final class CallStarted extends PabxEvent {
 }
 
 final class CallAnswered extends PabxEvent {
-  const CallAnswered(super.at, {required this.callId});
+  const CallAnswered(super.at, {required this.callId, this.answeredBy});
   final String callId;
+
+  /// The extension that answered, when it was one (not a trunk). With
+  /// forwarding or a ring group it can differ from the dialled number.
+  final ExtensionNumber? answeredBy;
 }
 
 enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }

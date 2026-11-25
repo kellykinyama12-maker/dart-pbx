@@ -55,6 +55,17 @@ extensions:
     # SDES-SRTP policy: off, optional (default) or required. Keys travel in
     # the SDP, so pair 'required' with TLS or WSS listeners.
     # srtp: required
+    # Call forwarding (targets are dialled as this extension), DND and
+    # call waiting:
+    # forward:
+    #   always: '0977123456'      # never ring; send every call here
+    #   busy: '101'               # all devices busy, DND, or in a call
+    #                             # with callWaiting: false
+    #   noAnswer: '101'
+    #   noAnswerSeconds: 20
+    #   unreachable: '0977123456' # no device registered
+    # dnd: false
+    # callWaiting: true
   - number: '101'
     sipUser: bob
     password: change-me-101

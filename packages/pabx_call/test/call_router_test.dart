@@ -379,6 +379,125 @@ void main() {
     });
   });
 
+  group('extension features', () {
+    Future<void> update(String number, Extension Function(Extension) f) async {
+      final ext = (await store.extensions.byNumber(ExtensionNumber(number)))!;
+      await store.extensions.put(f(ext));
+    }
+
+    Future<void> forward(String number, CallForwarding fwd) =>
+        update(number, (e) => e.copyWith(forward: fwd));
+
+    setUp(() async {
+      await bind('bob', 'sip:bob@10.0.0.20:5062');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+    });
+
+    test('always: the call goes to the target, the extension never rings',
+        () async {
+      await forward('101', CallForwarding(always: '102'));
+
+      final route = (await routeAs('101'))! as B2buaRoute;
+
+      expect(route.destination, _ep('10.0.0.30', 5064));
+      expect(route.from?.uri.toString(), 'sip:100@$_domain',
+          reason: 'carol sees the original caller');
+    });
+
+    test('always to an outside number goes out through the trunk', () async {
+      await forward('101', CallForwarding(always: '0977123456'));
+
+      final route = (await routeAs('101'))! as B2buaRoute;
+
+      expect(route.requestUri.user, '+260977123456');
+      expect(route.destination.address.address, _carrierIp);
+    });
+
+    test('DND is busy: 486, or the busy target', () async {
+      await update('101', (e) => e.copyWith(dnd: true));
+      expect(((await routeAs('101'))! as B2buaReject).statusCode, 486);
+
+      await forward('101', CallForwarding(busy: '102'));
+      final route = (await routeAs('101'))! as B2buaRoute;
+      expect(route.destination, _ep('10.0.0.30', 5064));
+    });
+
+    test('in a call with call waiting off is busy', () async {
+      await update('101', (e) => e.copyWith(callWaiting: false));
+      router.activity
+        ..routed('other', caller: ExtensionNumber('101'))
+        ..answered('other', null);
+
+      expect(((await routeAs('101'))! as B2buaReject).statusCode, 486);
+
+      router.activity.ended('other');
+      expect(await routeAs('101'), isA<B2buaRoute>());
+    });
+
+    test('unreachable: the unreachable target, else 480', () async {
+      await locations.remove(
+        'sip:bob@$_domain',
+        canonicalContactKey(SipUri.parse('sip:bob@10.0.0.20:5062')),
+      );
+      expect(((await routeAs('101'))! as B2buaReject).statusCode, 480);
+
+      await forward('101', CallForwarding(unreachable: '102'));
+      final route = (await routeAs('101'))! as B2buaRoute;
+      expect(route.destination, _ep('10.0.0.30', 5064));
+    });
+
+    test('busy and no-answer forwarding become a hunt', () async {
+      await forward(
+        '101',
+        CallForwarding(
+          busy: '102',
+          noAnswer: '0977123456',
+          noAnswerAfter: const Duration(seconds: 15),
+        ),
+      );
+
+      final hunt = (await routeAs('101'))! as B2buaHunt;
+
+      final [devices, onBusy, onNoAnswer] = hunt.stages;
+      expect(devices.targets.single.destination, _ep('10.0.0.20', 5062));
+      expect(devices.ringTimeout, const Duration(seconds: 15));
+      expect(onBusy.when, {B2buaHuntOutcome.busy});
+      expect(onBusy.targets.single.destination, _ep('10.0.0.30', 5064));
+      expect(onNoAnswer.when, {B2buaHuntOutcome.noAnswer});
+      expect(onNoAnswer.targets.single.requestUri.user, '+260977123456');
+    });
+
+    test('an unusable forward target is left out', () async {
+      await forward('101', CallForwarding(noAnswer: '102'));
+      await update('102', (e) => e.copyWith(dnd: true));
+
+      expect(await routeAs('101'), isA<B2buaRoute>(), reason: 'no hunt');
+    });
+
+    test('follows always chains and stops forwarding loops', () async {
+      await forward('101', CallForwarding(always: '102'));
+      await forward('102', CallForwarding(always: '100'));
+      final route = (await routeAs('101', user: 'carol'))!;
+      expect(route, isA<B2buaReject>(), reason: 'alice has no device');
+
+      await forward('100', CallForwarding(always: '101'));
+      expect(((await routeAs('101'))! as B2buaReject).statusCode, 480);
+    });
+
+    test('records which extension a route belongs to', () async {
+      await forward('101', CallForwarding(noAnswer: '102'));
+      final hunt = (await routeAs('101'))! as B2buaHunt;
+      final carolDevice = hunt.stages.last.targets.single;
+
+      expect(router.activity.answered('call-1', carolDevice),
+          ExtensionNumber('102'));
+      expect(router.activity.isInCall(ExtensionNumber('102')), isTrue);
+      expect(router.activity.isInCall(ExtensionNumber('100')), isTrue,
+          reason: 'the caller');
+      expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
+    });
+  });
+
   group('trunk callers', () {
     test('reach the DID target without authentication', () async {
       await bind('alice', 'sip:alice@10.0.0.10:5060');

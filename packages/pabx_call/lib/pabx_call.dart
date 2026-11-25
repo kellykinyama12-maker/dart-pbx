@@ -6,6 +6,7 @@
 /// decides what the B2BUA does with each INVITE.
 library;
 
+export 'src/activity.dart';
 export 'src/call_router.dart';
 export 'src/lanes.dart';
 export 'src/registration.dart';
