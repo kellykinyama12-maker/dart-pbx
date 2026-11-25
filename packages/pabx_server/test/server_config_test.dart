@@ -20,6 +20,11 @@ void main() {
       expect(config.pbx.domain, 'pbx.lan');
       expect(config.pbx.ringTimeout, const Duration(seconds: 30));
       expect(config.advertiseAddress, '192.168.1.10');
+      expect(config.pbx.listeners.map((l) => l.transport), [
+        SipTransportKind.udp,
+        SipTransportKind.tcp,
+        SipTransportKind.ws,
+      ]);
       expect(config.snapshotPath, 'data/pbx.json');
       expect(config.extensions.map((e) => e.number.value), ['100', '101']);
       expect(config.extensions[1].maxDevices, 2);

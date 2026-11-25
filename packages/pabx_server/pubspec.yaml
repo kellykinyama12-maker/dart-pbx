@@ -26,6 +26,7 @@ dependencies:
     path: ../pabx_presence
   pabx_store:
     path: ../pabx_store
+  path: ^1.9.0
   sip_auth:
     path: ../../../dart_sip/packages/sip_auth
   sip_b2bua:

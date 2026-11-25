@@ -9,7 +9,10 @@ import 'package:yaml/yaml.dart';
 /// ```yaml
 /// pbx:
 ///   domain: pbx.example.com
-///   sipPort: 5060
+///   sipPort: 5060                  # UDP port when listeners is omitted
+///   listeners:                     # udp, tcp, tls, ws, wss
+///     - {transport: udp, port: 5060}
+///     - {transport: tls, port: 5061, certificate: pbx.pem, privateKey: pbx.key}
 ///   advertiseAddress: 192.0.2.10   # Contact host when binding 0.0.0.0
 ///   media: direct                  # or rtpengine + rtpengineUrl
 ///   ringTimeoutSeconds: 30

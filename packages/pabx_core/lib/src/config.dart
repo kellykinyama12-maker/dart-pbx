@@ -9,6 +9,78 @@ enum MediaMode {
   rtpengine,
 }
 
+/// SIP transports the PBX can listen on.
+enum SipTransportKind {
+  udp(5060, secure: false),
+  tcp(5060, secure: false),
+  tls(5061, secure: true),
+  ws(8080, secure: false),
+  wss(8443, secure: true);
+
+  const SipTransportKind(this.defaultPort, {required this.secure});
+
+  final int defaultPort;
+
+  /// TLS-based: needs a certificate and private key.
+  final bool secure;
+}
+
+/// One SIP listening socket.
+final class SipListener {
+  SipListener({
+    required this.transport,
+    int? port,
+    this.certificate,
+    this.privateKey,
+  }) : port = port ?? transport.defaultPort {
+    if (this.port < 1 || this.port > 65535) {
+      throw ArgumentError.value(this.port, 'port', 'must be 1..65535');
+    }
+    if (transport.secure && (certificate == null || privateKey == null)) {
+      throw ArgumentError(
+        '${transport.name} listener needs certificate and privateKey',
+      );
+    }
+  }
+
+  factory SipListener.fromJson(Map<String, Object?> json) {
+    final name = readString(json, 'transport');
+    final transport = SipTransportKind.values.firstWhere(
+      (t) => t.name == name,
+      orElse: () => throw FormatException('unknown transport', name),
+    );
+    final port = json['port'];
+    if (port != null && port is! int) {
+      throw const FormatException('"port": expected integer');
+    }
+    return SipListener(
+      transport: transport,
+      port: port as int?,
+      certificate: readOptionalString(json, 'certificate'),
+      privateKey: readOptionalString(json, 'privateKey'),
+    );
+  }
+
+  final SipTransportKind transport;
+  final int port;
+
+  /// PEM certificate chain file (TLS, WSS).
+  final String? certificate;
+
+  /// PEM private key file (TLS, WSS).
+  final String? privateKey;
+
+  Map<String, Object?> toJson() => {
+        'transport': transport.name,
+        'port': port,
+        if (certificate != null) 'certificate': certificate,
+        if (privateKey != null) 'privateKey': privateKey,
+      };
+
+  @override
+  String toString() => '${transport.name}:$port';
+}
+
 /// Process-wide PBX settings.
 final class PabxConfig {
   PabxConfig({
@@ -18,7 +90,18 @@ final class PabxConfig {
     this.media = MediaMode.direct,
     this.rtpengineUrl,
     this.ringTimeout = const Duration(seconds: 30),
-  }) {
+    List<SipListener>? listeners,
+  }) : listeners = List.unmodifiable(
+          listeners ??
+              [SipListener(transport: SipTransportKind.udp, port: sipPort)],
+        ) {
+    if (this.listeners.isEmpty) {
+      throw ArgumentError('at least one listener is required');
+    }
+    final kinds = this.listeners.map((l) => l.transport).toSet();
+    if (kinds.length != this.listeners.length) {
+      throw ArgumentError('one listener per transport');
+    }
     if (!_hostRe.hasMatch(domain)) {
       throw FormatException('invalid SIP domain', domain);
     }
@@ -40,6 +123,12 @@ final class PabxConfig {
       orElse: () => throw FormatException('unknown media mode', mediaName),
     );
     final url = readOptionalString(json, 'rtpengineUrl');
+    final listeners = json['listeners'];
+    if (listeners != null &&
+        (listeners is! List<Object?> ||
+            listeners.any((l) => l is! Map<String, Object?>))) {
+      throw const FormatException('"listeners" must be a list of mappings');
+    }
     return PabxConfig(
       domain: readString(json, 'domain'),
       bindAddress: readOptionalString(json, 'bindAddress') ?? '0.0.0.0',
@@ -49,13 +138,25 @@ final class PabxConfig {
       ringTimeout: Duration(
         seconds: readInt(json, 'ringTimeoutSeconds', fallback: 30),
       ),
+      listeners: listeners == null
+          ? null
+          : [
+              for (final l
+                  in (listeners as List<Object?>).cast<Map<String, Object?>>())
+                SipListener.fromJson(l),
+            ],
     );
   }
 
   /// SIP domain and digest realm, e.g. `pbx.example.com`.
   final String domain;
   final String bindAddress;
+
+  /// Port of the default UDP listener when [listeners] is not given.
   final int sipPort;
+
+  /// SIP sockets to open, at most one per transport.
+  final List<SipListener> listeners;
   final MediaMode media;
   final Uri? rtpengineUrl;
 
@@ -71,5 +172,6 @@ final class PabxConfig {
         'media': media.name,
         if (rtpengineUrl != null) 'rtpengineUrl': rtpengineUrl.toString(),
         'ringTimeoutSeconds': ringTimeout.inSeconds,
+        'listeners': [for (final l in listeners) l.toJson()],
       };
 }

@@ -53,8 +53,11 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 ///    and none gives 480. A trunk gets a [B2buaRoute] to its resolved
 ///    host, with the caller ID chosen by the dial plan.
 ///
-/// P1 limits: only UDP trunks (others get 503), and devices are reached
-/// at their registered Contact address, so NAT traversal is not handled.
+/// Devices are reached over the flow they registered on ([Binding.source]):
+/// same transport, address and port, which works behind NAT and for
+/// WebSocket clients. Bindings without a source fall back to their Contact
+/// URI. Destinations whose transport the PBX does not listen on
+/// ([transports]) are skipped; a trunk on such a transport gets 503.
 /// Publishes [CallStarted] for every INVITE that is routed.
 final class CallRouter {
   CallRouter({
@@ -66,6 +69,7 @@ final class CallRouter {
     required this.events,
     HostResolver? resolveHost,
     DateTime Function()? clock,
+    this.transports = const {TransportProtocol.udp},
   })  : _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
 
@@ -80,6 +84,9 @@ final class CallRouter {
   final EventBus events;
   final HostResolver _resolve;
   final DateTime Function() _clock;
+
+  /// Transports the PBX has listeners for.
+  final Set<TransportProtocol> transports;
 
   Future<B2buaRouteResult?> route(InboundSipMessage inbound) async {
     final req = inbound.message as SipRequest;
@@ -178,7 +185,7 @@ final class CallRouter {
     );
     final targets = <B2buaRoute>[
       for (final binding in live)
-        if (_udpEndpoint(binding.contact.uri) case final destination?)
+        if (_deviceEndpoint(binding) case final destination?)
           B2buaRoute(
             destination: destination,
             requestUri: binding.contact.uri,
@@ -196,7 +203,12 @@ final class CallRouter {
 
   Future<B2buaRouteResult> _toTrunk(ToTrunk decision, CallOrigin origin) async {
     final trunk = decision.trunk;
-    if (trunk.transport != TrunkTransport.udp) {
+    final protocol = switch (trunk.transport) {
+      TrunkTransport.udp => TransportProtocol.udp,
+      TrunkTransport.tcp => TransportProtocol.tcp,
+      TrunkTransport.tls => TransportProtocol.tls,
+    };
+    if (!transports.contains(protocol)) {
       return const B2buaReject(503, 'Service Unavailable');
     }
     final address = await _resolve(trunk.host);
@@ -212,23 +224,41 @@ final class CallRouter {
       destination: Endpoint(
         address: address,
         port: trunk.port,
-        protocol: TransportProtocol.udp,
+        protocol: protocol,
       ),
-      requestUri: SipUri.parse('sip:$dial@${trunk.host}:${trunk.port}'),
+      requestUri: SipUri.parse(
+        'sip:$dial@${trunk.host}:${trunk.port}'
+        '${protocol == TransportProtocol.udp ? '' : ';transport=${protocol.token.toLowerCase()}'}',
+      ),
       to: NameAddr.parse('<sip:$dial@${trunk.host}>'),
       from: NameAddr.parse('<sip:$fromUser@$fromDomain>'),
     );
   }
 
-  static Endpoint? _udpEndpoint(SipUri uri) {
-    final transport = uri.transport;
-    if (transport != null && transport != 'udp') return null;
+  /// Where to send a device's INVITE: its registration flow, else its
+  /// Contact URI. `null` when the PBX can't reach it.
+  Endpoint? _deviceEndpoint(Binding binding) {
+    final source = binding.source;
+    if (source != null) {
+      return transports.contains(source.protocol) ? source : null;
+    }
+    final uri = binding.contact.uri;
+    final protocol = switch ((uri.scheme, uri.transport)) {
+      ('sips', _) || (_, 'tls') => TransportProtocol.tls,
+      (_, null || 'udp') => TransportProtocol.udp,
+      (_, 'tcp') => TransportProtocol.tcp,
+      (_, 'ws') => TransportProtocol.ws,
+      (_, 'wss') => TransportProtocol.wss,
+      _ => null,
+    };
     final address = InternetAddress.tryParse(uri.host);
-    if (address == null) return null;
+    if (protocol == null || address == null || !transports.contains(protocol)) {
+      return null;
+    }
     return Endpoint(
       address: address,
-      port: uri.port ?? 5060,
-      protocol: TransportProtocol.udp,
+      port: uri.port ?? protocol.defaultPort,
+      protocol: protocol,
     );
   }
 

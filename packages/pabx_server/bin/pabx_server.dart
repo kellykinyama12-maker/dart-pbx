@@ -3,8 +3,8 @@
 //   dart run pabx_server:pabx_server --config pabx.yaml
 //
 // Loads the YAML config, seeds the store (and its JSON snapshot when
-// configured), opens one UDP SIP socket, and runs the registrar and B2BUA
-// on it until SIGINT/SIGTERM.
+// configured), opens every SIP listener (UDP, TCP, TLS, WS, WSS), and runs
+// the registrar and B2BUA on them until SIGINT/SIGTERM.
 
 import 'dart:async';
 import 'dart:io';
@@ -41,11 +41,18 @@ Future<void> main(List<String> args) async {
   await snapshot?.save(store);
 
   final pbx = config.pbx;
-  final transport = UdpSipTransport(
-    bindAddress: InternetAddress(pbx.bindAddress),
-    bindPort: pbx.sipPort,
-  );
-  await transport.start();
+  final MultiSipTransport transport;
+  try {
+    transport = await openSipTransports(
+      pbx,
+      advertisedHost: config.advertiseAddress,
+      baseDir: File(configPath).absolute.parent.path,
+    );
+  } on Object catch (e) {
+    _log('error', 'cannot open SIP listeners: $e');
+    exitCode = 1;
+    return;
+  }
 
   MediaAnchor? anchor;
   if (pbx.media == MediaMode.rtpengine) {
@@ -89,8 +96,8 @@ Future<void> main(List<String> args) async {
 
   _log(
     'info',
-    'dart_pabx ${pbx.domain} listening on udp://${pbx.bindAddress}:'
-        '${pbx.sipPort}, media ${pbx.media.name}, '
+    'dart_pabx ${pbx.domain} listening on '
+        '${pbx.listeners.map((l) => '${l.transport.name}://${pbx.bindAddress}:${l.port}').join(', ')}, media ${pbx.media.name}, '
         '${config.extensions.length} extensions, ${config.trunks.length} trunks',
   );
 

@@ -8,7 +8,15 @@
 pbx:
   domain: pbx.lan
   bindAddress: 0.0.0.0
-  sipPort: 5060
+  # SIP listeners, one per transport. Without this list the PBX listens on
+  # UDP sipPort only. TLS and WSS need a certificate and key (paths are
+  # relative to this file).
+  listeners:
+    - {transport: udp, port: 5060}
+    - {transport: tcp, port: 5060}
+    # - {transport: tls, port: 5061, certificate: certs/pbx.pem, privateKey: certs/pbx.key}
+    - {transport: ws, port: 8080}
+    # - {transport: wss, port: 8443, certificate: certs/pbx.pem, privateKey: certs/pbx.key}
   # Address phones and the carrier can reach the PBX on. Required when
   # bindAddress is 0.0.0.0, because it goes into Contact headers.
   advertiseAddress: 192.168.1.10

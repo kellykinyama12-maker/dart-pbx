@@ -67,7 +67,51 @@ void main() {
   late CallRouter router;
   final responder = DigestResponder();
 
-  Future<void> bind(String user, String contact, {double? q}) =>
+  void buildRouter([
+    Set<TransportProtocol> transports = const {TransportProtocol.udp},
+  ]) {
+    router = CallRouter(
+      config: PabxConfig(
+        domain: _domain,
+        ringTimeout: const Duration(seconds: 25),
+      ),
+      store: store,
+      locations: locations,
+      dialplan: Dialplan(
+        DialplanConfig(
+          outboundRules: [
+            OutboundRule(
+              pattern: DialPattern('_0Z.'),
+              trunk: TrunkId('carrier'),
+              strip: 1,
+              prepend: '+260',
+            ),
+            OutboundRule(
+                pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
+          ],
+        ),
+        StoreDialplanDirectory(store),
+      ),
+      authenticator: DigestChallenger(
+        realm: _domain,
+        passwordLookup:
+            extensionPasswordLookup(store.extensions, realm: _domain),
+      ),
+      events: bus,
+      clock: () => _now,
+      transports: transports,
+      resolveHost: (host) async => host == 'tls.carrier.example'
+          ? InternetAddress('198.51.100.9')
+          : InternetAddress.tryParse(host),
+    );
+  }
+
+  Future<void> bind(
+    String user,
+    String contact, {
+    double? q,
+    Endpoint? source,
+  }) =>
       locations.upsert(
         Binding(
           aor: 'sip:$user@$_domain',
@@ -77,6 +121,7 @@ void main() {
           cseq: 1,
           expiresAt: _now.add(const Duration(minutes: 10)),
           q: q,
+          source: source,
         ),
       );
 
@@ -120,36 +165,7 @@ void main() {
     bus = EventBus();
     events = [];
     bus.events.listen(events.add);
-    router = CallRouter(
-      config: PabxConfig(
-        domain: _domain,
-        ringTimeout: const Duration(seconds: 25),
-      ),
-      store: store,
-      locations: locations,
-      dialplan: Dialplan(
-        DialplanConfig(
-          outboundRules: [
-            OutboundRule(
-              pattern: DialPattern('_0Z.'),
-              trunk: TrunkId('carrier'),
-              strip: 1,
-              prepend: '+260',
-            ),
-            OutboundRule(
-                pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
-          ],
-        ),
-        StoreDialplanDirectory(store),
-      ),
-      authenticator: DigestChallenger(
-        realm: _domain,
-        passwordLookup:
-            extensionPasswordLookup(store.extensions, realm: _domain),
-      ),
-      events: bus,
-      clock: () => _now,
-    );
+    buildRouter();
   });
 
   tearDown(() => bus.close());
@@ -241,7 +257,46 @@ void main() {
       expect(route.from?.uri.toString(), 'sip:+260211000000@pbx.example.com');
     });
 
-    test('get 503 for a trunk transport P1 does not support', () async {
+    test('reach a device over the flow it registered on', () async {
+      buildRouter({TransportProtocol.udp, TransportProtocol.wss});
+      final flow = _ep('10.0.0.30', 61000).copyWith(TransportProtocol.wss);
+      await bind('bob', 'sip:bob@df7jal23ls0d.invalid;transport=ws',
+          source: flow);
+
+      final route = (await routeAs('101'))! as B2buaRoute;
+
+      expect(route.destination, flow);
+    });
+
+    test('skip devices on a transport the PBX does not listen on', () async {
+      await bind('bob', 'sip:bob@10.0.0.30:5060;transport=tcp');
+
+      final result = await routeAs('101');
+
+      expect((result! as B2buaReject).statusCode, 480);
+    });
+
+    test('use the Contact transport when a binding has no source', () async {
+      buildRouter({TransportProtocol.udp, TransportProtocol.tcp});
+      await bind('bob', 'sip:bob@10.0.0.30:5070;transport=tcp');
+
+      final route = (await routeAs('101'))! as B2buaRoute;
+
+      expect(route.destination,
+          _ep('10.0.0.30', 5070).copyWith(TransportProtocol.tcp));
+    });
+
+    test('dial out over a TLS trunk when the PBX listens on TLS', () async {
+      buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+
+      final route = (await routeAs('9123'))! as B2buaRoute;
+
+      expect(route.destination.protocol, TransportProtocol.tls);
+      expect(route.destination.port, 5060);
+      expect(route.requestUri.toString(), endsWith(';transport=tls'));
+    });
+
+    test('get 503 for a trunk transport the PBX does not listen on', () async {
       final result = await routeAs('9123');
 
       expect((result! as B2buaReject).statusCode, 503);
@@ -289,4 +344,9 @@ void main() {
       expect((result! as B2buaReject).statusCode, 407);
     });
   });
+}
+
+extension on Endpoint {
+  Endpoint copyWith(TransportProtocol protocol) =>
+      Endpoint(address: address, port: port, protocol: protocol);
 }

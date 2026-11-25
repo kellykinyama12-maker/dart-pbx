@@ -176,5 +176,46 @@ void main() {
       expect(() => PabxConfig(domain: 'pbx example'), throwsFormatException);
       expect(() => PabxConfig(domain: '-pbx'), throwsFormatException);
     });
+
+    test('defaults to one UDP listener on sipPort', () {
+      final config = PabxConfig(domain: 'pbx.test', sipPort: 5070);
+      expect(config.listeners.map((l) => '$l'), ['udp:5070']);
+    });
+
+    test('parses listeners, with default ports and TLS key material', () {
+      final config = PabxConfig.fromJson({
+        'domain': 'pbx.test',
+        'listeners': [
+          {'transport': 'udp'},
+          {'transport': 'tcp'},
+          {'transport': 'tls', 'certificate': 'c.pem', 'privateKey': 'k.pem'},
+          {'transport': 'ws', 'port': 8088},
+          {'transport': 'wss', 'certificate': 'c.pem', 'privateKey': 'k.pem'},
+        ],
+      });
+
+      expect(config.listeners.map((l) => '$l'),
+          ['udp:5060', 'tcp:5060', 'tls:5061', 'ws:8088', 'wss:8443']);
+      expect(PabxConfig.fromJson(config.toJson()).toJson(), config.toJson());
+    });
+
+    test('rejects unusable listener sets', () {
+      expect(
+        () => SipListener(transport: SipTransportKind.tls),
+        throwsArgumentError,
+        reason: 'TLS needs a certificate',
+      );
+      expect(
+        () => PabxConfig(domain: 'pbx.test', listeners: [
+          SipListener(transport: SipTransportKind.udp),
+          SipListener(transport: SipTransportKind.udp, port: 5070),
+        ]),
+        throwsArgumentError,
+      );
+      expect(
+        () => SipListener.fromJson({'transport': 'sctp'}),
+        throwsFormatException,
+      );
+    });
   });
 }

@@ -11,7 +11,10 @@ import 'package:sip_registrar/sip_registrar.dart';
 import 'package:sip_transaction/sip_transaction.dart';
 import 'package:sip_transport/sip_transport.dart';
 
-/// The PBX's SIP side on one socket (decision D-006):
+import 'transports.dart';
+
+/// The PBX's SIP side on one transport (decision D-006), normally the
+/// [MultiSipTransport] from [openSipTransports]:
 ///
 /// ```text
 /// transport ─ SipTransportDemux ─┬─ registrar lane → RegistrarRunner
@@ -70,6 +73,7 @@ final class PabxSipStack {
       authenticator: digest,
       events: this.events,
       resolveHost: resolveHost,
+      transports: listenerProtocols(config),
     );
     final ep = transport.localEndpoint;
     final contact = NameAddr.parse(
