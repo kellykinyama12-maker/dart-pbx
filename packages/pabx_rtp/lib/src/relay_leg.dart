@@ -1,0 +1,196 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'port_pool.dart';
+import 'udp_send_queue.dart';
+
+/// Where a party receives media, from its SDP or learned by latching.
+final class MediaTarget {
+  const MediaTarget(this.address, this.rtpPort, this.rtcpPort);
+
+  final InternetAddress address;
+  final int rtpPort;
+  final int rtcpPort;
+
+  @override
+  String toString() => '${address.address}:$rtpPort/$rtcpPort';
+}
+
+/// Counters for one [RelayLeg]: "in" is media received from its party,
+/// "out" is media sent to it.
+final class LegCounters {
+  int packetsIn = 0;
+  int bytesIn = 0;
+  int packetsOut = 0;
+  int bytesOut = 0;
+
+  /// Received but not forwarded: no peer target yet, or the leg is
+  /// blocked.
+  int packetsDropped = 0;
+
+  /// When the last RTP or RTCP packet arrived from the party.
+  DateTime? get lastPacketAt =>
+      _lastAt ??
+      (_lastMicros < 0
+          ? null
+          : _monoEpoch.add(Duration(microseconds: _lastMicros)));
+
+  // The hot path stores a monotonic timestamp (no allocation); the
+  // DateTime is built on demand. An injected clock sets [_lastAt].
+  DateTime? _lastAt;
+  int _lastMicros = -1;
+
+  static final Stopwatch _mono = Stopwatch()..start();
+  static final DateTime _monoEpoch = DateTime.now();
+}
+
+/// The PBX's side of one media stream with one party: an RTP/RTCP socket
+/// pair the party sends to, and the party's [target] the PBX sends to.
+///
+/// Media is relayed as opaque datagrams to [peer]: whatever arrives here
+/// is sent from the peer's sockets to the peer's target. RTP is not
+/// parsed, so SRTP (SDES keys negotiated end to end) passes unchanged.
+///
+/// **Latching (symmetric RTP, RFC 4961).** The target from the SDP is a
+/// first guess. After every [setTarget], the source of the first RTP
+/// (and, separately, RTCP) packet from the party becomes the target, so
+/// phones behind NAT get their media back.
+final class RelayLeg {
+  RelayLeg(this.sockets, {DateTime Function()? clock})
+      : _clock = clock,
+        _rtpOut = UdpSendQueue(sockets.rtp),
+        _rtcpOut = UdpSendQueue(sockets.rtcp) {
+    _subs = [
+      sockets.rtp.listen((e) => _onEvent(e, rtcp: false)),
+      sockets.rtcp.listen((e) => _onEvent(e, rtcp: true)),
+    ];
+  }
+
+  /// Opens a leg on the next free port pair of [pool].
+  static Future<RelayLeg> open(
+    RtpPortPool pool, {
+    DateTime Function()? clock,
+  }) async =>
+      RelayLeg(await pool.allocate(), clock: clock);
+
+  final RtpSocketPair sockets;
+  final DateTime Function()? _clock;
+  final UdpSendQueue _rtpOut;
+  final UdpSendQueue _rtcpOut;
+  late final List<StreamSubscription<RawSocketEvent>> _subs;
+
+  final LegCounters counters = LegCounters();
+
+  /// The leg media received here is forwarded through.
+  RelayLeg? peer;
+
+  /// Drop media from the party instead of forwarding it.
+  bool blocked = false;
+
+  MediaTarget? _target;
+  bool _rtpLatched = false;
+  bool _rtcpLatched = false;
+  bool _closed = false;
+
+  int get rtpPort => sockets.rtpPort;
+  int get rtcpPort => sockets.rtcpPort;
+
+  /// Where media for the party goes; `null` until known.
+  MediaTarget? get target => _target;
+
+  /// Sets the party's address from its SDP (`null` for none, e.g. a
+  /// `c=0.0.0.0` hold) and re-arms latching.
+  void setTarget(MediaTarget? target) {
+    _target = target;
+    _rtpLatched = false;
+    _rtcpLatched = false;
+  }
+
+  /// Datagrams lost in the send queues.
+  int get sendDropped => _rtpOut.dropped + _rtcpOut.dropped;
+
+  void _onEvent(RawSocketEvent event, {required bool rtcp}) {
+    final socket = rtcp ? sockets.rtcp : sockets.rtp;
+    switch (event) {
+      case RawSocketEvent.write:
+        (rtcp ? _rtcpOut : _rtpOut).flush();
+      case RawSocketEvent.read:
+        // One per event: the socket raises another read event while data
+        // is waiting, and a second receive() would cost a wasted syscall.
+        final dg = socket.receive();
+        if (dg != null) _onDatagram(dg, rtcp: rtcp);
+      default:
+        break;
+    }
+  }
+
+  void _onDatagram(Datagram dg, {required bool rtcp}) {
+    if (_closed) return;
+    counters
+      ..packetsIn += 1
+      ..bytesIn += dg.data.length;
+    final clock = _clock;
+    if (clock == null) {
+      counters._lastMicros = LegCounters._mono.elapsedMicroseconds;
+    } else {
+      counters._lastAt = clock();
+    }
+    _latch(dg, rtcp: rtcp);
+    final p = peer;
+    if (blocked || p == null || !p._send(dg.data, rtcp: rtcp)) {
+      counters.packetsDropped++;
+    }
+  }
+
+  void _latch(Datagram dg, {required bool rtcp}) {
+    if (rtcp ? _rtcpLatched : _rtpLatched) return;
+    final t = _target;
+    if (rtcp) {
+      _rtcpLatched = true;
+      _target = MediaTarget(dg.address, t?.rtpPort ?? dg.port - 1, dg.port);
+    } else {
+      _rtpLatched = true;
+      _target = MediaTarget(
+        dg.address,
+        dg.port,
+        _rtcpLatched || (t != null && t.address == dg.address)
+            ? t!.rtcpPort
+            // Behind NAT the SDP port means nothing: guess RTP + 1 until
+            // RTCP latches.
+            : dg.port + 1,
+      );
+    }
+  }
+
+  bool _send(Uint8List data, {required bool rtcp}) {
+    final t = _target;
+    if (_closed || t == null) return false;
+    if (rtcp) {
+      _rtcpOut.send(data, t.address, t.rtcpPort);
+    } else {
+      _rtpOut.send(data, t.address, t.rtpPort);
+    }
+    counters
+      ..packetsOut += 1
+      ..bytesOut += data.length;
+    return true;
+  }
+
+  /// Closes the sockets and returns the ports to the pool.
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    peer = null;
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    sockets.close();
+  }
+}
+
+/// Connects two legs so each forwards what it receives to the other.
+void bridgeLegs(RelayLeg a, RelayLeg b) {
+  a.peer = b;
+  b.peer = a;
+}

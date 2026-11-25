@@ -1,5 +1,9 @@
-/// Plain RTP/RTCP media legs for SIP endpoints: port pool, symmetric RTP, SDES-SRTP (AES_CM and AEAD_GCM).
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Plain RTP/RTCP media legs for SIP endpoints: a port pool, and relay
+/// legs with symmetric-RTP latching that forward media between two
+/// parties. Packets are relayed opaquely, so end-to-end SDES-SRTP passes
+/// through unchanged.
 library;
+
+export 'src/port_pool.dart';
+export 'src/relay_leg.dart';
+export 'src/udp_send_queue.dart';

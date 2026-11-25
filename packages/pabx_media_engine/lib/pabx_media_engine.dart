@@ -1,5 +1,9 @@
-/// In-process media engine implementing sip_media's RtpengineTransport on top of pabx_rtp, pabx_webrtc and pabx_media.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// In-process media engine: an rtpengine-compatible [RtpengineTransport]
+/// that relays RTP between call parties through `pabx_rtp` legs, so the
+/// PBX anchors media without an external rtpengine (decision D-002).
 library;
+
+import 'package:sip_media/sip_media.dart' show RtpengineTransport;
+
+export 'src/engine.dart';
+export 'src/sdp.dart';

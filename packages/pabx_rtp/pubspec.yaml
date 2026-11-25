@@ -1,5 +1,5 @@
 name: pabx_rtp
-description: 'Plain RTP/RTCP media legs for SIP endpoints: port pool, symmetric RTP, SDES-SRTP (AES_CM and AEAD_GCM).'
+description: 'RTP/RTCP media legs for SIP endpoints: port pool, symmetric-RTP latching, opaque relay (end-to-end SRTP passes through).'
 version: 0.0.1
 publish_to: none
 resolution: workspace
@@ -7,9 +7,7 @@ resolution: workspace
 environment:
   sdk: ^3.6.0
 
-dependencies:
-  pure_dart_webrtc:
-    path: ../../../dart-webrtc
+dependencies: {}
 
 dev_dependencies:
   lints: ^5.0.0
