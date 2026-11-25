@@ -1,7 +1,9 @@
 // CI gate for the dart_pabx workspace.
 //
-//   dart run tool/ci.dart          format check, analyze, unit tests
-//   dart run tool/ci.dart --all    also loopback tests
+//   dart run tool/ci.dart             format check, analyze, unit tests
+//   dart run tool/ci.dart --all       also loopback tests
+//   dart run tool/ci.dart --interop   also the flutter_sip_ua interop suite
+//                                     (needs the Flutter SDK)
 //
 // Run from the workspace root. Exits non-zero on the first failing step.
 
@@ -9,6 +11,7 @@ import 'dart:io';
 
 Future<void> main(List<String> args) async {
   final all = args.contains('--all');
+  final interop = args.contains('--interop');
   final packages = Directory('packages')
       .listSync()
       .whereType<Directory>()
@@ -39,6 +42,11 @@ Future<void> main(List<String> args) async {
           ...excluded,
         ],
         workingDirectory: pkg.path);
+  }
+  if (interop) {
+    // Real flutter_sip_ua phones against the real server; needs Flutter.
+    await _step('interop flutter_sip_ua', 'flutter', ['test'],
+        workingDirectory: 'interop/flutter_sip_ua');
   }
   stdout.writeln('CI passed.');
 }

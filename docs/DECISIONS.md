@@ -94,3 +94,28 @@ for policy outcomes (407 challenge, 403, 404, 480, 486/DND), `B2buaRoute`
 for single targets and trunks, and `B2buaFork` for multi-device
 extensions and ring groups. The B2BUA stays generic, and every PBX
 decision is unit-testable as "INVITE in, `B2buaRouteResult` out".
+
+## D-008 flutter_sip_ua is the reference client
+
+**Status:** accepted (P1.9)
+
+[`flutter_sip_ua`](../../flutter_sip_ua) (pure-Dart SIP, G.711/RTP, UDP,
+WS/WSS and TCP/TLS) is the client dart_pabx is built and tested
+against. Its `SipUserAgent` is fully scriptable (`start`, `makeCall`,
+`answer`, `hangup`, `setHold`, `sendDtmf`, plus registration, call and
+log streams), so interop runs automatically. The harness in
+`interop/flutter_sip_ua` drives several UAs against the real
+`pabx_server` binary over UDP (`dart run tool/ci.dart --interop`).
+
+Consequences:
+
+- The harness is a separate Flutter package because the UA depends on
+  Flutter plugins. The core workspace stays pure Dart and runs without
+  Flutter.
+- The virtual-phone scenarios (`pabx_testkit`, deterministic, every CI
+  run) and the flutter_sip_ua suite (real sockets, real client) are
+  complementary. The latter found U-022…U-025, which the virtual
+  network could not show.
+- Fixes needed in the client are made in `flutter_sip_ua` itself,
+  recorded in [UPSTREAM.md](UPSTREAM.md), and mirrored on the server
+  side when real phones could show the same behaviour (U-023).

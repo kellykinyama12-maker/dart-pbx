@@ -1,0 +1,21 @@
+name: pabx_interop_flutter_sip_ua
+description: 'Interop harness: drives flutter_sip_ua SipUserAgent instances against a real pabx_server over UDP.'
+version: 0.0.1
+publish_to: none
+
+# Not part of the dart_pabx pub workspace: flutter_sip_ua depends on
+# Flutter plugins, so this package needs the Flutter SDK (flutter test).
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_sip_ua:
+    path: ../../../flutter_sip_ua
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter

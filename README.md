@@ -64,5 +64,10 @@ From the workspace root:
 ```bash
 dart pub get              # resolves every package in one go
 dart run tool/ci.dart     # format check, analyze, unit tests (CI gate)
-dart run tool/ci.dart --all   # also loopback tests
+dart run tool/ci.dart --all       # also loopback tests
+dart run tool/ci.dart --interop   # also real flutter_sip_ua phones vs the
+                                  # real server (needs the Flutter SDK)
 ```
+
+The reference SIP client is [`flutter_sip_ua`](../flutter_sip_ua). See
+[interop/flutter_sip_ua](interop/flutter_sip_ua/README.md).

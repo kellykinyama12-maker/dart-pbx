@@ -9,6 +9,8 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `fadaa23` | U-024 | `sip_transport`: UDP datagrams the socket can't take yet are queued and sent on the next write event (were silently dropped) |
+| `b8aa076` | U-023 | `sip_uas`: CANCEL always takes the non-dialog path, so a tagged CANCEL still cancels its INVITE |
 | `5a5ac23` | U-019 | `sip_b2bua`: `callEvents` stream: `B2buaCallAnswered`, `B2buaCallEnded(reason, statusCode)` |
 | `47259bd` | U-016 | `sip_registrar`: the digest username must own the AOR (403 otherwise; `authorizeAor` overrides); `policy` admission hook with `RegistrationAttempt` / `RegistrationRejection` |
 | `5b5c650` | — | `ROADMAP.md`: records the work below as phase P42 |
@@ -78,6 +80,35 @@ included). `pabx_server` turns these into `CallAnswered` / `CallEnded`
 PBX events and tears down rtpengine media on `CallEnded`. Tests: 5 new;
 all 38 `sip_b2bua` tests pass.
 
+### Interop fixes found with flutter_sip_ua (U-023, U-024)
+
+The [flutter_sip_ua harness](../interop/flutter_sip_ua/README.md) found
+two server-side problems that the virtual-network scenarios could not
+show:
+
+- **Tagged CANCEL → 481 (U-023).** Both UAS runners sent any request with
+  a To-tag to dialog lookup. A CANCEL carrying the 180's To-tag found no
+  confirmed dialog, so the callee kept ringing until the ring timeout.
+  RFC 3261 §9.2 matches CANCEL by transaction. Regression test in
+  `sip_b2bua` (fails without the fix).
+- **Lost UDP datagrams (U-024).** `RawDatagramSocket.send` is
+  non-blocking and returns 0 when the socket can't take a datagram yet.
+  On Windows, a probe sending 20 datagrams in a loop had up to 18
+  return 0, and exactly those never arrived. The transport logged a
+  "short write" and dropped them, so a UAS's 487 right after its 200 to
+  CANCEL could vanish. Datagrams now wait in a FIFO and go out on the
+  next write event. The new burst test lost 6 of 20 without the fix.
+## flutter_sip_ua (branch `master`)
+
+The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-reference-client)).
+
+| Commit | Item | Change |
+|---|---|---|
+| `c9277a9` | U-025 | `transport_udp_io`: queue SIP datagrams the socket can't take yet (same issue as U-024) |
+| `1bcb9e2` | U-022 | `sip_user_agent`: CANCEL without the provisional's To-tag (RFC 3261 §9.1); `stop()` no longer crashes when the un-REGISTER's retransmitter fires after close |
+
+Open: U-026, the same unchecked `send()` in the RTP/RTCP and video
+sockets.
 ## dart-webrtc (branch `master`)
 
 | Commit | Item | Change |

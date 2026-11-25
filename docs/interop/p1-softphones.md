@@ -4,6 +4,25 @@ Manual exit check for P1 (see [../phases/P1.md](../phases/P1.md), item
 P1.9). Run it on one LAN. Record the date, versions and results at the
 bottom.
 
+## Automated part
+
+Checks 1–11 run automatically for signalling with the real
+[`flutter_sip_ua`](../../../flutter_sip_ua) client against the real
+server:
+
+```bash
+dart run tool/ci.dart --interop      # needs the Flutter SDK
+```
+
+See [interop/flutter_sip_ua](../../interop/flutter_sip_ua/README.md).
+That suite proves registration, every call outcome, multi-device ringing
+and hold signalling. It cannot prove **audio** (there is no microphone
+under `flutter test`), behaviour on real devices or other vendors'
+phones, the trunk, or the rtpengine pass. Those still need the manual
+run below. A good manual pair is the `flutter_sip_ua` app itself
+(`flutter run -d windows`, account `sip:<PBX IP>:5060`) plus one other
+softphone.
+
 ## Setup
 
 1. Copy `packages/pabx_server/example/pabx.yaml` to `pabx.yaml`:
@@ -68,4 +87,5 @@ and the engine has no leftover sessions after each call (teardown on
 
 | Date | Server commit | Phones / versions | Passed | Notes |
 |---|---|---|---|---|
+| 2026-11-25 | dart_pabx (this commit), dart_sip `fadaa23` | flutter_sip_ua `c9277a9` ×3 (automated, loopback UDP) | 1–11 (signalling) | Automated suite; 5 of 5 consecutive runs green. Found and fixed U-022…U-025 |
 | | | | | |

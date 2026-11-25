@@ -275,6 +275,11 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-019 | `dart_sip` | `sip_b2bua`: `callEvents` lifecycle stream (answered / ended with reason) | P1 | ✅ `5a5ac23` |
 | U-020 | `dart_sip` | `sip_b2bua`: answer 401/407 from a B-leg with per-route credentials (carriers that use digest auth) | P1 exit (credentialed trunks) | ⬜ |
 | U-021 | `dart_sip` | `sip_b2bua`: per-route B-leg transport, so TCP/TLS trunks and phones work next to UDP | P4 | ⬜ |
+| U-022 | `flutter_sip_ua` | CANCEL must not carry the provisional's To-tag (RFC 3261 §9.1); `stop()` crashed on a retransmitter firing after close | P1 | ✅ `1bcb9e2` |
+| U-023 | `dart_sip` | `sip_uas`: match CANCEL by transaction even with a To-tag (RFC 3261 §9.2) | P1 | ✅ `b8aa076` |
+| U-024 | `dart_sip` | `sip_transport`: UDP `send()` dropped datagrams when the socket returned 0 (frequent on Windows); now queued until writable | P1 | ✅ `fadaa23` |
+| U-025 | `flutter_sip_ua` | Same UDP send queue for the SIP transport | P1 | ✅ `c9277a9` |
+| U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ⬜ |
 
 ---
 
