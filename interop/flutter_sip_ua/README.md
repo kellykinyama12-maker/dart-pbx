@@ -17,6 +17,11 @@ flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss \
   --dart-define=SRTP=required
 
+# Codec translation: alice on PCMU, bob on PCMA, the PBX translates.
+flutter test integration_test/audio_call_test.dart -d windows \
+  --dart-define=MEDIA=inprocess \
+  --dart-define=ALICE_CODECS=pcmu --dart-define=BOB_CODECS=pcma
+
 # Media through the PBX's own relay; HOLD=true also checks hold/resume.
 flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=MEDIA=inprocess --dart-define=HOLD=true

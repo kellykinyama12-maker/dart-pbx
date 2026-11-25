@@ -8,6 +8,7 @@
 | [phases/P0.md](phases/P0.md) | P0 Workspace foundations: plan, log, verification |
 | [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: work plan and log |
 | [phases/P2.md](phases/P2.md) | P2 In-process media engine: plan, log, benchmarks |
+| [phases/P4.md](phases/P4.md) | P4 Media processing: slices, codec translation, benchmarks |
 | [phases/P5.md](phases/P5.md) | P5 Call features: plan, design notes, log |
 | [interop/p1-softphones.md](interop/p1-softphones.md) | P1 exit check; checks 1–11 automated with flutter_sip_ua |
 

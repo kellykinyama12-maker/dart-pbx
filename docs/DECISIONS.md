@@ -195,3 +195,35 @@ it exactly as they drive an external rtpengine.
   `mediaTimeoutSeconds` is hung up with `B2bua.hangup` (U-030).
 - The SDP must name an IP the phones can reach: `advertiseAddress`, or
   the bind address when it is one.
+
+## D-012 Codec translation: per-leg negotiation, RTP translator
+
+**Status:** accepted (P4, first slice)
+
+- **Who decides.** `Extension.codecs` lists what an extension's phones
+  may use, preferred first. The router records the caller's and the
+  dialled callee's lists per call; the in-process engine asks for them
+  through its `CodecPolicy`. No lists, no change: SDP and media pass
+  through exactly as before (D-011).
+- **Negotiation, first audio stream.** The offer to the callee lists
+  its allowed codecs, the ones the caller also offered first, so the
+  callee picks a common codec when it can. A common pick is relayed
+  untouched (no CPU, no quality loss). Otherwise the caller is answered
+  with its own first allowed codec and the engine translates each
+  direction. Re-INVITEs keep each leg on its codec.
+- **RTP translator, not mixer** (RFC 3550 §7). PCMU, PCMA and G.722
+  share an 8 kHz RTP clock and frame length, so SSRC, sequence numbers,
+  timestamps and the marker bit are kept and only payload type and
+  payload change. The phones' own RTCP stays valid and is relayed; no
+  stream rewriting or RTCP generation is needed yet. Opus (48 kHz
+  clock) will need timestamp scaling and PBX-generated RTCP.
+- **DTMF.** telephone-event packets are passed with their payload type
+  mapped between legs. Other payload types (e.g. comfort noise) are
+  dropped on translated legs.
+- **SRTP is never translated.** Its keys are end to end (D-010), so a
+  call whose offer carries `a=crypto` is offered only common codecs;
+  translating it needs the PBX to terminate SRTP (later P4 slice).
+- **Limits of this slice.** The callee's list applies to its forward
+  targets too; trunks have no codec list yet; there is no jitter buffer
+  in front of the decoder (stateless G.711 doesn't need one; G.722's
+  ADPCM tolerates loss with a short glitch).

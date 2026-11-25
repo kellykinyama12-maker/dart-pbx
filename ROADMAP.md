@@ -174,7 +174,11 @@ above.
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
 
-### P4 — Media processing and secure SIP media ⬜
+### P4 — Media processing and secure SIP media 🟨
+
+Log: [docs/phases/P4.md](docs/phases/P4.md). Started early (after P5.1):
+✅ codec translation G.711 µ-law ↔ A-law ↔ G.722 with per-leg negotiation
+([D-012](docs/DECISIONS.md#d-012-codec-translation-per-leg-negotiation)).
 
 - `pabx_media`:
   - Adaptive playout jitter buffer and packet-loss concealment

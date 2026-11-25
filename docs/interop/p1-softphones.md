@@ -94,4 +94,5 @@ and the engine has no leftover sessions after each call (teardown on
 | 2026-11-25 | dart_pabx `22ab0e8`, dart_sip `552f20a` | flutter_sip_ua `b4f05ee` (automated: UDP/TCP/TLS/WS/WSS matrix; Windows real-audio probe) | 1–11 on all transports; audio | 15/15 tests, 2 runs green. Audio ~95 % of frames UDP, TLS↔WSS, TCP↔WS. Found U-026, U-027 |
 | 2026-11-25 | dart_pabx `fa406a9`, dart_sip `552f20a` | flutter_sip_ua `7848dd2` (automated: SRTP policy matrix over TLS; Windows audio probe with `SRTP=required`) | SDES-SRTP | 24/24 harness tests. Encrypted audio TLS↔WSS ~3.7 s of 4 s each way |
 | 2026-11-25 | dart_pabx `11216c0`, dart_sip `02ce1b0` | flutter_sip_ua `7848dd2`, `PBX_MEDIA=inprocess` | 1–11 on all transports, SRTP; audio via the PBX relay | 24/24 tests through the in-process engine. Audio probes (UDP; TLS↔WSS + SRTP; hold/resume): 0 packets dropped |
+| 2026-11-25 | dart_pabx `af517fd` | flutter_sip_ua `7848dd2`, alice `[pcmu]` / bob `[pcma]`, `media: inprocess` | codec translation; forwarding suite | PT 0 ↔ PT 8 with seq/ts/SSRC kept, ~178 frames each way, 0 dropped; hold/resume OK; 29/29 harness tests in both media modes |
 | | | | | |
