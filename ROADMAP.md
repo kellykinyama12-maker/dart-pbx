@@ -194,7 +194,10 @@ tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
 DTMF from every source reaches the call controller as events. TLS + SRTP
 calls work with at least one hardware phone.
 
-### P5 — Call features ⬜
+### P5 — Call features 🟨
+
+Log: [docs/phases/P5.md](docs/phases/P5.md). Done: forwarding (always,
+busy, no answer, unreachable), DND, call waiting.
 
 - Hold/resume (re-INVITE `sendonly`/`inactive`) with music on hold.
 - Blind transfer (REFER, RFC 3515) and attended transfer (REFER with
@@ -295,6 +298,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ✅ `b4f05ee` |
 | U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
 | U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ✅ `7848dd2` |
+| U-031 | `dart_sip` | `sip_b2bua`: staged hunts (`B2buaHunt`, advance on busy / no answer / failure) for forwarding, follow-me and ring-group overflow; `B2buaCallAnswered.target` | P5 | ✅ `b6dea91`, `fda38d9` |
 | U-029 | `dart_sip` | `sip_b2bua`: a re-INVITE/UPDATE 2xx body was rewritten with the request's phase, so a media anchor took the answerer's address for the offerer and audio broke after hold; phases now name the sender | P2 | ✅ `92bd3bd` |
 | U-030 | `dart_sip` | `sip_b2bua`: `hangup(aCallId)` for answered calls (BYE both legs, `B2buaEndReason.terminated`), for media timeouts and admin hang-up | P2 | ✅ `02ce1b0` |
 

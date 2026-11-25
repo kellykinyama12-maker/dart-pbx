@@ -9,6 +9,8 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `fda38d9` | U-031 | `sip_b2bua`: hunt stages whose `when` doesn't match are skipped (busy and no-answer to different targets) |
+| `b6dea91` | U-031 | `sip_b2bua`: `B2buaHunt` / `B2buaHuntStage` / `B2buaHuntOutcome`; routes and forks run as one-stage hunts; `B2buaCallAnswered.target` |
 | `02ce1b0` | U-030 | `sip_b2bua`: `hangup(aCallId)` sends BYE on both legs of an answered call; `activeCallIds`; `B2buaEndReason.terminated` |
 | `92bd3bd` | U-029 | `sip_b2bua`: re-INVITE/UPDATE 2xx bodies are rewritten with the phase of the leg that sent them; `sip_media` `BodyPhase` docs say phases name the sender |
 | `552f20a` | U-027 | `sip_b2bua`: random 16-character branch for every in-dialog request (was the clock's leading digits); unused `clock:` parameter removed |
