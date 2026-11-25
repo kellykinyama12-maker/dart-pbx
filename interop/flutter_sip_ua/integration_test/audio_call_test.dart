@@ -1,0 +1,99 @@
+// Real-audio probe of flutter_sip_ua on Windows.
+//
+//   cd interop/flutter_sip_ua
+//   flutter test integration_test/audio_call_test.dart -d windows
+//
+// Builds and runs a Windows app, so the `record` microphone plugin and
+// the `flutter_pcm_sound` speaker plugin are live. Alice and Bob register
+// with a real pabx_server (media: direct), Alice calls Bob, and both
+// sides must decode RTP audio from the other's microphone. Bob's voice
+// (your microphone, looped back) plays on the speakers for the duration.
+import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
+import 'package:flutter_sip_ua/sip/audio/rtp_types.dart';
+import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:pabx_interop_flutter_sip_ua/audio_probe.dart';
+import 'package:pabx_interop_flutter_sip_ua/pbx_process.dart';
+import 'package:pabx_interop_flutter_sip_ua/softphone.dart';
+
+const _domain = 'pbx.test';
+/// Seconds to stay in the call: `--dart-define=TALK_SECONDS=20` gives you
+/// time to speak and hear yourself.
+const _talkTime = Duration(
+  seconds: int.fromEnvironment('TALK_SECONDS', defaultValue: 4),
+);
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('a call through the PBX carries audio in both directions', (
+    tester,
+  ) async {
+    final pbx = await PbxProcess.start(
+      workspace: PbxProcess.findWorkspace(),
+      domain: _domain,
+      configBody: '''
+extensions:
+  - {number: '100', sipUser: alice, password: pw-alice}
+  - {number: '101', sipUser: bob, password: pw-bob}
+''',
+    );
+    addTearDown(pbx.stop);
+
+    final taps = <String, List<String>>{'alice': [], 'bob': []};
+    // flutter_pcm_sound is a process-wide singleton: only Alice plays
+    // through the speakers, Bob's sink just measures.
+    final aliceHears = ProbeSink(PcmAudioSink());
+    final bobHears = ProbeSink();
+    Softphone phone(String user, ProbeSink sink) => Softphone(
+      user,
+      password: 'pw-$user',
+      audioSinkFactory: () => sink,
+      rtpPacketTap: (RtpFlow flow, String summary) =>
+          taps[user]!.add('${flow.name} $summary'),
+    );
+    final alice = phone('alice', aliceHears);
+    final bob = phone('bob', bobHears);
+    for (final p in [alice, bob]) {
+      p.ua.logStream.listen((l) => printOnFailure('[${p.username}] $l'));
+      await p.start(domain: _domain, pbxPort: pbx.port);
+      addTearDown(p.stop);
+      expect(await p.registered(), RegistrationState.registered);
+    }
+
+    final out = await alice.call('101');
+    final inc = await bob.incoming();
+    await bob.ua.answer(inc.id);
+    await alice.expectState(out, CallState.active);
+    await pbx.waitForEvent('answered');
+
+    await Future<void>.delayed(_talkTime);
+
+    // ignore: avoid_print
+    print('''
+--- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call) ---
+alice heard: $aliceHears
+bob heard:   $bobHears
+alice RTP tap:
+  ${taps['alice']!.join('\n  ')}
+bob RTP tap:
+  ${taps['bob']!.join('\n  ')}
+''');
+
+    alice.ua.hangup(out.id);
+    await bob.expectState(inc, CallState.ended);
+    await pbx.waitForEvent('ended: answered');
+
+    final micErrors = [
+      for (final t in taps.values) ...t.where((l) => l.contains('ERROR')),
+    ];
+    expect(micErrors, isEmpty, reason: 'microphone capture must start');
+    // 50 packets/s at 20 ms ptime. Microphone start-up and jitter-buffer
+    // fill cost a few hundred ms; losing more than a quarter means packets
+    // are being dropped (as they were before flutter_sip_ua U-026).
+    final minFrames = _talkTime.inSeconds * 50 * 3 ~/ 4;
+    expect(bobHears.frames, greaterThan(minFrames), reason: 'alice → bob');
+    expect(aliceHears.frames, greaterThan(minFrames), reason: 'bob → alice');
+  });
+}

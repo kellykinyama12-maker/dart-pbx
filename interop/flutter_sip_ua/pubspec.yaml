@@ -19,3 +19,9 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
+
+# The client UI (lib/main.dart) uses Material icons.
+flutter:
+  uses-material-design: true

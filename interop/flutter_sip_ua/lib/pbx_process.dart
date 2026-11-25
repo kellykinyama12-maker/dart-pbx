@@ -7,6 +7,31 @@ import 'dart:io';
 final class PbxProcess {
   PbxProcess._(this.port, this._process, this._dir);
 
+  /// The dart_pabx workspace root: the nearest directory above the
+  /// current directory or the running executable whose pubspec declares
+  /// `dart_pabx_workspace`. A desktop test app does not run from the
+  /// project folder, so both starting points are tried.
+  static String findWorkspace() {
+    for (final start in [
+      Directory.current,
+      File(Platform.resolvedExecutable).parent,
+    ]) {
+      Directory? dir = start.absolute;
+      while (dir != null) {
+        final pubspec = File('${dir.path}/pubspec.yaml');
+        if (pubspec.existsSync() &&
+            pubspec.readAsStringSync().contains('name: dart_pabx_workspace')) {
+          return dir.path;
+        }
+        final parent = dir.parent;
+        dir = parent.path == dir.path ? null : parent;
+      }
+    }
+    throw StateError(
+      'dart_pabx workspace not found above ${Directory.current}',
+    );
+  }
+
   final int port;
   final Process _process;
   final Directory _dir;

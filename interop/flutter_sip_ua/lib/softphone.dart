@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter_sip_ua/sip/audio/audio_sink.dart';
+import 'package:flutter_sip_ua/sip/audio/rtp_types.dart';
 import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
 
 /// A `flutter_sip_ua` [SipUserAgent] driven from a test.
@@ -8,11 +10,19 @@ import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
 /// this wrapper keeps the latest object per call and polls its state
 /// instead of matching individual stream events.
 final class Softphone {
-  Softphone(this.username, {required this.password});
+  Softphone(
+    this.username, {
+    required this.password,
+    AudioSink Function()? audioSinkFactory,
+    RtpPacketTap? rtpPacketTap,
+  }) : ua = SipUserAgent(
+         audioSinkFactory: audioSinkFactory,
+         rtpPacketTap: rtpPacketTap,
+       );
 
   final String username;
   final String password;
-  final SipUserAgent ua = SipUserAgent();
+  final SipUserAgent ua;
   final Map<String, SipCall> calls = {};
   final List<String> log = [];
   final List<StreamSubscription<Object?>> _subs = [];
