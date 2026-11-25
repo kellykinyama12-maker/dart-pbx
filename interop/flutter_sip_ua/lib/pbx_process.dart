@@ -5,7 +5,7 @@ import 'dart:io';
 /// A real `pabx_server` process on a loopback UDP port, started from the
 /// dart_pabx workspace with a generated YAML config.
 final class PbxProcess {
-  PbxProcess._(this.port, this._process, this._dir);
+  PbxProcess._(this.port, this.ports, this._process, this._dir);
 
   /// The dart_pabx workspace root: the nearest directory above the
   /// current directory or the running executable whose pubspec declares
@@ -32,7 +32,23 @@ final class PbxProcess {
     );
   }
 
+  /// The UDP listener's port.
   final int port;
+
+  /// Listener port per transport (udp, 	cp, 	ls, ws, wss).
+  final Map<String, int> ports;
+
+  /// The serverUri a flutter_sip_ua account uses to reach the PBX over
+  /// [transport].
+  Uri serverUri(String transport) {
+    final port = ports[transport]!;
+    return switch (transport) {
+      'udp' => Uri.parse('sip:127.0.0.1:$port'),
+      'tcp' || 'tls' => Uri.parse('sip:127.0.0.1:$port;transport=$transport'),
+      _ => Uri.parse('$transport://127.0.0.1:$port'),
+    };
+  }
+
   final Process _process;
   final Directory _dir;
   final List<String> output = [];
@@ -47,24 +63,46 @@ final class PbxProcess {
   }
 
   /// Start the server with [configBody] appended to a generated `pbx:`
-  /// section (domain, loopback bind, a free port). [workspace] is the
-  /// dart_pabx root.
+  /// section (domain, loopback bind, a free port per transport in
+  /// [transports]). TLS and WSS use the self-signed test certificate in
+  /// pabx_server's test fixtures. [workspace] is the dart_pabx root.
   static Future<PbxProcess> start({
     required String workspace,
     required String domain,
     required String configBody,
     int ringTimeoutSeconds = 30,
+    Set<String> transports = const {'udp'},
   }) async {
     final probe = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = probe.port;
     probe.close();
+    final ports = <String, int>{'udp': port};
+    for (final t in transports.where((t) => t != 'udp')) {
+      final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      ports[t] = s.port;
+      await s.close();
+    }
     final dir = await Directory.systemTemp.createTemp('pabx_interop');
+    final fixtures = '$workspace/packages/pabx_server/test/fixtures';
+    for (final name in ['server_cert.pem', 'server_key.pem']) {
+      File('$fixtures/$name').copySync('${dir.path}/$name');
+    }
+    final listeners = [
+      for (final MapEntry(key: t, value: p) in ports.entries)
+        if (t == 'tls' || t == 'wss')
+          '    - {transport: $t, port: $p, certificate: server_cert.pem, '
+              'privateKey: server_key.pem}'
+        else
+          '    - {transport: $t, port: $p}',
+    ].join('\n');
     final config = File('${dir.path}/pabx.yaml')
       ..writeAsStringSync('''
 pbx:
   domain: $domain
   bindAddress: 127.0.0.1
   sipPort: $port
+  listeners:
+$listeners
   ringTimeoutSeconds: $ringTimeoutSeconds
 $configBody
 ''');
@@ -74,10 +112,11 @@ $configBody
       workingDirectory: workspace,
       runInShell: true,
     );
-    final pbx = PbxProcess._(port, process, dir);
+    final pbx = PbxProcess._(port, ports, process, dir);
     void onLine(String line) {
       pbx.output.add(line);
-      pbx._lines.add(line);
+      // stdout can still deliver lines after stop() closed the stream.
+      if (!pbx._lines.isClosed) pbx._lines.add(line);
     }
 
     process.stdout

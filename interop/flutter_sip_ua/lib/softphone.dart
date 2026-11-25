@@ -27,7 +27,12 @@ final class Softphone {
   final List<String> log = [];
   final List<StreamSubscription<Object?>> _subs = [];
 
-  Future<void> start({required String domain, required int pbxPort}) async {
+  /// Registers via [serverUri], default UDP to [pbxPort] on loopback.
+  Future<void> start({
+    required String domain,
+    int? pbxPort,
+    Uri? serverUri,
+  }) async {
     _subs
       ..add(ua.callStream.listen((c) => calls[c.id] = c))
       ..add(ua.logStream.listen(log.add));
@@ -36,7 +41,7 @@ final class Softphone {
         username: username,
         password: password,
         domain: domain,
-        serverUri: Uri.parse('sip:127.0.0.1:$pbxPort'),
+        serverUri: serverUri ?? Uri.parse('sip:127.0.0.1:$pbxPort'),
       ),
     );
   }

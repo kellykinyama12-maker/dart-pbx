@@ -8,6 +8,11 @@
 // with a real pabx_server (media: direct), Alice calls Bob, and both
 // sides must decode RTP audio from the other's microphone. Bob's voice
 // (your microphone, looped back) plays on the speakers for the duration.
+//
+// Each phone's SIP transport (udp, tcp, tls, ws, wss) is chosen with
+// --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss.
+import 'dart:io';
+
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
 import 'package:flutter_sip_ua/sip/audio/rtp_types.dart';
 import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
@@ -18,11 +23,17 @@ import 'package:pabx_interop_flutter_sip_ua/pbx_process.dart';
 import 'package:pabx_interop_flutter_sip_ua/softphone.dart';
 
 const _domain = 'pbx.test';
+
 /// Seconds to stay in the call: `--dart-define=TALK_SECONDS=20` gives you
 /// time to speak and hear yourself.
 const _talkTime = Duration(
   seconds: int.fromEnvironment('TALK_SECONDS', defaultValue: 4),
 );
+
+const _transports = {
+  'alice': String.fromEnvironment('ALICE_TRANSPORT', defaultValue: 'udp'),
+  'bob': String.fromEnvironment('BOB_TRANSPORT', defaultValue: 'udp'),
+};
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -30,9 +41,15 @@ void main() {
   testWidgets('a call through the PBX carries audio in both directions', (
     tester,
   ) async {
+    final workspace = PbxProcess.findWorkspace();
+    // WSS phones verify the PBX's self-signed test certificate.
+    SecurityContext.defaultContext.setTrustedCertificates(
+      '$workspace/packages/pabx_server/test/fixtures/server_cert.pem',
+    );
     final pbx = await PbxProcess.start(
-      workspace: PbxProcess.findWorkspace(),
+      workspace: workspace,
       domain: _domain,
+      transports: _transports.values.toSet(),
       configBody: '''
 extensions:
   - {number: '100', sipUser: alice, password: pw-alice}
@@ -57,7 +74,10 @@ extensions:
     final bob = phone('bob', bobHears);
     for (final p in [alice, bob]) {
       p.ua.logStream.listen((l) => printOnFailure('[${p.username}] $l'));
-      await p.start(domain: _domain, pbxPort: pbx.port);
+      await p.start(
+        domain: _domain,
+        serverUri: pbx.serverUri(_transports[p.username]!),
+      );
       addTearDown(p.stop);
       expect(await p.registered(), RegistrationState.registered);
     }
