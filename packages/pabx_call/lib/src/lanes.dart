@@ -6,16 +6,40 @@ enum PabxLane {
   /// REGISTER requests.
   registrar,
 
-  /// Everything else, including all responses. Give this lane to the
-  /// B2BUA as both its A-leg and B-leg transport.
+  /// SUBSCRIBE requests, and responses to the presence server's NOTIFYs.
+  presence,
+
+  /// Everything else, including all other responses. Give this lane to
+  /// the B2BUA as both its A-leg and B-leg transport.
   calls,
 }
 
-/// [SipDemuxRouter] for the PBX socket.
-Iterable<PabxLane> routePabxLane(InboundSipMessage inbound) {
-  final msg = inbound.message;
-  if (msg is SipRequest && msg.method == 'REGISTER') {
-    return const [PabxLane.registrar];
-  }
-  return const [PabxLane.calls];
-}
+/// [SipDemuxRouter] for the PBX socket, without a presence server.
+Iterable<PabxLane> routePabxLane(InboundSipMessage inbound) =>
+    pabxLaneRouter()(inbound);
+
+/// [SipDemuxRouter] for the PBX socket. [isSubscription] says whether a
+/// Call-ID is one of the presence server's subscription dialogs, so its
+/// NOTIFY responses reach it (the B2BUA sends NOTIFYs too, for REFER).
+Iterable<PabxLane> Function(InboundSipMessage) pabxLaneRouter({
+  bool Function(String callId)? isSubscription,
+}) =>
+    (inbound) {
+      final msg = inbound.message;
+      if (msg is SipRequest) {
+        return switch (msg.method) {
+          'REGISTER' => const [PabxLane.registrar],
+          'SUBSCRIBE' => const [PabxLane.presence],
+          _ => const [PabxLane.calls],
+        };
+      }
+      final callId = msg.callId;
+      if (isSubscription != null &&
+          callId != null &&
+          msg is SipResponse &&
+          msg.parseCSeq().method == 'NOTIFY' &&
+          isSubscription(callId)) {
+        return const [PabxLane.presence];
+      }
+      return const [PabxLane.calls];
+    };

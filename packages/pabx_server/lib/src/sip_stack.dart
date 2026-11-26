@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
+import 'package:pabx_presence/pabx_presence.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_auth/sip_auth.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
@@ -53,7 +54,7 @@ final class PabxSipStack {
     );
     _demux = SipTransportDemux<PabxLane>(
       inner: transport,
-      router: routePabxLane,
+      router: pabxLaneRouter(isSubscription: (id) => blf.ownsCallId(id)),
       onError: onError,
     );
     registrar = RegistrarRunner(
@@ -79,6 +80,17 @@ final class PabxSipStack {
     final ep = transport.localEndpoint;
     final contact = NameAddr.parse(
       '<sip:pbx@${contactHost ?? ep.address.address}:${ep.port}>',
+    );
+    blf = BlfServer(
+      transport: _demux.lane(PabxLane.presence),
+      domain: config.domain,
+      store: store,
+      activity: router.activity,
+      authenticator: digest,
+      contact: contact,
+      parkSlots: dialplanConfig.features.parkSlots,
+      scheduler: scheduler,
+      onError: onError,
     );
     final calls = _demux.lane(PabxLane.calls);
     b2bua = B2bua(
@@ -107,6 +119,9 @@ final class PabxSipStack {
   late final RegistrarRunner registrar;
   late final CallRouter router;
   late final B2bua b2bua;
+
+  /// Busy lamp fields (SUBSCRIBE `Event: dialog`).
+  late final BlfServer blf;
   late final SipTransportDemux<PabxLane> _demux;
 
   Future<void> start() async {
@@ -114,6 +129,7 @@ final class PabxSipStack {
     _startedSub =
         events.on<CallStarted>().listen((e) => _started.add(e.callId));
     await registrar.start();
+    await blf.start();
     await b2bua.start();
     _demux.start();
   }
@@ -124,6 +140,7 @@ final class PabxSipStack {
     }
     _parkTimers.clear();
     await b2bua.stop();
+    await blf.stop();
     await registrar.stop();
     await _demux.stop();
     await _callEventsSub?.cancel();

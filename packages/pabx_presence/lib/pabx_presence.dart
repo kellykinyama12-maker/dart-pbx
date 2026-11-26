@@ -1,5 +1,5 @@
-/// Presence and BLF for dart_pabx: dialog-info and PIDF state published over sip_event.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Presence for dart_pabx: busy lamp fields over the dialog event
+/// package (RFC 4235), see [BlfServer].
 library;
+
+export 'src/blf_server.dart';

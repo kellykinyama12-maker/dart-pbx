@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:pabx_core/pabx_core.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
 import 'package:sip_core/sip_core.dart';
@@ -11,6 +13,47 @@ import 'package:sip_core/sip_core.dart';
 /// transfers, and later for BLF and pickup.
 final class ExtensionActivity {
   final Map<String, _Call> _calls = {};
+
+  /// Fires (asynchronously, coalesced per microtask) after any change, for
+  /// busy lamps.
+  Stream<void> get changes => _changes.stream;
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+  bool _changePending = false;
+
+  void _changed() {
+    if (_changePending || _changes.isClosed) return;
+    _changePending = true;
+    scheduleMicrotask(() {
+      _changePending = false;
+      if (!_changes.isClosed) _changes.add(null);
+    });
+  }
+
+  /// What [number] is doing, one entry per call it is in or ringing for.
+  List<ExtensionDialog> dialogsOf(ExtensionNumber number) => [
+        for (final MapEntry(key: id, value: c) in _calls.entries)
+          if (c.caller == number)
+            ExtensionDialog(
+              callId: id,
+              outgoing: true,
+              answered: c.answered,
+              remote: c.answered ? c.calleeIdentity : null,
+            )
+          else if (c.answered && c.answeredBy == number)
+            ExtensionDialog(
+              callId: id,
+              outgoing: false,
+              answered: true,
+              remote: c.callerIdentity,
+            )
+          else if (!c.answered && c.targets.values.contains(number))
+            ExtensionDialog(
+              callId: id,
+              outgoing: false,
+              answered: false,
+              remote: c.callerIdentity,
+            ),
+      ];
 
   /// Called by the router for every call it routes. [callerIdentity] is
   /// who the callee sees.
@@ -27,6 +70,7 @@ final class ExtensionActivity {
       ..callerIdentity = callerIdentity
       ..callerCodecs = callerCodecs
       ..calleeCodecs = calleeCodecs;
+    _changed();
   }
 
   /// The codecs the caller's or the callee's side of [callId] may use
@@ -58,6 +102,7 @@ final class ExtensionActivity {
         ..answeredBy = target == null ? null : call.targets[target]
         ..calleeIdentity = target?.to;
     }
+    _changed();
     return call.answeredBy;
   }
 
@@ -136,6 +181,7 @@ final class ExtensionActivity {
     } else {
       call.answeredBy = null;
     }
+    _changed();
     return (slot: park.slot, parker: park.parker);
   }
 
@@ -237,6 +283,7 @@ final class ExtensionActivity {
         ..calleeIdentity = identity
         ..calleeCodecs = codecs;
     }
+    _changed();
     return number;
   }
 
@@ -247,7 +294,10 @@ final class ExtensionActivity {
       _parked.removeWhere((_, id) => id == callId);
     }
     _taking.removeWhere((id, t) => id == callId || t.target == callId);
+    _changed();
   }
+
+  Future<void> close() => _changes.close();
 
   /// An INVITE that was going to take a call (pickup, retrieve) failed.
   void notTaking(String callId) => _taking.remove(callId);
@@ -271,4 +321,25 @@ final class _Call {
   List<String>? calleeCodecs;
   ({Map<B2buaRoute, ExtensionNumber> targets, List<String>? codecs})? referral;
   ({String slot, ExtensionNumber? parker, bool parkerIsCaller})? parking;
+}
+
+/// One of an extension's calls, as a busy lamp shows it.
+final class ExtensionDialog {
+  const ExtensionDialog({
+    required this.callId,
+    required this.outgoing,
+    required this.answered,
+    this.remote,
+  });
+
+  final String callId;
+
+  /// The extension placed the call.
+  final bool outgoing;
+
+  /// Talking (else ringing, or calling out).
+  final bool answered;
+
+  /// The other party, when known.
+  final NameAddr? remote;
 }

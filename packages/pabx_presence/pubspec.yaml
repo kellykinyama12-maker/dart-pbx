@@ -8,11 +8,27 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
+  pabx_call:
+    path: ../pabx_call
   pabx_core:
     path: ../pabx_core
+  pabx_store:
+    path: ../pabx_store
+  sip_auth:
+    path: ../../../dart_sip/packages/sip_auth
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
   sip_event:
     path: ../../../dart_sip/packages/sip_event
+  sip_transaction:
+    path: ../../../dart_sip/packages/sip_transaction
+  sip_transport:
+    path: ../../../dart_sip/packages/sip_transport
 
 dev_dependencies:
   lints: ^5.0.0
+  sip_b2bua:
+    path: ../../../dart_sip/packages/sip_b2bua
+  sip_testnet:
+    path: ../../../dart_sip/packages/sip_testnet
   test: ^1.25.0
