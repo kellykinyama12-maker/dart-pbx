@@ -80,6 +80,7 @@ final _config = DialplanConfig(
     _rule('_+.', 'carrier'),
     _rule('_8XXX', 'missing'),
   ],
+  features: FeatureCodes(parkSlots: ['701', '702']),
 );
 
 /// Compact rendering so the table below reads like a spec.
@@ -95,6 +96,8 @@ String _describe(RouteDecision d) => switch (d) {
             '${callerId == null ? '' : ' as $callerId'}'
             '${emergency ? ' (emergency)' : ''}',
       ToRingGroup(:final group) => 'group ${group.number}',
+      ToPickup(:final target) => 'pickup ${target ?? 'group'}',
+      ToParkSlot(:final slot) => 'park $slot',
       Reject(:final status) => 'reject $status',
     };
 
@@ -151,6 +154,10 @@ void main() {
     ('rule matches but its trunk is missing', fromAlice, '8123', 'reject 503'),
     ('too short for any rule', fromAlice, '0', 'reject 404'),
     ('feature code without a rule', fromAlice, '*70', 'reject 404'),
+    ('group pickup', fromAlice, '*8', 'pickup group'),
+    ('directed pickup', fromAlice, '**101', 'pickup 101'),
+    ('park slot', fromAlice, '702', 'park 702'),
+    ('park slots are internal only', fromCarrier, '701', 'reject 404'),
     ('disabled caller', fromDisabled, '101', 'reject 403'),
     ('disabled caller dialling out', fromDisabled, '0211123456', 'reject 403'),
     // Malformed input.
@@ -174,6 +181,19 @@ void main() {
         expect(_describe(await dialplan.route(origin, dialled)), expected);
       });
     }
+
+    test('feature codes read from JSON, slots as a range', () {
+      final f = FeatureCodes.fromJson(
+        {'pickup': '*9', 'parkSlots': '701-703', 'parkTimeoutSeconds': 30},
+      );
+      expect(f.pickup, '*9');
+      expect(f.parkSlots, ['701', '702', '703']);
+      expect(f.parkTimeout, const Duration(seconds: 30));
+      expect(f.stripWithhold('*670977123456'), ('0977123456', true));
+      expect(f.stripWithhold('*67'), ('*67', false));
+      expect(() => FeatureCodes.fromJson({'parkSlots': '9-1'}),
+          throwsFormatException);
+    });
 
     test('emergency uses the pinned trunk even when it is disabled', () async {
       final plan = Dialplan(

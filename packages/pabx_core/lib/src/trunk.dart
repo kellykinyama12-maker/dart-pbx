@@ -48,7 +48,15 @@ final class Trunk {
     this.fromDomain,
     this.maxChannels = 30,
     this.enabled = true,
+    this.countryCode,
+    this.nationalPrefix = '0',
+    this.internationalPrefix = '00',
+    this.trustPai = false,
   }) {
+    if (countryCode != null &&
+        !RegExp(r'^[1-9]\d{0,2}$').hasMatch(countryCode!)) {
+      throw FormatException('invalid country code', countryCode);
+    }
     if (host.isEmpty || host.contains(RegExp(r'\s'))) {
       throw FormatException('invalid trunk host', host);
     }
@@ -83,6 +91,11 @@ final class Trunk {
       fromDomain: readOptionalString(json, 'fromDomain'),
       maxChannels: readInt(json, 'maxChannels', fallback: 30),
       enabled: readBool(json, 'enabled', fallback: true),
+      countryCode: readOptionalString(json, 'countryCode'),
+      nationalPrefix: readOptionalString(json, 'nationalPrefix') ?? '0',
+      internationalPrefix:
+          readOptionalString(json, 'internationalPrefix') ?? '00',
+      trustPai: readBool(json, 'trustPai', fallback: false),
     );
   }
 
@@ -107,6 +120,45 @@ final class Trunk {
   final int maxChannels;
   final bool enabled;
 
+  /// Country calling code (e.g. `260`) for turning the carrier's national
+  /// caller IDs into E.164; without it only international forms are.
+  final String? countryCode;
+
+  /// Prefix of national numbers (`0977…`).
+  final String nationalPrefix;
+
+  /// Prefix of international numbers (`00…`).
+  final String internationalPrefix;
+
+  /// The carrier's `P-Asserted-Identity` names the caller (RFC 3325);
+  /// otherwise only its `From` is read.
+  final bool trustPai;
+
+  /// [cli] (a caller ID as the carrier sent it) in E.164 when it can be
+  /// read as one, else `null`.
+  E164Number? normalise(String cli) {
+    final digits = cli.replaceAll(RegExp(r'[\s\-().]'), '');
+    if (digits.startsWith('+')) return E164Number.tryParse(digits);
+    if (!RegExp(r'^\d+$').hasMatch(digits)) return null;
+    if (internationalPrefix.isNotEmpty &&
+        digits.startsWith(internationalPrefix)) {
+      return E164Number.tryParse(
+          '+${digits.substring(internationalPrefix.length)}');
+    }
+    final cc = countryCode;
+    if (cc == null) return null;
+    if (nationalPrefix.isNotEmpty && digits.startsWith(nationalPrefix)) {
+      return E164Number.tryParse(
+          '+$cc${digits.substring(nationalPrefix.length)}');
+    }
+    // Already international without '+' (e.g. 260977…) is ambiguous with
+    // short local numbers, so only long numbers starting with the code.
+    if (digits.startsWith(cc) && digits.length >= cc.length + 8) {
+      return E164Number.tryParse('+$digits');
+    }
+    return null;
+  }
+
   Map<String, Object?> toJson() => {
         'id': id.value,
         'host': host,
@@ -118,6 +170,11 @@ final class Trunk {
         if (fromDomain != null) 'fromDomain': fromDomain,
         'maxChannels': maxChannels,
         'enabled': enabled,
+        if (countryCode != null) 'countryCode': countryCode,
+        if (nationalPrefix != '0') 'nationalPrefix': nationalPrefix,
+        if (internationalPrefix != '00')
+          'internationalPrefix': internationalPrefix,
+        if (trustPai) 'trustPai': true,
       };
 
   @override

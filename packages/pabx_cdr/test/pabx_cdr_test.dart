@@ -116,6 +116,33 @@ void main() {
       expect(call.talkDuration, const Duration(seconds: 78));
     });
 
+    test('records a pickup, and a park then a retrieve', () async {
+      bus
+        ..emit(CallStarted(_at(0),
+            callId: 'c1', from: 'a', to: '101', callerExtension: _ext('100')))
+        ..emit(CallAnswered(_at(5),
+            callId: 'c1', answeredBy: _ext('102'), pickedUp: true))
+        ..emit(CallParked(_at(10),
+            callId: 'c1',
+            slot: '701',
+            callerParked: true,
+            parkedBy: _ext('102')))
+        ..emit(CallTransferred(_at(30),
+            callId: 'c1', callerReplaced: false, connectedTo: _ext('103')))
+        ..emit(CallEnded(_at(40),
+            callId: 'c1', disposition: CallDisposition.answered));
+      await pumpEventQueue();
+
+      final r = written.single;
+      expect(r.pickedUp, isTrue);
+      expect(r.answeredBy, _ext('102'));
+      expect(r.transfers.first.parkSlot, '701');
+      expect(r.transfers.first.callerReplaced, isFalse,
+          reason: 'the callee parked the caller');
+      expect(r.finalParties, (caller: _ext('100'), callee: _ext('103')));
+      expect(r.toCsvRow()[CdrRecord.csvHeader.indexOf('picked_up')], 'yes');
+    });
+
     test('a failing sink does not stop the others', () async {
       final errors = <Object>[];
       final good = <CdrRecord>[];
@@ -160,7 +187,7 @@ void main() {
       expect(lines.first, CdrRecord.csvHeader.join(','));
       expect(lines.skip(1).map((l) => l.split(',').first), ['c1', 'c2', 'c3']);
       expect(lines[1].split(',').length, CdrRecord.csvHeader.length);
-      expect(lines[1], contains(',100,,,101,answered,,3,60,0,100,101,'));
+      expect(lines[1], contains(',100,,,101,,answered,,3,60,0,100,101,'));
     });
 
     test('quotes cells with commas, quotes and line breaks', () {

@@ -163,13 +163,102 @@ final class RingGroup {
       };
 }
 
+/// Codes extensions dial for PBX features.
+final class FeatureCodes {
+  FeatureCodes({
+    this.withhold = '*67',
+    this.pickup = '*8',
+    this.directedPickup = '**',
+    List<String> parkSlots = const [],
+    this.parkTimeout = const Duration(seconds: 60),
+  }) : parkSlots = List.unmodifiable(parkSlots) {
+    for (final code in [withhold, pickup, directedPickup, ...parkSlots]) {
+      if (!RegExp(r'^[0-9*#]+$').hasMatch(code)) {
+        throw FormatException('feature code must be digits, * or #', code);
+      }
+    }
+  }
+
+  /// `parkSlots` is a list (`['701', '702']`) or a range (`'701-709'`).
+  factory FeatureCodes.fromJson(Map<String, Object?> json) {
+    String code(String key, String fallback) {
+      final v = json[key] ?? fallback;
+      if (v is! String) throw FormatException('features.$key: a string');
+      return v;
+    }
+
+    final slots = switch (json['parkSlots']) {
+      null => const <String>[],
+      final String range => _range(range),
+      final List<Object?> l when l.every((s) => s is String) =>
+        l.cast<String>(),
+      _ => throw const FormatException(
+          'features.parkSlots: a list or a range like 701-709'),
+    };
+    final timeout = json['parkTimeoutSeconds'] ?? 60;
+    if (timeout is! int || timeout < 5) {
+      throw const FormatException('features.parkTimeoutSeconds: >= 5');
+    }
+    return FeatureCodes(
+      withhold: code('withhold', '*67'),
+      pickup: code('pickup', '*8'),
+      directedPickup: code('directedPickup', '**'),
+      parkSlots: slots,
+      parkTimeout: Duration(seconds: timeout),
+    );
+  }
+
+  static List<String> _range(String range) {
+    final m = RegExp(r'^(\d+)-(\d+)$').firstMatch(range);
+    final from = m == null ? null : int.parse(m[1]!);
+    final to = m == null ? null : int.parse(m[2]!);
+    if (from == null || to == null || to < from || to - from > 999) {
+      throw FormatException('features.parkSlots: bad range', range);
+    }
+    return [for (var i = from; i <= to; i++) '$i'];
+  }
+
+  /// Prefix that withholds the caller's identity for one call.
+  final String withhold;
+
+  /// Picks up a call ringing in the caller's pickup group.
+  final String pickup;
+
+  /// Followed by an extension number: picks up a call ringing there.
+  final String directedPickup;
+
+  /// Numbers a call can be transferred to (parked) and dialled to
+  /// retrieve it.
+  final List<String> parkSlots;
+
+  /// A parked call rings back whoever parked it after this long.
+  final Duration parkTimeout;
+
+  /// [dialled] without the withhold prefix, and whether it had it.
+  (String, bool) stripWithhold(String dialled) => withhold.isNotEmpty &&
+          dialled.startsWith(withhold) &&
+          dialled.length > withhold.length
+      ? (dialled.substring(withhold.length), true)
+      : (dialled, false);
+
+  Map<String, Object?> toJson() => {
+        'withhold': withhold,
+        'pickup': pickup,
+        'directedPickup': directedPickup,
+        if (parkSlots.isNotEmpty) 'parkSlots': parkSlots,
+        'parkTimeoutSeconds': parkTimeout.inSeconds,
+      };
+}
+
 final class DialplanConfig {
   DialplanConfig({
     Set<String> emergencyNumbers = const {},
     this.emergencyTrunk,
     List<OutboundRule> outboundRules = const [],
     List<RingGroup> ringGroups = const [],
-  })  : emergencyNumbers = Set.unmodifiable(emergencyNumbers),
+    FeatureCodes? features,
+  })  : features = features ?? FeatureCodes(),
+        emergencyNumbers = Set.unmodifiable(emergencyNumbers),
         outboundRules = List.unmodifiable(outboundRules),
         ringGroups = {for (final g in ringGroups) g.number: g} {
     if (this.ringGroups.length != ringGroups.length) {
@@ -182,6 +271,10 @@ final class DialplanConfig {
     final rules = json['outboundRules'] ?? const <Object?>[];
     final trunk = json['emergencyTrunk'];
     final groups = json['ringGroups'] ?? const <Object?>[];
+    final features = json['features'] ?? const <String, Object?>{};
+    if (features is! Map<String, Object?>) {
+      throw const FormatException('"features" must be a mapping');
+    }
     if (groups is! List<Object?> ||
         groups.any((g) => g is! Map<String, Object?>)) {
       throw const FormatException('"ringGroups" must be objects');
@@ -207,6 +300,7 @@ final class DialplanConfig {
         for (final g in groups.cast<Map<String, Object?>>())
           RingGroup.fromJson(g),
       ],
+      features: FeatureCodes.fromJson(features),
     );
   }
 
@@ -220,6 +314,7 @@ final class DialplanConfig {
   /// Ring groups by number. A group number takes precedence over an
   /// extension with the same number.
   final Map<ExtensionNumber, RingGroup> ringGroups;
+  final FeatureCodes features;
 
   Map<String, Object?> toJson() => {
         'emergencyNumbers': emergencyNumbers.toList(),
@@ -227,6 +322,7 @@ final class DialplanConfig {
         'outboundRules': [for (final r in outboundRules) r.toJson()],
         if (ringGroups.isNotEmpty)
           'ringGroups': [for (final g in ringGroups.values) g.toJson()],
+        'features': features.toJson(),
       };
 }
 
@@ -286,6 +382,26 @@ final class ToRingGroup extends RouteDecision {
   String toString() => 'ToRingGroup(${group.number})';
 }
 
+/// Pick up a ringing call: one ringing at [target], or (when `null`) one
+/// ringing in the caller's pickup group.
+final class ToPickup extends RouteDecision {
+  const ToPickup([this.target]);
+  final ExtensionNumber? target;
+
+  @override
+  String toString() => 'ToPickup(${target ?? 'group'})';
+}
+
+/// A park slot: park a transferred call there, or retrieve the call
+/// parked there.
+final class ToParkSlot extends RouteDecision {
+  const ToParkSlot(this.slot);
+  final String slot;
+
+  @override
+  String toString() => 'ToParkSlot($slot)';
+}
+
 final class Reject extends RouteDecision {
   const Reject(this.status, this.reason);
   final int status;
@@ -310,12 +426,14 @@ abstract interface class DialplanDirectory {
 ///      disabled extension and even if that trunk is disabled for normal
 ///      traffic (503 if none is configured);
 ///   2. a disabled caller is rejected (403);
-///   3. a ring group number rings the group; an existing extension
+///   3. feature codes ([FeatureCodes]): pickup, directed pickup, park
+///      slots;
+///   4. a ring group number rings the group; an existing extension
 ///      number rings that extension (480 if it is disabled);
-///   4. the first outbound rule whose pattern matches and whose trunk
+///   5. the first outbound rule whose pattern matches and whose trunk
 ///      exists and is enabled (503 if rules matched but no trunk was
 ///      usable);
-///   5. otherwise 404.
+///   6. otherwise 404.
 ///
 /// Calls from trunks are looked up as DIDs, first exactly and then with
 /// a `+` prefix (carriers often omit it). The target ring group or
@@ -345,6 +463,15 @@ final class Dialplan {
       return _emergency(dialled);
     }
     if (!caller.enabled) return const Reject(403, 'Forbidden');
+    final features = config.features;
+    if (dialled == features.pickup) return const ToPickup();
+    if (features.parkSlots.contains(dialled)) return ToParkSlot(dialled);
+    if (dialled.startsWith(features.directedPickup)) {
+      final target = ExtensionNumber.tryParse(
+        dialled.substring(features.directedPickup.length),
+      );
+      if (target != null) return ToPickup(target);
+    }
     final number = ExtensionNumber.tryParse(dialled);
     if (number != null) {
       final group = config.ringGroups[number];

@@ -218,8 +218,11 @@ String _describe(PabxEvent event) => switch (event) {
         'unregistered $extension at $contact',
       CallStarted(:final callId, :final from, :final to) =>
         'call $callId started: $from -> $to',
-      CallAnswered(:final callId, :final answeredBy) =>
-        'call $callId answered${answeredBy == null ? '' : ' by $answeredBy'}',
+      CallAnswered(:final callId, :final answeredBy, :final pickedUp) =>
+        'call $callId ${pickedUp ? 'picked up' : 'answered'}'
+            '${answeredBy == null ? '' : ' by $answeredBy'}',
+      CallParked(:final callId, :final slot, :final parkedBy) =>
+        'call $callId parked in $slot${parkedBy == null ? '' : ' by $parkedBy'}',
       CallTransferred(
         :final callId,
         :final callerReplaced,

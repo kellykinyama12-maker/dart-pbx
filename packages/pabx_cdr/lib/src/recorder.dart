@@ -45,7 +45,8 @@ final class CdrRecorder {
         if (call == null || call.answeredAt != null) return;
         call
           ..answeredAt = event.at
-          ..answeredBy = answeredBy;
+          ..answeredBy = answeredBy
+          ..pickedUp = event.pickedUp;
       case CallTransferred(:final callId, :final joinedCallId):
         final call = _open[callId];
         if (call == null) return;
@@ -58,6 +59,14 @@ final class CdrRecorder {
           ),
         );
         if (joinedCallId != null) _open[joinedCallId]?.mergedInto = callId;
+      case CallParked(:final callId, :final slot):
+        _open[callId]?.transfers.add(
+              CdrTransfer(
+                at: event.at,
+                callerReplaced: !event.callerParked,
+                parkSlot: slot,
+              ),
+            );
       case CallEnded(:final callId):
         final call = _open.remove(callId);
         if (call != null) _write(call.finish(event));
@@ -98,6 +107,7 @@ final class _Open {
   final CallStarted started;
   DateTime? answeredAt;
   ExtensionNumber? answeredBy;
+  bool pickedUp = false;
   final List<CdrTransfer> transfers = [];
   String? mergedInto;
 
@@ -112,6 +122,7 @@ final class _Open {
         fromTrunk: started.fromTrunk,
         toTrunk: started.toTrunk,
         answeredBy: answeredBy,
+        pickedUp: pickedUp,
         disposition: ended.disposition,
         sipStatus: ended.sipStatus,
         transfers: List.unmodifiable(transfers),

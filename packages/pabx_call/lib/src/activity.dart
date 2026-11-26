@@ -37,14 +37,121 @@ final class ExtensionActivity {
   }
 
   /// Records the answer; returns the extension that answered, if any.
-  ExtensionNumber? answered(String callId, B2buaRoute? target) {
+  /// [pickupCallId] names the INVITE that picked the call up
+  /// ([pickupRequested]).
+  ExtensionNumber? answered(
+    String callId,
+    B2buaRoute? target, {
+    String? pickupCallId,
+  }) {
     final call = _calls[callId];
+    final pickup = pickupCallId == null ? null : _taking.remove(pickupCallId);
     if (call == null) return null;
-    call
-      ..answered = true
-      ..answeredBy = target == null ? null : call.targets[target]
-      ..calleeIdentity = target?.to;
+    call.answered = true;
+    if (pickup != null) {
+      call
+        ..answeredBy = pickup.number
+        ..calleeIdentity = pickup.identity
+        ..calleeCodecs = pickup.codecs;
+    } else {
+      call
+        ..answeredBy = target == null ? null : call.targets[target]
+        ..calleeIdentity = target?.to;
+    }
     return call.answeredBy;
+  }
+
+  /// The oldest unanswered call ringing an extension [at] accepts, not
+  /// placed by [notFrom]; `null` when there is none.
+  String? ringingCall(
+    bool Function(ExtensionNumber number) at, {
+    ExtensionNumber? notFrom,
+  }) {
+    for (final MapEntry(key: id, value: call) in _calls.entries) {
+      if (call.answered || (notFrom != null && call.caller == notFrom)) {
+        continue;
+      }
+      if (call.targets.values.any(at)) return id;
+    }
+    return null;
+  }
+
+  /// [number] is about to take call [targetCallId] with INVITE
+  /// [callId]: a pickup, or a park retrieve.
+  void taking(
+    String callId, {
+    required String targetCallId,
+    required ExtensionNumber number,
+    NameAddr? identity,
+    List<String>? codecs,
+  }) =>
+      _taking[callId] = (
+        target: targetCallId,
+        number: number,
+        identity: identity,
+        codecs: codecs,
+      );
+
+  final Map<
+      String,
+      ({
+        String target,
+        ExtensionNumber number,
+        NameAddr? identity,
+        List<String>? codecs,
+      })> _taking = {};
+
+  /// The call parked in [slot], if any.
+  String? parkedAt(String slot) => _parked[slot];
+  final Map<String, String> _parked = {};
+
+  /// Park slots in use, and their calls.
+  Map<String, String> get parkedCalls => Map.unmodifiable(_parked);
+
+  /// The router accepted parking [callId] in [slot]; [parkerIsCaller]
+  /// says which side parked it.
+  void parking(
+    String callId, {
+    required String slot,
+    required bool parkerIsCaller,
+  }) {
+    final call = _calls[callId];
+    if (call == null) return;
+    call.parking = (
+      slot: slot,
+      parker: parkerIsCaller ? call.caller : call.answeredBy,
+      parkerIsCaller: parkerIsCaller,
+    );
+    _parked[slot] = callId;
+  }
+
+  /// The B2BUA parked [callId]: the parker's side is empty until someone
+  /// retrieves it. Returns the slot and who parked it.
+  ({String slot, ExtensionNumber? parker})? parked(String callId) {
+    final call = _calls[callId];
+    final park = call?.parking;
+    if (call == null || park == null) return null;
+    if (park.parkerIsCaller) {
+      call.caller = null;
+    } else {
+      call.answeredBy = null;
+    }
+    return (slot: park.slot, parker: park.parker);
+  }
+
+  /// Who waits in parked call [callId] (the side that didn't park it).
+  NameAddr? parkedIdentity(String callId) {
+    final call = _calls[callId];
+    final park = call?.parking;
+    if (call == null || park == null) return null;
+    return park.parkerIsCaller ? call.calleeIdentity : call.callerIdentity;
+  }
+
+  void _unpark(_Call call) {
+    final park = call.parking;
+    if (park == null) return;
+    call.parking = null;
+    _parked.removeWhere((_, id) => identical(_calls[id], call));
   }
 
   /// The parties of answered [callId] as seen by a transfer requested
@@ -78,13 +185,21 @@ final class ExtensionActivity {
     required bool callerReplaced,
     B2buaRoute? target,
     String? joinedCallId,
+    String? retrieveCallId,
   }) {
     final call = _calls[callId];
+    final retrieve =
+        retrieveCallId == null ? null : _taking.remove(retrieveCallId);
     if (call == null) return null;
+    _unpark(call);
     final ExtensionNumber? number;
     final NameAddr? identity;
     final List<String>? codecs;
-    if (joinedCallId != null) {
+    if (retrieve != null) {
+      number = retrieve.number;
+      identity = retrieve.identity;
+      codecs = retrieve.codecs;
+    } else if (joinedCallId != null) {
       // The joined call's party that isn't the transferor.
       final transferor = callerReplaced ? call.caller : call.answeredBy;
       final joined = _calls[joinedCallId];
@@ -125,7 +240,17 @@ final class ExtensionActivity {
     return number;
   }
 
-  void ended(String callId) => _calls.remove(callId);
+  void ended(String callId) {
+    final call = _calls.remove(callId);
+    if (call != null) {
+      call.parking = null;
+      _parked.removeWhere((_, id) => id == callId);
+    }
+    _taking.removeWhere((id, t) => id == callId || t.target == callId);
+  }
+
+  /// An INVITE that was going to take a call (pickup, retrieve) failed.
+  void notTaking(String callId) => _taking.remove(callId);
 
   /// The extension is a party to an answered call.
   bool isInCall(ExtensionNumber number) => _calls.values.any(
@@ -145,4 +270,5 @@ final class _Call {
   List<String>? callerCodecs;
   List<String>? calleeCodecs;
   ({Map<B2buaRoute, ExtensionNumber> targets, List<String>? codecs})? referral;
+  ({String slot, ExtensionNumber? parker, bool parkerIsCaller})? parking;
 }

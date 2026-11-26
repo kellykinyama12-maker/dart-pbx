@@ -100,6 +100,9 @@ final class Extension {
     this.dnd = false,
     this.callWaiting = true,
     List<String>? codecs,
+    this.callerId,
+    this.privacy = false,
+    this.pickupGroup,
   })  : forward = forward ?? CallForwarding.none,
         codecs =
             codecs == null ? null : List.unmodifiable(_checkCodecs(codecs)),
@@ -131,6 +134,12 @@ final class Extension {
           _ =>
             throw const FormatException('"codecs": expected a list of names'),
         },
+        callerId: switch (readOptionalString(json, 'callerId')) {
+          null => null,
+          final id => E164Number(id),
+        },
+        privacy: readBool(json, 'privacy', fallback: false),
+        pickupGroup: readOptionalString(json, 'pickupGroup'),
       );
 
   final ExtensionNumber number;
@@ -162,6 +171,17 @@ final class Extension {
   /// `media: inprocess` the PBX translates when the other party has no
   /// codec in common.
   final List<String>? codecs;
+
+  /// The number trunk calls present for this extension (its DID);
+  /// defaults to the trunk's [Trunk.callerId].
+  final E164Number? callerId;
+
+  /// Withhold this extension's identity on every call (`Privacy: id`,
+  /// RFC 3323); dialling the withhold prefix does it for one call.
+  final bool privacy;
+
+  /// Extensions in the same group can pick up each other's ringing calls.
+  final String? pickupGroup;
 
   static List<String> _checkCodecs(List<String> codecs) {
     if (codecs.isEmpty) throw const FormatException('codecs: empty list');
@@ -203,6 +223,9 @@ final class Extension {
     bool? dnd,
     bool? callWaiting,
     List<String>? codecs,
+    E164Number? callerId,
+    bool? privacy,
+    String? pickupGroup,
   }) =>
       Extension(
         number: number,
@@ -216,6 +239,9 @@ final class Extension {
         dnd: dnd ?? this.dnd,
         callWaiting: callWaiting ?? this.callWaiting,
         codecs: codecs ?? this.codecs,
+        callerId: callerId ?? this.callerId,
+        privacy: privacy ?? this.privacy,
+        pickupGroup: pickupGroup ?? this.pickupGroup,
       );
 
   Map<String, Object?> toJson() => {
@@ -230,6 +256,9 @@ final class Extension {
         if (dnd) 'dnd': true,
         if (!callWaiting) 'callWaiting': false,
         if (codecs != null) 'codecs': codecs,
+        if (callerId != null) 'callerId': callerId!.value,
+        if (privacy) 'privacy': true,
+        if (pickupGroup != null) 'pickupGroup': pickupGroup,
       };
 
   @override

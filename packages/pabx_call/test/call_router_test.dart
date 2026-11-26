@@ -37,6 +37,8 @@ InboundSipMessage _invite({
   Endpoint? source,
   String? proxyAuthorization,
   String sdp = '',
+  String callId = 'call-1',
+  List<String> headers = const [],
 }) {
   final wire = StringBuffer()
     ..write('INVITE sip:$to@$_domain SIP/2.0\r\n')
@@ -44,8 +46,11 @@ InboundSipMessage _invite({
     ..write('Max-Forwards: 70\r\n')
     ..write('From: "Caller" <sip:$fromUser@$fromHost>;tag=a\r\n')
     ..write('To: <sip:$to@$_domain>\r\n')
-    ..write('Call-ID: call-1\r\n')
+    ..write('Call-ID: $callId\r\n')
     ..write('CSeq: 2 INVITE\r\n');
+  for (final h in headers) {
+    wire.write('$h\r\n');
+  }
   if (proxyAuthorization != null) {
     wire.write('Proxy-Authorization: $proxyAuthorization\r\n');
   }
@@ -81,6 +86,7 @@ void main() {
       locations: locations,
       dialplan: Dialplan(
         DialplanConfig(
+          features: FeatureCodes(parkSlots: ['701', '702']),
           outboundRules: [
             OutboundRule(
               pattern: DialPattern('_0Z.'),
@@ -202,8 +208,10 @@ void main() {
     String user = 'alice',
     String? authUser,
     String sdp = '',
+    String callId = 'call-1',
   }) async {
-    final first = await router.route(_invite(to: to, fromUser: user));
+    final first =
+        await router.route(_invite(to: to, fromUser: user, callId: callId));
     final challenge = AuthHeader.parse(
       (first! as B2buaReject).extraHeaders.single.value,
     );
@@ -221,6 +229,7 @@ void main() {
         fromUser: user,
         proxyAuthorization: '$credentials',
         sdp: sdp,
+        callId: callId,
       ),
     );
   }
@@ -738,6 +747,209 @@ void main() {
     });
   });
 
+  group('caller ID', () {
+    setUp(() => bind('bob', 'sip:bob@10.0.0.20:5062'));
+
+    Future<Extension> update(String n, Extension Function(Extension) f) async {
+      final e = f((await store.extensions.byNumber(ExtensionNumber(n)))!);
+      await store.extensions.put(e);
+      return e;
+    }
+
+    String? header(B2buaRoute r, String name) =>
+        r.headers.where((h) => h.key == name).firstOrNull?.value;
+
+    test('the withhold prefix hides the caller from the callee', () async {
+      final route = (await routeAs('*67101'))! as B2buaRoute;
+
+      expect(route.from!.uri.toString(), 'sip:anonymous@anonymous.invalid');
+      expect(route.headers, isEmpty, reason: 'no PAI to phones');
+      expect(events.whereType<CallStarted>().single.to, '101');
+    });
+
+    test('trunk calls assert the DID; privacy withholds it', () async {
+      await update(
+          '100', (e) => e.copyWith(callerId: E164Number('+260211000100')));
+      final open = (await routeAs('0977123456'))! as B2buaRoute;
+      expect(open.from!.uri.toString(), 'sip:+260211000100@pbx.example.com');
+      expect(header(open, 'P-Asserted-Identity'),
+          '<sip:+260211000100@pbx.example.com>');
+      expect(header(open, 'Privacy'), isNull);
+
+      await update('100', (e) => e.copyWith(privacy: true));
+      final hidden = (await routeAs('0977123456'))! as B2buaRoute;
+      expect(hidden.from!.uri.toString(), 'sip:anonymous@anonymous.invalid');
+      expect(header(hidden, 'P-Asserted-Identity'),
+          '<sip:+260211000100@pbx.example.com>');
+      expect(header(hidden, 'Privacy'), 'id');
+    });
+
+    test('without an extension DID the trunk caller ID is used', () async {
+      final route = (await routeAs('0977123456'))! as B2buaRoute;
+      expect(route.from!.uri.user, '+260211000000');
+    });
+
+    test('inbound CLI is normalised; a trusted PAI wins; Privacy hides',
+        () async {
+      await bind('alice', 'sip:alice@10.0.0.10:5060');
+      final carrier = (await store.trunks.byId(TrunkId('carrier')))!;
+      await store.trunks.put(Trunk(
+        id: carrier.id,
+        host: carrier.host,
+        callerId: carrier.callerId,
+        countryCode: '260',
+        trustPai: true,
+      ));
+      Future<NameAddr> callerSeen(List<String> headers, String fromUser) async {
+        final route = (await router.route(_invite(
+          to: '+260211000100',
+          fromUser: fromUser,
+          fromHost: _carrierIp,
+          source: _ep(_carrierIp, 5080),
+          headers: headers,
+        )))! as B2buaRoute;
+        return route.from!;
+      }
+
+      expect((await callerSeen([], '0977000001')).uri.toString(),
+          'sip:+260977000001@$_domain');
+      expect((await callerSeen([], '00441234567')).uri.user, '+441234567');
+      expect(
+        (await callerSeen(
+          ['P-Asserted-Identity: <sip:0966000002@$_carrierIp>'],
+          'unknown',
+        ))
+            .uri
+            .user,
+        '+260966000002',
+      );
+      expect(
+        (await callerSeen(['Privacy: id'], '0977000001')).uri.toString(),
+        'sip:anonymous@anonymous.invalid',
+      );
+    });
+
+    test('Trunk.normalise reads national and international forms', () {
+      final t = Trunk(id: TrunkId('t'), host: 'h', countryCode: '260');
+      expect(t.normalise('0977 123-456')?.value, '+260977123456');
+      expect(t.normalise('+441234567')?.value, '+441234567');
+      expect(t.normalise('260977123456')?.value, '+260977123456');
+      expect(t.normalise('1234'), isNull);
+      expect(Trunk(id: TrunkId('t'), host: 'h').normalise('0977123456'), isNull,
+          reason: 'no country code');
+    });
+  });
+
+  group('pickup and park', () {
+    final bobDevice = _ep('10.0.0.20', 5062);
+
+    setUp(() async {
+      await bind('bob', 'sip:bob@10.0.0.20:5062');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+      for (final n in ['101', '102']) {
+        final e = (await store.extensions.byNumber(ExtensionNumber(n)))!;
+        await store.extensions.put(e.copyWith(pickupGroup: 'sales'));
+      }
+    });
+
+    test('carol picks up a call ringing at bob in her group', () async {
+      await routeAs('101');
+
+      final pickup = await routeAs('*8', user: 'carol', callId: 'call-2');
+      expect(pickup,
+          isA<B2buaPickup>().having((p) => p.aCallId, 'call', 'call-1'));
+      expect(events.whereType<CallStarted>(), hasLength(1),
+          reason: 'a pickup is not a call of its own');
+      expect(
+        router.activity.answered('call-1', null, pickupCallId: 'call-2'),
+        ExtensionNumber('102'),
+      );
+      expect(router.activity.isInCall(ExtensionNumber('102')), isTrue);
+    });
+
+    test('directed pickup, and what cannot be picked up', () async {
+      expect(((await routeAs('*8', user: 'carol'))! as B2buaReject).statusCode,
+          404,
+          reason: 'nothing ringing');
+      expect(((await routeAs('*8'))! as B2buaReject).statusCode, 403,
+          reason: 'alice has no pickup group');
+      await routeAs('101');
+      final direct = await routeAs('**101', user: 'carol', callId: 'call-2');
+      expect(direct, isA<B2buaPickup>(), reason: 'directed needs no group');
+
+      router.activity.answered('call-1', null, pickupCallId: 'call-2');
+      expect(
+          ((await routeAs('**101', user: 'carol', callId: 'call-3'))!
+                  as B2buaReject)
+              .statusCode,
+          404,
+          reason: 'answered calls are not ringing');
+    });
+
+    B2buaTransferRequest refer(String to, {String callId = 'call-1'}) =>
+        B2buaTransferRequest(
+          aCallId: callId,
+          referTo: NameAddr.parse('<sip:$to@$_domain>'),
+          fromCaller: false,
+          refer: _invite(to: to).message as SipRequest,
+        );
+
+    test('bob parks alice in 701; carol retrieves her', () async {
+      final toBob = (await routeAs('101'))! as B2buaRoute;
+      router.activity.answered('call-1', toBob);
+
+      expect(await router.onRefer(refer('701')), isA<B2buaPark>());
+      expect(router.activity.parked('call-1'),
+          (slot: '701', parker: ExtensionNumber('101')));
+      expect(router.activity.parkedAt('701'), 'call-1');
+      expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
+
+      final retrieve = await routeAs('701', user: 'carol', callId: 'call-3');
+      expect(retrieve,
+          isA<B2buaRetrieve>().having((r) => r.aCallId, 'call', 'call-1'));
+      expect(
+        router.activity.transferred('call-1',
+            callerReplaced: false, retrieveCallId: 'call-3'),
+        ExtensionNumber('102'),
+      );
+      expect(router.activity.parkedAt('701'), isNull);
+      expect(
+          ((await routeAs('701', user: 'carol', callId: 'call-4'))!
+                  as B2buaReject)
+              .statusCode,
+          404,
+          reason: 'slot empty again');
+    });
+
+    test('a busy slot refuses a second park; ring back rings the parker',
+        () async {
+      final toBob = (await routeAs('101'))! as B2buaRoute;
+      router.activity.answered('call-1', toBob);
+      await router.onRefer(refer('701'));
+      router.activity.parked('call-1');
+
+      final route2 = (await routeAs('101', user: 'carol', callId: 'call-2'))!
+          as B2buaRoute;
+      router.activity.answered('call-2', route2);
+      expect(
+          ((await router.onRefer(refer('701', callId: 'call-2')))!
+                  as B2buaReject)
+              .statusCode,
+          486);
+
+      final back = (await router.ringBackRoute(
+          'call-1', ExtensionNumber('101')))! as B2buaRoute;
+      expect(back.destination, bobDevice);
+      expect(back.from.toString(), '"Alice" <sip:100@$_domain>',
+          reason: 'bob sees who waits');
+      expect(
+        router.activity
+            .transferred('call-1', callerReplaced: false, target: back),
+        ExtensionNumber('101'),
+      );
+    });
+  });
+
   group('trunk callers', () {
     test('reach the DID target without authentication', () async {
       await bind('alice', 'sip:alice@10.0.0.10:5060');
@@ -752,7 +964,8 @@ void main() {
       ))! as B2buaRoute;
 
       expect(route.destination, _ep('10.0.0.10'));
-      expect(route.from?.uri.toString(), 'sip:+260977000001@$_carrierIp');
+      expect(route.from?.uri.toString(), 'sip:+260977000001@$_domain',
+          reason: 'E.164 at the PBX domain, so a call back routes out');
       final started = events.whereType<CallStarted>().single;
       expect(started.fromTrunk, TrunkId('carrier'));
       expect(started.callerExtension, isNull);

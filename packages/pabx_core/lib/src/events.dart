@@ -65,8 +65,16 @@ final class CallStarted extends PabxEvent {
 }
 
 final class CallAnswered extends PabxEvent {
-  const CallAnswered(super.at, {required this.callId, this.answeredBy});
+  const CallAnswered(
+    super.at, {
+    required this.callId,
+    this.answeredBy,
+    this.pickedUp = false,
+  });
   final String callId;
+
+  /// [answeredBy] picked the call up from another phone (call pickup).
+  final bool pickedUp;
 
   /// The extension that answered, when it was one (not a trunk). With
   /// forwarding or a ring group it can differ from the dialled number.
@@ -94,6 +102,27 @@ final class CallTransferred extends PabxEvent {
 
   /// Attended transfer: the consultation call that was merged in.
   final String? joinedCallId;
+}
+
+/// A party of an answered call was parked in [slot]; [CallTransferred]
+/// follows when someone retrieves it (or it rings back).
+final class CallParked extends PabxEvent {
+  const CallParked(
+    super.at, {
+    required this.callId,
+    required this.slot,
+    required this.callerParked,
+    this.parkedBy,
+  });
+
+  final String callId;
+  final String slot;
+
+  /// The caller waits in the slot; otherwise the callee does.
+  final bool callerParked;
+
+  /// The extension that parked the call.
+  final ExtensionNumber? parkedBy;
 }
 
 enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }

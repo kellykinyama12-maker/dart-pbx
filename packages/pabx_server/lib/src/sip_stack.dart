@@ -37,7 +37,8 @@ final class PabxSipStack {
     B2buaBodyRewriter? bodyRewriter,
     String? contactHost,
     void Function(Object error, StackTrace stack)? onError,
-  }) : events = events ?? EventBus() {
+  })  : events = events ?? EventBus(),
+        _scheduler = scheduler {
     this.locations = EventingLocationService(
       inner: locations ?? InMemoryLocationService(),
       extensions: store.extensions,
@@ -118,6 +119,10 @@ final class PabxSipStack {
   }
 
   Future<void> stop() async {
+    for (final t in _parkTimers.values) {
+      t.cancel();
+    }
+    _parkTimers.clear();
     await b2bua.stop();
     await registrar.stop();
     await _demux.stop();
@@ -132,23 +137,49 @@ final class PabxSipStack {
   StreamSubscription<CallStarted>? _startedSub;
 
   void _onCallEvent(B2buaCallEvent event) {
+    // A pickup or retrieve INVITE that failed: not a call of its own.
+    if (event is B2buaCallEnded) router.activity.notTaking(event.aCallId);
     if (!_started.contains(event.aCallId)) return;
     final now = DateTime.now();
     switch (event) {
-      case B2buaCallAnswered(:final aCallId, :final target):
+      case B2buaCallAnswered(
+          :final aCallId,
+          :final target,
+          :final pickupCallId
+        ):
         events.emit(
           CallAnswered(
             now,
             callId: aCallId,
-            answeredBy: router.activity.answered(aCallId, target),
+            answeredBy: router.activity.answered(
+              aCallId,
+              target,
+              pickupCallId: pickupCallId,
+            ),
+            pickedUp: pickupCallId != null,
           ),
         );
+      case B2buaCallParked(:final aCallId, :final callerParked):
+        final parked = router.activity.parked(aCallId);
+        if (parked == null) return;
+        events.emit(
+          CallParked(
+            now,
+            callId: aCallId,
+            slot: parked.slot,
+            callerParked: callerParked,
+            parkedBy: parked.parker,
+          ),
+        );
+        _armParkTimeout(aCallId, parked.parker);
       case B2buaCallTransferred(
           :final aCallId,
           :final callerReplaced,
           :final target,
           :final joinedCallId,
+          :final retrieveCallId,
         ):
+        _parkTimers.remove(aCallId)?.cancel();
         events.emit(
           CallTransferred(
             now,
@@ -159,12 +190,14 @@ final class PabxSipStack {
               callerReplaced: callerReplaced,
               target: target,
               joinedCallId: joinedCallId,
+              retrieveCallId: retrieveCallId,
             ),
             joinedCallId: joinedCallId,
           ),
         );
       case B2buaCallEnded(:final aCallId, :final statusCode):
         _started.remove(aCallId);
+        _parkTimers.remove(aCallId)?.cancel();
         router.activity.ended(aCallId);
         events.emit(
           CallEnded(
@@ -174,6 +207,39 @@ final class PabxSipStack {
             sipStatus: statusCode,
           ),
         );
+    }
+  }
+
+  final Scheduler _scheduler;
+  final Map<String, ScheduledTask> _parkTimers = {};
+
+  /// A parked call rings back [parker] after the park timeout, and again
+  /// after each unanswered ring-back, [maxRingBacks] times; then it is
+  /// hung up. With no [parker] device to ring it is hung up at once.
+  void _armParkTimeout(String callId, ExtensionNumber? parker, [int n = 0]) {
+    _parkTimers.remove(callId)?.cancel();
+    _parkTimers[callId] = _scheduler.schedule(
+      dialplanConfig.features.parkTimeout,
+      () => unawaited(_ringBack(callId, parker, n)),
+    );
+  }
+
+  /// Ring-backs before an unretrieved parked call is hung up.
+  static const maxRingBacks = 3;
+
+  Future<void> _ringBack(String callId, ExtensionNumber? parker, int n) async {
+    _parkTimers.remove(callId);
+    if (!b2bua.parkedCallIds.contains(callId)) return;
+    final route = parker == null || n >= maxRingBacks
+        ? null
+        : await router.ringBackRoute(callId, parker);
+    if (route == null) {
+      await b2bua.hangup(callId);
+      return;
+    }
+    final connected = await b2bua.ringBack(callId, route);
+    if (!connected && b2bua.parkedCallIds.contains(callId)) {
+      _armParkTimeout(callId, parker, n + 1);
     }
   }
 
