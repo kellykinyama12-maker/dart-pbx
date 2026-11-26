@@ -39,12 +39,29 @@ final class CallStarted extends PabxEvent {
     required this.callId,
     required this.from,
     required this.to,
+    this.callerExtension,
+    this.fromTrunk,
+    this.toTrunk,
   });
 
   /// A-leg Call-ID.
   final String callId;
+
+  /// The caller's URI as it arrived.
   final String from;
+
+  /// What the caller dialled.
   final String to;
+
+  /// The calling extension, for calls from a device.
+  final ExtensionNumber? callerExtension;
+
+  /// The trunk an inbound call arrived on.
+  final TrunkId? fromTrunk;
+
+  /// The trunk the dial plan sent the call out on (forwarding and ring
+  /// group overflow to a trunk are not reflected here).
+  final TrunkId? toTrunk;
 }
 
 final class CallAnswered extends PabxEvent {

@@ -148,6 +148,18 @@ final class CallRouter {
         callId: req.callId ?? '',
         from: from.uri.toString(),
         to: dialled,
+        callerExtension: switch (callOrigin) {
+          FromExtension(:final extension) => extension.number,
+          FromTrunk() => null,
+        },
+        fromTrunk: switch (callOrigin) {
+          FromTrunk(:final trunk) => trunk.id,
+          FromExtension() => null,
+        },
+        toTrunk: switch (decision) {
+          ToTrunk(:final trunk) => trunk.id,
+          _ => null,
+        },
       ),
     );
     final offer = _SrtpOffer.of(req);

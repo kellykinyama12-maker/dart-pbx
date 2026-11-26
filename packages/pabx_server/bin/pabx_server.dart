@@ -9,11 +9,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_media/sip_media.dart';
+import 'package:path/path.dart' as p;
 import 'package:sip_transport/sip_transport.dart';
 
 Future<void> main(List<String> args) async {
@@ -86,6 +88,19 @@ Future<void> main(List<String> args) async {
       : MediaAnchor(client: mediaClient, defaultFlags: sipPhoneFlags);
 
   final events = EventBus();
+  final configDir = File(configPath).absolute.parent.path;
+  final cdr = config.cdr;
+  final recorder = CdrRecorder(
+    events,
+    sinks: [
+      CallbackCdrSink((r) => _log('cdr', '$r')),
+      if (cdr.csvPath case final csv?)
+        CsvCdrSink(File(p.normalize(p.join(configDir, csv)))),
+      if (cdr.webhook case final url?)
+        WebhookCdrSink(url, headers: cdr.webhookHeaders),
+    ],
+    onError: (e, st) => _log('error', 'cdr: $e'),
+  );
   final stack = PabxSipStack(
     config: pbx,
     dialplanConfig: config.dialplan,
@@ -120,7 +135,11 @@ Future<void> main(List<String> args) async {
     'info',
     'dart_pabx ${pbx.domain} listening on '
         '${pbx.listeners.map((l) => '${l.transport.name}://${pbx.bindAddress}:${l.port}').join(', ')}, media ${pbx.media.name}, '
-        '${config.extensions.length} extensions, ${config.trunks.length} trunks',
+        '${config.extensions.length} extensions, ${config.trunks.length} trunks'
+        '${cdr.enabled ? ', CDRs to ${[
+            if (cdr.csvPath != null) cdr.csvPath,
+            if (cdr.webhook != null) cdr.webhook
+          ].join(' and ')}' : ''}',
   );
 
   final stop = Completer<void>();
@@ -146,6 +165,7 @@ Future<void> main(List<String> args) async {
   await engine?.close();
   await transport.close();
   await snapshot?.save(store);
+  await recorder.close();
   await events.close();
   _log('info', 'stopped');
 }

@@ -20,6 +20,10 @@ import 'package:yaml/yaml.dart';
 ///   ringTimeoutSeconds: 30
 /// store:
 ///   snapshot: data/pbx.json        # optional; persisted across restarts
+/// cdr:                             # call detail records, both optional
+///   csv: data/cdr.csv              # relative to the config file
+///   webhook: https://billing.example.com/cdr   # JSON POST per call
+///   webhookHeaders: {Authorization: Bearer <token>}
 /// dialplan:
 ///   emergencyNumbers: ['112']
 ///   emergencyTrunk: carrier
@@ -43,6 +47,7 @@ final class PabxServerConfig {
     required this.dialplan,
     this.advertiseAddress,
     this.snapshotPath,
+    this.cdr = const CdrConfig(),
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
@@ -71,6 +76,8 @@ final class PabxServerConfig {
       throw const FormatException('store.snapshot must be a path');
     }
 
+    final cdr = CdrConfig.fromJson(_section(doc, 'cdr') ?? const {});
+
     final warnings = <String>[];
     final extensions = [
       for (final (i, json) in _list(doc, 'extensions').indexed)
@@ -81,6 +88,7 @@ final class PabxServerConfig {
       dialplan: DialplanConfig.fromJson(_section(doc, 'dialplan') ?? const {}),
       advertiseAddress: advertise as String?,
       snapshotPath: snapshot as String?,
+      cdr: cdr,
       extensions: extensions,
       trunks: [for (final t in _list(doc, 'trunks')) Trunk.fromJson(t)],
       inboundRoutes: [
@@ -97,6 +105,7 @@ final class PabxServerConfig {
   /// address.
   final String? advertiseAddress;
   final String? snapshotPath;
+  final CdrConfig cdr;
   final List<Extension> extensions;
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
@@ -183,4 +192,51 @@ final class PabxServerConfig {
         YamlList() => [for (final v in node) _plain(v)],
         _ => node,
       };
+}
+
+/// The `cdr:` section: where call detail records go.
+final class CdrConfig {
+  const CdrConfig({
+    this.csvPath,
+    this.webhook,
+    this.webhookHeaders = const {},
+  });
+
+  factory CdrConfig.fromJson(Map<String, Object?> json) {
+    final csv = json['csv'];
+    if (csv != null && (csv is! String || csv.isEmpty)) {
+      throw const FormatException('cdr.csv must be a path');
+    }
+    final hook = json['webhook'];
+    Uri? webhook;
+    if (hook != null) {
+      webhook = hook is String ? Uri.tryParse(hook) : null;
+      if (webhook == null ||
+          !(webhook.isScheme('http') || webhook.isScheme('https')) ||
+          webhook.host.isEmpty) {
+        throw const FormatException('cdr.webhook must be an http(s) URL');
+      }
+    }
+    final headers = json['webhookHeaders'] ?? const <String, Object?>{};
+    if (headers is! Map<String, Object?> ||
+        headers.values.any((v) => v is! String)) {
+      throw const FormatException(
+        'cdr.webhookHeaders must map header names to strings',
+      );
+    }
+    return CdrConfig(
+      csvPath: csv as String?,
+      webhook: webhook,
+      webhookHeaders: headers.cast<String, String>(),
+    );
+  }
+
+  /// CSV file, resolved against the config file's directory.
+  final String? csvPath;
+
+  /// URL that gets each record as a JSON POST.
+  final Uri? webhook;
+  final Map<String, String> webhookHeaders;
+
+  bool get enabled => csvPath != null || webhook != null;
 }

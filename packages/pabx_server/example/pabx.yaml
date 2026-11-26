@@ -32,6 +32,12 @@ pbx:
 store:
   snapshot: data/pbx.json
 
+# One call detail record per call, appended when the call ends.
+cdr:
+  csv: data/cdr.csv        # relative to this file
+  # webhook: https://billing.example.com/cdr
+  # webhookHeaders: {Authorization: Bearer <token>}
+
 dialplan:
   emergencyNumbers: ['112', '999']
   emergencyTrunk: carrier

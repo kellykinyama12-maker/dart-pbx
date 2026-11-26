@@ -51,6 +51,10 @@ final class PbxProcess {
 
   final Process _process;
   final Directory _dir;
+
+  /// Holds the generated config; relative paths in it (e.g. `cdr.csv`)
+  /// resolve here. Deleted by [stop].
+  Directory get dir => _dir;
   final List<String> output = [];
   final StreamController<String> _lines = StreamController.broadcast();
 

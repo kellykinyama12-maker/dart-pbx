@@ -10,8 +10,6 @@ environment:
 dependencies:
   pabx_core:
     path: ../pabx_core
-  pabx_store:
-    path: ../pabx_store
 
 dev_dependencies:
   lints: ^5.0.0

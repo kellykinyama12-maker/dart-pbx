@@ -26,6 +26,7 @@ void main() {
         SipTransportKind.ws,
       ]);
       expect(config.snapshotPath, 'data/pbx.json');
+      expect(config.cdr.csvPath, 'data/cdr.csv');
       expect(config.extensions.map((e) => e.number.value), ['100', '101']);
       expect(config.extensions[1].maxDevices, 2);
       expect(config.trunks.single.callerId, E164Number('+260211000000'));
@@ -33,6 +34,34 @@ void main() {
       expect(config.dialplan.outboundRules.map((r) => r.name),
           ['national', 'e164']);
       expect(config.dialplan.emergencyTrunk, TrunkId('carrier'));
+    });
+
+    test('reads the cdr section and rejects bad values', () {
+      final config = PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+cdr:
+  csv: data/cdr.csv
+  webhook: https://billing.example.com/cdr
+  webhookHeaders: {Authorization: Bearer x}
+''');
+      expect(config.cdr.csvPath, 'data/cdr.csv');
+      expect(config.cdr.webhook, Uri.parse('https://billing.example.com/cdr'));
+      expect(config.cdr.webhookHeaders, {'Authorization': 'Bearer x'});
+      expect(
+        PabxServerConfig.parseYaml('pbx: {domain: pbx.test}').cdr.enabled,
+        isFalse,
+      );
+      for (final bad in [
+        'cdr: {webhook: ftp://x/cdr}',
+        'cdr: {csv: 5}',
+        'cdr: {webhook: http://x, webhookHeaders: {a: 1}}',
+      ]) {
+        expect(
+          () => PabxServerConfig.parseYaml('pbx: {domain: pbx.test}\n$bad'),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
     });
 
     test('turns a plaintext password into the HA1 and warns', () {

@@ -1,5 +1,11 @@
-/// Call detail records and billing/analytics export for dart_pabx.
+/// Call detail records for dart_pabx.
 ///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// [CdrRecorder] turns the PBX's call events into one [CdrRecord] per
+/// call (start, answer, end, disposition, who answered, transfers) and
+/// writes each finished record to its sinks: a CSV file
+/// ([CsvCdrSink]), a JSON webhook ([WebhookCdrSink]) or a callback.
 library;
+
+export 'src/record.dart';
+export 'src/recorder.dart';
+export 'src/sinks.dart';

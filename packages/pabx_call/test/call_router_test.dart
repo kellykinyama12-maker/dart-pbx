@@ -339,12 +339,17 @@ void main() {
       expect((result! as B2buaReject).statusCode, 404);
     });
 
-    test('publish CallStarted once routed', () async {
+    test('publish CallStarted once routed, with caller and trunks', () async {
       await routeAs('555');
+      await routeAs('0977123456');
 
-      final started = events.whereType<CallStarted>().single;
-      expect(started.callId, 'call-1');
-      expect(started.to, '555');
+      final [local, out] = events.whereType<CallStarted>().toList();
+      expect(local.callId, 'call-1');
+      expect(local.to, '555');
+      expect(local.callerExtension, ExtensionNumber('100'));
+      expect(local.toTrunk, isNull);
+      expect(out.toTrunk, TrunkId('carrier'));
+      expect(out.fromTrunk, isNull);
     });
   });
 
@@ -748,6 +753,9 @@ void main() {
 
       expect(route.destination, _ep('10.0.0.10'));
       expect(route.from?.uri.toString(), 'sip:+260977000001@$_carrierIp');
+      final started = events.whereType<CallStarted>().single;
+      expect(started.fromTrunk, TrunkId('carrier'));
+      expect(started.callerExtension, isNull);
       expect(route.to.uri.toString(), 'sip:100@$_domain');
     });
 
