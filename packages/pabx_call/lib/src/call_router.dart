@@ -72,6 +72,11 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 ///    forwarding is followed (each extension once, at most
 ///    [maxForwardHops]); its DND makes it unusable; its other forwarding
 ///    is not followed. The callee keeps seeing the original caller.
+/// 5. **Ring groups** ([RingGroup]): available members (enabled, no DND,
+///    not busy with call waiting off, not the caller) ring all at once
+///    for `ringTime`, or one by one for `memberRingTime` each
+///    (sequential, or round-robin starting one further each call). The
+///    overflow target, dialled as the caller, follows any outcome.
 ///
 /// Devices are reached over the flow they registered on ([Binding.source]):
 /// same transport, address and port, which works behind NAT and for
@@ -161,6 +166,13 @@ final class CallRouter {
             )
           : _notAcceptable,
       ToTrunk() => await _toTrunk(decision, callOrigin),
+      ToRingGroup(:final group) => await _toRingGroup(
+          group,
+          callOrigin,
+          _callerIdentity(callOrigin, from),
+          offer,
+          targets,
+        ),
     };
     activity.routed(
       req.callId ?? '',
@@ -238,7 +250,13 @@ final class CallRouter {
     final visited = {callee.number};
     Future<List<B2buaRoute>?> forwardTo(String? dial) async => dial == null
         ? null
-        : _forwardTargets(callee, dial, caller, targets, visited);
+        : _forwardTargets(
+            FromExtension(callee),
+            dial,
+            caller,
+            targets,
+            visited,
+          );
 
     if (fwd.always != null) {
       return _ring(await forwardTo(fwd.always)) ??
@@ -288,34 +306,132 @@ final class CallRouter {
     return B2buaFork(targets: routes, ringTimeout: config.ringTimeout);
   }
 
-  /// Routes for a forward target, dialled as [forwarder]; `null` when it
-  /// can't be reached (rejected by the dial plan, unregistered, DND, or a
-  /// forwarding loop).
+  /// Routes for a forward or overflow target, dialled as [dialler];
+  /// `null` when it can't be reached (rejected by the dial plan,
+  /// unregistered, DND, or a forwarding loop). A ring group target rings
+  /// all its available members at once.
   Future<List<B2buaRoute>?> _forwardTargets(
-    Extension forwarder,
+    CallOrigin dialler,
     String dial,
     NameAddr caller,
     Map<B2buaRoute, ExtensionNumber> targets,
     Set<ExtensionNumber> visited,
   ) async {
-    final decision = await dialplan.route(FromExtension(forwarder), dial);
+    final decision = await dialplan.route(dialler, dial);
     switch (decision) {
       case ToExtension(:final extension):
         if (visited.length > maxForwardHops || !visited.add(extension.number)) {
           return null;
         }
         if (extension.forward.always case final next?) {
-          return _forwardTargets(extension, next, caller, targets, visited);
+          return _forwardTargets(
+            FromExtension(extension),
+            next,
+            caller,
+            targets,
+            visited,
+          );
         }
         if (extension.dnd) return null;
         final devices = await _devices(extension, caller, targets);
         return devices.isEmpty ? null : devices;
       case ToTrunk():
-        final route = await _toTrunk(decision, FromExtension(forwarder));
+        final route = await _toTrunk(decision, dialler);
         return route is B2buaRoute ? [route] : null;
+      case ToRingGroup(:final group):
+        if (!visited.add(group.number)) return null;
+        final members = await _groupMembers(group, dialler, null);
+        final devices = [
+          for (final m in members)
+            // The original caller may be a member too.
+            if (m.number.value != caller.uri.user)
+              ...await _devices(m, caller, targets),
+        ];
+        return devices.isEmpty ? null : devices;
       case Reject():
         return null;
     }
+  }
+
+  /// Per-group position for [RingStrategy.roundRobin].
+  final Map<ExtensionNumber, int> _roundRobin = {};
+
+  /// Rings [group]'s available members by its strategy, then its
+  /// overflow target (for any outcome); 480 when nobody can ring.
+  Future<B2buaRouteResult> _toRingGroup(
+    RingGroup group,
+    CallOrigin origin,
+    NameAddr caller,
+    _SrtpOffer offer,
+    Map<B2buaRoute, ExtensionNumber> targets,
+  ) async {
+    var members = await _groupMembers(group, origin, offer);
+    if (group.strategy == RingStrategy.roundRobin && members.isNotEmpty) {
+      final start = _roundRobin[group.number] ?? 0;
+      _roundRobin[group.number] = start + 1;
+      final i = start % members.length;
+      members = [...members.skip(i), ...members.take(i)];
+    }
+    final memberDevices = [
+      for (final m in members)
+        if (await _devices(m, caller, targets) case final d when d.isNotEmpty)
+          d,
+    ];
+    final stages = switch (group.strategy) {
+      RingStrategy.ringAll => [
+          if (memberDevices.isNotEmpty)
+            B2buaHuntStage(
+              targets: [for (final d in memberDevices) ...d],
+              ringTimeout: group.ringTime,
+            ),
+        ],
+      RingStrategy.sequential || RingStrategy.roundRobin => [
+          for (final d in memberDevices)
+            B2buaHuntStage(targets: d, ringTimeout: group.memberRingTime),
+        ],
+    };
+    final overflow = group.overflow == null
+        ? null
+        : await _forwardTargets(
+            origin,
+            group.overflow!,
+            caller,
+            targets,
+            {group.number},
+          );
+    if (overflow != null) {
+      stages.add(
+        B2buaHuntStage(targets: overflow, ringTimeout: config.ringTimeout),
+      );
+    }
+    if (stages.isEmpty) {
+      return const B2buaReject(480, 'Temporarily Unavailable');
+    }
+    return B2buaHunt(stages: stages);
+  }
+
+  /// [group]'s members that can take a call now, in list order: enabled,
+  /// not on DND, not busy with call waiting off, not the caller, and
+  /// (when [offer] is given) accepting its SRTP.
+  Future<List<Extension>> _groupMembers(
+    RingGroup group,
+    CallOrigin origin,
+    _SrtpOffer? offer,
+  ) async {
+    final caller = switch (origin) {
+      FromExtension(:final extension) => extension.number,
+      FromTrunk() => null,
+    };
+    return [
+      for (final number in group.members)
+        if (await store.extensions.byNumber(number) case final m?)
+          if (m.enabled &&
+              !m.dnd &&
+              m.number != caller &&
+              (m.callWaiting || !activity.isInCall(m.number)) &&
+              (offer == null || offer.acceptableTo(m)))
+            m,
+    ];
   }
 
   /// Every live registered device of [callee] the PBX can reach.

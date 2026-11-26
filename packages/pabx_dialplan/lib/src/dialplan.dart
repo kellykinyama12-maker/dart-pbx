@@ -63,18 +63,129 @@ final class OutboundRule {
       };
 }
 
+/// How a [RingGroup] rings its members.
+enum RingStrategy {
+  /// Every member at once; the first to answer wins.
+  ringAll,
+
+  /// Members one after another, in list order, each for
+  /// [RingGroup.memberRingTime].
+  sequential,
+
+  /// Like [sequential], but each call starts with the member after the
+  /// one the previous call started with.
+  roundRobin,
+}
+
+/// A number that rings several extensions.
+final class RingGroup {
+  RingGroup({
+    required this.number,
+    required List<ExtensionNumber> members,
+    this.strategy = RingStrategy.ringAll,
+    this.ringTime = const Duration(seconds: 30),
+    this.memberRingTime = const Duration(seconds: 15),
+    this.overflow,
+    this.name,
+  }) : members = List.unmodifiable(members) {
+    if (this.members.isEmpty) {
+      throw ArgumentError.value(members, 'members', 'must not be empty');
+    }
+    if (ringTime <= Duration.zero || memberRingTime <= Duration.zero) {
+      throw ArgumentError('ring times must be > 0');
+    }
+    if (overflow != null && !Dialplan._dialRe.hasMatch(overflow!)) {
+      throw FormatException('invalid overflow number', overflow);
+    }
+  }
+
+  factory RingGroup.fromJson(Map<String, Object?> json) {
+    final number = json['number'];
+    final members = json['members'];
+    if (number is! String ||
+        members is! List<Object?> ||
+        members.any((m) => m is! String)) {
+      throw const FormatException(
+        'ring group needs "number" and "members" (strings)',
+      );
+    }
+    final strategy = json['strategy'] ?? 'ringAll';
+    int seconds(String key, int fallback) {
+      final v = json[key] ?? fallback;
+      if (v is! int) throw FormatException('"$key": expected integer');
+      return v;
+    }
+
+    final overflow = json['overflow'];
+    final name = json['name'];
+    if ((overflow != null && overflow is! String) ||
+        (name != null && name is! String)) {
+      throw const FormatException('"overflow" and "name" must be strings');
+    }
+    return RingGroup(
+      number: ExtensionNumber(number),
+      members: [for (final m in members.cast<String>()) ExtensionNumber(m)],
+      strategy: RingStrategy.values.firstWhere(
+        (s) => s.name == strategy,
+        orElse: () => throw FormatException('unknown strategy', strategy),
+      ),
+      ringTime: Duration(seconds: seconds('ringSeconds', 30)),
+      memberRingTime: Duration(seconds: seconds('memberRingSeconds', 15)),
+      overflow: overflow as String?,
+      name: name as String?,
+    );
+  }
+
+  /// The number callers dial (and inbound routes may target).
+  final ExtensionNumber number;
+  final List<ExtensionNumber> members;
+  final RingStrategy strategy;
+
+  /// How long [RingStrategy.ringAll] rings before overflowing.
+  final Duration ringTime;
+
+  /// How long each member rings for the hunting strategies.
+  final Duration memberRingTime;
+
+  /// Dialled (as the caller) when nobody answers, everyone is busy or no
+  /// member can ring; else the caller gets the members' result.
+  final String? overflow;
+  final String? name;
+
+  Map<String, Object?> toJson() => {
+        'number': number.value,
+        'members': [for (final m in members) m.value],
+        'strategy': strategy.name,
+        'ringSeconds': ringTime.inSeconds,
+        'memberRingSeconds': memberRingTime.inSeconds,
+        if (overflow != null) 'overflow': overflow,
+        if (name != null) 'name': name,
+      };
+}
+
 final class DialplanConfig {
   DialplanConfig({
     Set<String> emergencyNumbers = const {},
     this.emergencyTrunk,
     List<OutboundRule> outboundRules = const [],
+    List<RingGroup> ringGroups = const [],
   })  : emergencyNumbers = Set.unmodifiable(emergencyNumbers),
-        outboundRules = List.unmodifiable(outboundRules);
+        outboundRules = List.unmodifiable(outboundRules),
+        ringGroups = {for (final g in ringGroups) g.number: g} {
+    if (this.ringGroups.length != ringGroups.length) {
+      throw ArgumentError('two ring groups with the same number');
+    }
+  }
 
   factory DialplanConfig.fromJson(Map<String, Object?> json) {
     final numbers = json['emergencyNumbers'] ?? const <Object?>[];
     final rules = json['outboundRules'] ?? const <Object?>[];
     final trunk = json['emergencyTrunk'];
+    final groups = json['ringGroups'] ?? const <Object?>[];
+    if (groups is! List<Object?> ||
+        groups.any((g) => g is! Map<String, Object?>)) {
+      throw const FormatException('"ringGroups" must be objects');
+    }
     if (numbers is! List<Object?> || numbers.any((n) => n is! String)) {
       throw const FormatException('"emergencyNumbers" must be strings');
     }
@@ -92,6 +203,10 @@ final class DialplanConfig {
         for (final r in rules.cast<Map<String, Object?>>())
           OutboundRule.fromJson(r),
       ],
+      ringGroups: [
+        for (final g in groups.cast<Map<String, Object?>>())
+          RingGroup.fromJson(g),
+      ],
     );
   }
 
@@ -102,10 +217,16 @@ final class DialplanConfig {
   /// Tried in order; the first match with a usable trunk wins.
   final List<OutboundRule> outboundRules;
 
+  /// Ring groups by number. A group number takes precedence over an
+  /// extension with the same number.
+  final Map<ExtensionNumber, RingGroup> ringGroups;
+
   Map<String, Object?> toJson() => {
         'emergencyNumbers': emergencyNumbers.toList(),
         if (emergencyTrunk != null) 'emergencyTrunk': emergencyTrunk!.value,
         'outboundRules': [for (final r in outboundRules) r.toJson()],
+        if (ringGroups.isNotEmpty)
+          'ringGroups': [for (final g in ringGroups.values) g.toJson()],
       };
 }
 
@@ -157,6 +278,14 @@ final class ToTrunk extends RouteDecision {
       'ToTrunk(${trunk.id}, $dialString${emergency ? ', emergency' : ''})';
 }
 
+final class ToRingGroup extends RouteDecision {
+  const ToRingGroup(this.group);
+  final RingGroup group;
+
+  @override
+  String toString() => 'ToRingGroup(${group.number})';
+}
+
 final class Reject extends RouteDecision {
   const Reject(this.status, this.reason);
   final int status;
@@ -181,16 +310,17 @@ abstract interface class DialplanDirectory {
 ///      disabled extension and even if that trunk is disabled for normal
 ///      traffic (503 if none is configured);
 ///   2. a disabled caller is rejected (403);
-///   3. an existing extension number rings that extension (480 if it is
-///      disabled);
+///   3. a ring group number rings the group; an existing extension
+///      number rings that extension (480 if it is disabled);
 ///   4. the first outbound rule whose pattern matches and whose trunk
 ///      exists and is enabled (503 if rules matched but no trunk was
 ///      usable);
 ///   5. otherwise 404.
 ///
 /// Calls from trunks are looked up as DIDs, first exactly and then with
-/// a `+` prefix (carriers often omit it). The target extension rings,
-/// or 480 if it is disabled, or 404 if the DID is unknown.
+/// a `+` prefix (carriers often omit it). The target ring group or
+/// extension rings, or 480 if the extension is disabled, or 404 if the
+/// DID is unknown.
 final class Dialplan {
   Dialplan(this.config, this.directory);
 
@@ -217,6 +347,8 @@ final class Dialplan {
     if (!caller.enabled) return const Reject(403, 'Forbidden');
     final number = ExtensionNumber.tryParse(dialled);
     if (number != null) {
+      final group = config.ringGroups[number];
+      if (group != null) return ToRingGroup(group);
       final target = await directory.extension(number);
       if (target != null) {
         return target.enabled
@@ -256,6 +388,8 @@ final class Dialplan {
     for (final number in candidates) {
       final route = await directory.inboundRoute(number);
       if (route == null) continue;
+      final group = config.ringGroups[route.target];
+      if (group != null) return ToRingGroup(group);
       final target = await directory.extension(route.target);
       if (target == null) return const Reject(404, 'Not Found');
       return target.enabled

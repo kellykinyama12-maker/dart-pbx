@@ -94,6 +94,7 @@ String _describe(RouteDecision d) => switch (d) {
         'trunk ${trunk.id} $dialString'
             '${callerId == null ? '' : ' as $callerId'}'
             '${emergency ? ' (emergency)' : ''}',
+      ToRingGroup(:final group) => 'group ${group.number}',
       Reject(:final status) => 'reject $status',
     };
 
@@ -182,6 +183,89 @@ void main() {
       );
       expect(_describe(await plan.route(fromAlice, '112')),
           'trunk broken 112 (emergency)');
+    });
+
+    group('ring groups', () {
+      final plan = Dialplan(
+        DialplanConfig(
+          ringGroups: [
+            RingGroup(
+              number: ExtensionNumber('300'),
+              members: [ExtensionNumber('100'), ExtensionNumber('101')],
+            ),
+            // Shadows extension 101 on purpose.
+            RingGroup(
+              number: ExtensionNumber('101'),
+              members: [ExtensionNumber('100')],
+            ),
+          ],
+        ),
+        _Directory(
+          [_ext('100'), _ext('101')],
+          [],
+          [
+            InboundRoute(
+              number: E164Number('+260211000300'),
+              target: ExtensionNumber('300'),
+            ),
+          ],
+        ),
+      );
+
+      test('a group number rings the group, before an extension', () async {
+        expect(_describe(await plan.route(fromAlice, '300')), 'group 300');
+        expect(_describe(await plan.route(fromAlice, '101')), 'group 101');
+      });
+
+      test('a DID can target a group', () async {
+        expect(
+          _describe(await plan.route(fromCarrier, '+260211000300')),
+          'group 300',
+        );
+      });
+
+      test('reads and writes JSON', () {
+        final config = DialplanConfig.fromJson({
+          'ringGroups': [
+            {
+              'number': '300',
+              'members': ['100', '101'],
+              'strategy': 'roundRobin',
+              'memberRingSeconds': 10,
+              'overflow': '0977123456',
+            },
+          ],
+        });
+        final g = config.ringGroups[ExtensionNumber('300')]!;
+
+        expect(g.strategy, RingStrategy.roundRobin);
+        expect(g.memberRingTime, const Duration(seconds: 10));
+        expect(g.overflow, '0977123456');
+        expect(
+          DialplanConfig.fromJson(config.toJson()).toJson(),
+          config.toJson(),
+        );
+        for (final bad in [
+          {'number': '300', 'members': <String>[]},
+          {
+            'number': '300',
+            'members': ['100'],
+            'strategy': 'random'
+          },
+          {
+            'number': '300',
+            'members': ['1']
+          },
+        ]) {
+          expect(
+            () => DialplanConfig.fromJson({
+              'ringGroups': [bad],
+            }),
+            throwsA(anyOf(isFormatException, isArgumentError)),
+            reason: '$bad',
+          );
+        }
+      });
     });
 
     test('emergency without a configured trunk is 503', () async {

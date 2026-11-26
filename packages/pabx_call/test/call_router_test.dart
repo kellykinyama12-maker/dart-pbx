@@ -91,6 +91,29 @@ void main() {
             OutboundRule(
                 pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
           ],
+          ringGroups: [
+            RingGroup(
+              number: ExtensionNumber('300'),
+              members: [ExtensionNumber('101'), ExtensionNumber('102')],
+              ringTime: const Duration(seconds: 12),
+            ),
+            RingGroup(
+              number: ExtensionNumber('301'),
+              members: [
+                ExtensionNumber('100'),
+                ExtensionNumber('101'),
+                ExtensionNumber('102'),
+              ],
+              strategy: RingStrategy.sequential,
+              memberRingTime: const Duration(seconds: 7),
+              overflow: '0977123456',
+            ),
+            RingGroup(
+              number: ExtensionNumber('302'),
+              members: [ExtensionNumber('101'), ExtensionNumber('102')],
+              strategy: RingStrategy.roundRobin,
+            ),
+          ],
         ),
         StoreDialplanDirectory(store),
       ),
@@ -495,6 +518,100 @@ void main() {
       expect(router.activity.isInCall(ExtensionNumber('100')), isTrue,
           reason: 'the caller');
       expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
+    });
+  });
+
+  group('ring groups', () {
+    final bobDevice = _ep('10.0.0.20', 5062);
+    final carolDevice = _ep('10.0.0.30', 5064);
+
+    setUp(() async {
+      await bind('bob', 'sip:bob@10.0.0.20:5062');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+    });
+
+    List<List<Endpoint>> stages(B2buaRouteResult? r) => [
+          for (final s in (r! as B2buaHunt).stages)
+            [for (final t in s.targets) t.destination],
+        ];
+
+    test('ring-all rings every member at once for the group time', () async {
+      final hunt = (await routeAs('300'))! as B2buaHunt;
+
+      expect(stages(hunt), [
+        [bobDevice, carolDevice],
+      ]);
+      expect(hunt.stages.single.ringTimeout, const Duration(seconds: 12));
+    });
+
+    test(
+        'sequential rings one member at a time, skips the caller, then '
+        'overflows', () async {
+      final hunt = (await routeAs('301'))! as B2buaHunt;
+
+      expect(
+          stages(hunt).take(2),
+          [
+            [bobDevice],
+            [carolDevice],
+          ],
+          reason: 'alice (100) called and is not rung');
+      expect(hunt.stages[0].ringTimeout, const Duration(seconds: 7));
+      expect(hunt.stages.last.targets.single.requestUri.user, '+260977123456');
+      expect(hunt.stages.last.when, B2buaHuntOutcome.values.toSet());
+    });
+
+    test('round-robin starts one member further on each call', () async {
+      final first = stages(await routeAs('302'));
+      final second = stages(await routeAs('302'));
+      final third = stages(await routeAs('302'));
+
+      expect(first, [
+        [bobDevice],
+        [carolDevice],
+      ]);
+      expect(second, [
+        [carolDevice],
+        [bobDevice],
+      ]);
+      expect(third, first);
+    });
+
+    test('skips members on DND or busy, records who each route is', () async {
+      final carol = (await store.extensions.byNumber(ExtensionNumber('102')))!;
+      await store.extensions.put(carol.copyWith(dnd: true));
+
+      final hunt = (await routeAs('300'))! as B2buaHunt;
+
+      expect(stages(hunt), [
+        [bobDevice],
+      ]);
+      expect(
+        router.activity.answered('call-1', hunt.stages.single.targets.single),
+        ExtensionNumber('101'),
+      );
+    });
+
+    test('nobody available and no overflow is 480', () async {
+      for (final n in ['101', '102']) {
+        final e = (await store.extensions.byNumber(ExtensionNumber(n)))!;
+        await store.extensions.put(e.copyWith(dnd: true));
+      }
+
+      expect(((await routeAs('300'))! as B2buaReject).statusCode, 480);
+      final overflowOnly = (await routeAs('301'))! as B2buaHunt;
+      expect(overflowOnly.stages.single.targets.single.requestUri.user,
+          '+260977123456');
+    });
+
+    test('forwarding to a group rings its members', () async {
+      final alice = (await store.extensions.byNumber(ExtensionNumber('100')))!;
+      await store.extensions
+          .put(alice.copyWith(forward: CallForwarding(always: '300')));
+
+      final fork = (await routeAs('100', user: 'bob'))! as B2buaRoute;
+
+      expect(fork.destination, carolDevice, reason: 'bob is the caller');
     });
   });
 

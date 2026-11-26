@@ -44,6 +44,17 @@ dialplan:
     - name: e164
       pattern: '_+.'
       trunk: carrier
+  # Ring groups: a number that rings several extensions. strategy is
+  # ringAll (for ringSeconds), sequential or roundRobin (memberRingSeconds
+  # each). overflow is dialled when nobody answers. Inbound routes may target
+  # a group number.
+  ringGroups:
+    - name: sales
+      number: '300'
+      members: ['100', '101']
+      strategy: ringAll
+      ringSeconds: 25
+      # overflow: '0977123456'
 
 extensions:
   # Passwords are accepted for a quick start; the server logs the HA1 to
