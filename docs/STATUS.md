@@ -110,6 +110,31 @@ calls, and 400 translated calls, with 0 loss; the relay adds
 - **One flaky run:** a full in-process harness run had transport-matrix
   timeouts once; they passed alone and in two re-runs.
 
+## Paused here (2026-11-26)
+
+Work is paused after P5.7 and this status update. Every repository is
+committed and clean (nothing pushed). Latest commits:
+
+| Repository | Commit |
+|---|---|
+| dart_pabx | `8c77f76` docs: status overview and catch-up |
+| dart_sip | `5e77fb7` sip_event: dialog event package bodies (RFC 4235) |
+| flutter_sip_ua | `eaa3e35` Busy lamp fields (RFC 4235) |
+
+To resume, check everything is green first:
+
+```bash
+cd dart_pabx
+dart pub get && dart run tool/ci.dart        # unit gate
+cd interop/flutter_sip_ua && flutter test    # real phones (47 tests)
+PBX_MEDIA=inprocess flutter test             # same, PBX relays media
+```
+
+Then pick from the next candidates below. In flutter_sip_ua, `flutter`
+commands rewrite `analysis_options.yaml` and the generated plugin files;
+revert them before committing
+(`git checkout -- analysis_options.yaml linux macos windows`).
+
 ## Next candidates
 
 1. P1 exit with a real carrier: trunk registration and outbound digest
