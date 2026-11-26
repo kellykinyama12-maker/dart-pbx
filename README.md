@@ -9,12 +9,29 @@ A pure-Dart PABX built on:
 - [`media-codecs`](../media-codecs/) for G.711, G.722, Opus and friends.
 - [`dart-ffmpeg`](../dart-ffmpeg/) for prompt and recording file formats.
 
-> Status: **P0 done; P1 code complete.** The server registers phones,
-> routes calls between extensions and trunks, and runs the P1 scenarios
-> end to end in CI. What remains for P1 is the manual
-> [interop checklist](docs/interop/p1-softphones.md) with real phones.
-> See [ROADMAP.md](ROADMAP.md) for phases and [docs/](docs/README.md)
-> for phase plans, logs, decisions and upstream changes.
+> Status: **calling and PBX call features work end to end with real
+> phones.** P0 done; P1 code complete (real-carrier checks pending);
+> P2, P4 and P5 mostly done. See [docs/STATUS.md](docs/STATUS.md) for
+> what works, how it is tested and what is missing,
+> [ROADMAP.md](ROADMAP.md) for phases, and [docs/](docs/README.md) for
+> phase logs, decisions and upstream changes.
+
+## Features
+
+- SIP over UDP, TCP, TLS, WS and WSS on one PBX; digest registration;
+  NAT-friendly (calls go back over the registration's flow).
+- Extensions, ring groups (ring-all, sequential, round-robin), trunks
+  with outbound rules, inbound DIDs, emergency routing.
+- Forwarding (always, busy, no answer, unreachable), DND, call waiting.
+- Blind and attended transfer, call pickup (`*8`, `**<ext>`), park and
+  retrieve with ring-back.
+- Caller ID policy: P-Asserted-Identity, `Privacy: id`, `*67`
+  withholding, E.164 normalisation of carrier caller IDs.
+- Busy lamp fields (RFC 4235) for extensions and park slots.
+- Call detail records to CSV and a JSON webhook.
+- Media direct between phones, through an external rtpengine, or
+  relayed by the PBX itself (`media: inprocess`), with end-to-end
+  SDES-SRTP and G.711/G.722 translation.
 
 ## Quick start
 
@@ -38,7 +55,8 @@ dart run tool/ci.dart --linux      # or just the server:
 dart compile exe --target-os=linux --target-arch=x64 \
     packages/pabx_server/bin/pabx_server.dart -o build/linux/pabx_server
 scp build/linux/pabx_server pabx.yaml server:/opt/pabx/
-```n
+```
+
 Linux is the production platform: `dart:io` UDP on Windows is several
 times slower for media relaying ([P2 benchmark](docs/phases/P2.md#benchmark-relay_perf_testdart-tag-perf)).
 

@@ -116,9 +116,12 @@ Details: [docs/phases/P0.md](docs/phases/P0.md).
 workspace root. A testkit UA registers against a `sip_registrar` in a
 unit test.
 
-### P1 — Basic calling MVP (external media) ⬜
+### P1 — Basic calling MVP (external media) 🟨
 
-Detailed plan: [docs/phases/P1.md](docs/phases/P1.md).
+Detailed plan: [docs/phases/P1.md](docs/phases/P1.md). Code complete;
+interop checks 1–11 are automated with real flutter_sip_ua phones over
+every transport. Open: trunk registration and carrier digest (U-020),
+and checks 12–15 against a real carrier.
 
 - `pabx_core`: extensions, devices, SIP credentials, trunks, DIDs.
 - `pabx_store`: in-memory repositories plus a JSON-file snapshot.
@@ -144,10 +147,11 @@ Log: [docs/phases/P2.md](docs/phases/P2.md). Design: [D-011](docs/DECISIONS.md#d
   `stats` / block over `RtpengineTransport`; same-codec opaque relay
   (end-to-end SRTP passes); media timeout detection and hang-up.
 - ✅ Engine selection in config: `media: direct | rtpengine | inprocess`.
-- ⬜ SSRC/sequence/timestamp rewriting when a party's media source
-  changes (transfer, re-INVITE to another device), and RTCP SR/RR
-  generation. Needed once the PBX terminates media (P4); the relay
-  passes RTCP end to end today.
+- 🟨 A party's media source changing (transfer, pickup, park): legs
+  re-latch and drop the old source's stragglers, and phones restart
+  their jitter buffer on a new SSRC (P5.5), so no rewriting is needed
+  while media is relayed. RTCP SR/RR generation is still needed once
+  the PBX terminates media (P4); the relay passes RTCP end to end.
 - ⬜ Latency target: relay workers on several isolates, or batched
   `recvmmsg`/`sendmmsg` through FFI.
 
@@ -200,25 +204,27 @@ calls work with at least one hardware phone.
 
 ### P5 — Call features 🟨
 
-Log: [docs/phases/P5.md](docs/phases/P5.md). Done: forwarding (always,
-busy, no answer, unreachable), DND, call waiting, ring groups.
+Log: [docs/phases/P5.md](docs/phases/P5.md). P5.1–P5.7 done and tested
+with real flutter_sip_ua phones (and real audio on Windows).
 
-- Hold/resume (re-INVITE `sendonly`/`inactive`) with music on hold.
-- Blind transfer (REFER, RFC 3515) and attended transfer (REFER with
-  `Replaces`, RFC 3891). Upstream: `Replaces` handling in `dart_sip`.
-- Call forwarding: unconditional, busy, no answer, unreachable. Also
-  do-not-disturb and follow-me.
-- Ring groups (ring-all, sequential, round-robin), call waiting,
-  call pickup (group and directed), call park and retrieve.
-- Caller ID policy: `P-Asserted-Identity`, `Privacy`, trunk CLI
+- 🟨 Hold/resume ✅ (re-INVITE `sendonly`/`inactive`); music on hold ⬜
+  (P5.8, needs PBX media playback from P4).
+- ✅ Blind transfer (REFER, RFC 3515) and attended transfer (REFER with
+  `Replaces`, RFC 3891), terminated in the B2BUA (U-032).
+- ✅ Call forwarding: unconditional, busy, no answer, unreachable; DND.
+  ⬜ Follow-me (a personal hunt list) is not a separate feature yet.
+- ✅ Ring groups (ring-all, sequential, round-robin), call waiting,
+  call pickup (group and directed), call park and retrieve (U-034).
+- ✅ Caller ID policy: `P-Asserted-Identity`, `Privacy`, trunk CLI
   normalisation (E.164).
-- `pabx_presence`: BLF via dialog event package (RFC 4235). Upstream:
-  `dialog` event package in `sip_event`.
-- `pabx_cdr` v1: start/answer/end, disposition, legs, export to CSV and
-  webhooks.
+- ✅ `pabx_presence`: BLF via dialog event package (RFC 4235, U-035).
+- ✅ `pabx_cdr` v1: start/answer/end, disposition, transfers, CSV and
+  webhook export.
 
 **Exit:** a feature matrix test in `pabx_testkit` covers every feature
-above. BLF lamps track state on a hardware phone.
+above. BLF lamps track state on a hardware phone. 🟨 The features are
+covered by the flutter_sip_ua interop suites instead of `pabx_testkit`;
+no hardware phone has been tested.
 
 ### P6 — PBX applications ⬜
 
@@ -280,8 +286,8 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-004 | `dart-webrtc` | DTLS client role | P3 | ⬜ |
 | U-005 | `dart-webrtc` | SRTP `AES_CM_128_HMAC_SHA1_80/32` profiles (or implemented in `pabx_rtp`) | P4 | ⬜ |
 | U-006 | `dart-webrtc` | TURN client (relay candidates); until then use coturn | P8 | ⬜ |
-| U-007 | `dart_sip` | `Replaces` header handling (RFC 3891) | P5 | ⬜ |
-| U-008 | `dart_sip` | Dialog event package (RFC 4235) and message-summary (RFC 3842) in `sip_event` | P5–P6 | ⬜ |
+| U-007 | `dart_sip` | `Replaces` header handling (RFC 3891) | P5 | ✅ in `sip_b2bua` REFER handling (U-032) |
+| U-008 | `dart_sip` | Dialog event package (RFC 4235) and message-summary (RFC 3842) in `sip_event` | P5–P6 | 🟨 dialog-info done (U-035); message-summary for P6 |
 | U-009 | `dart_sip` | Session timers (RFC 4028) complete; SIP Outbound (RFC 5626) | P5 / P8 | ⬜ |
 | U-010 | `dart_sip` | `sip_b2bua` route callback can reject with status and headers (407 challenge, 480, 403) | P1 | ✅ `ad4ef1e` |
 | U-011 | `dart_sip` | `sip_b2bua` ring/no-answer timeout or public cancel of the pending B-leg | P1 | ✅ `ad4ef1e` |
@@ -302,14 +308,14 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-026 | `flutter_sip_ua` | Same unchecked `send()` in the RTP/RTCP (`media_session.dart`) and video sockets; matters once real media is tested | P2 | ✅ `b4f05ee` |
 | U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
 | U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ✅ `7848dd2` |
+| U-029 | `dart_sip` | `sip_b2bua`: a re-INVITE/UPDATE 2xx body was rewritten with the request's phase, so a media anchor took the answerer's address for the offerer and audio broke after hold; phases now name the sender | P2 | ✅ `92bd3bd` |
+| U-030 | `dart_sip` | `sip_b2bua`: `hangup(aCallId)` for answered calls (BYE both legs, `B2buaEndReason.terminated`), for media timeouts and admin hang-up | P2 | ✅ `02ce1b0` |
 | U-031 | `dart_sip` | `sip_b2bua`: staged hunts (`B2buaHunt`, advance on busy / no answer / failure) for forwarding, follow-me and ring-group overflow; `B2buaCallAnswered.target` | P5 | ✅ `b6dea91`, `fda38d9` |
 | U-032 | `dart_sip` | `sip_b2bua`: call transfer handled in the B2BUA: REFER (RFC 3515) blind transfer via `onRefer`, `Replaces` (RFC 3891) attended transfer authorised by `onJoin`, NOTIFY progress | P5 | ✅ `170912f`, `e7d3dd7`, `7740204` |
 | U-033 | `flutter_sip_ua` | Call transfer in the reference client (REFER, Replaces, refer NOTIFY), and RTP that follows a re-INVITE to a new peer | P5 | ✅ `0b8d336` |
 | U-034 | `dart_sip` | `sip_b2bua`: call pickup (`B2buaPickup`, offer-to-offer SDP answers), park / retrieve / ring-back, B-leg identity headers | P5 | ✅ `e7ddf3b`, `5bd6958` |
 | U-035 | `dart_sip` | `sip_event`: RFC 4235 `dialog-info` bodies for BLF | P5 | ✅ `5e77fb7` |
 | U-036 | `flutter_sip_ua` | BLF subscriptions (SUBSCRIBE `Event: dialog`) in the reference client | P5 | ✅ `eaa3e35` |
-| U-029 | `dart_sip` | `sip_b2bua`: a re-INVITE/UPDATE 2xx body was rewritten with the request's phase, so a media anchor took the answerer's address for the offerer and audio broke after hold; phases now name the sender | P2 | ✅ `92bd3bd` |
-| U-030 | `dart_sip` | `sip_b2bua`: `hangup(aCallId)` for answered calls (BYE both legs, `B2buaEndReason.terminated`), for media timeouts and admin hang-up | P2 | ✅ `02ce1b0` |
 
 ---
 

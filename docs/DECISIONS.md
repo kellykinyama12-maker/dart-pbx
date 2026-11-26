@@ -227,3 +227,56 @@ it exactly as they drive an external rtpengine.
   targets too; trunks have no codec list yet; there is no jitter buffer
   in front of the decoder (stateless G.711 doesn't need one; G.722's
   ADPCM tolerates loss with a short glitch).
+
+## D-013 The PBX terminates REFER
+
+**Context.** A B2BUA can relay REFER to the far party (which then calls
+the target itself) or act on it. Relayed, the far party would dial the
+target directly, around the PBX's dial plan, policy and media anchor,
+and the far party may be a trunk that refuses REFER.
+
+**Decision.** `sip_b2bua` handles REFER itself when given `onRefer`
+(U-032): the PBX dials the Refer-To through its dial plan as the
+transferor, re-INVITEs the transferee, and reports progress with NOTIFY.
+`Replaces` joins two calls of the same transferor (`onJoin`). Park is
+the same machinery with no target (`B2buaPark`).
+
+**Consequences.** Transfers obey the dial plan, caller ID and SRTP/codec
+policy, work with trunks, and keep the call's CDR (one call id
+throughout). The B2BUA has to re-target media: phones and relay legs
+follow re-INVITEs and ignore the old source's in-flight packets.
+
+## D-014 Call pickup answers each offer with the other
+
+**Context.** In a pickup, the ringing caller's INVITE and the picker's
+INVITE both carry SDP offers, and both need a 200 with an answer. No
+party is left to answer either offer.
+
+**Decision.** The B2BUA turns each offer into an answer to the other
+(`sdpAnswerFromOffer`): the codecs both offered, each side's own payload
+type numbers (each receives on its own numbers), the peer's RTP profile,
+and the SDES key whose suite both offered, re-tagged. Both answers follow
+the picker's codec preference, so a media anchor and both phones pick
+the same codec. No common codec answers the picker 488 and leaves the
+call ringing.
+
+**Consequences.** Pickup works with direct media, the in-process relay
+and SDES-SRTP without the PBX generating media. Codecs the two phones
+don't share can't be bridged by pickup (the translator negotiates only
+on a normal offer/answer).
+
+## D-015 BLF runs on its own lane and transactions
+
+**Context.** SUBSCRIBE creates dialogs the B2BUA doesn't know, and NOTIFY
+needs UDP retransmission. The registrar's runner answers each request
+afresh, which would turn a retransmitted initial SUBSCRIBE into a second
+subscription.
+
+**Decision.** `pabx_presence.BlfServer` gets `PabxLane.presence`
+(SUBSCRIBE, plus NOTIFY responses for its own Call-IDs) and its own
+`TransactionManager`. State comes from `ExtensionActivity.changes`, which
+is coalesced per microtask, so one event burst sends one NOTIFY.
+
+**Consequences.** The B2BUA's REFER NOTIFYs and the BLF NOTIFYs share
+the socket without seeing each other's responses. Message-summary (MWI,
+P6) can reuse the same server.

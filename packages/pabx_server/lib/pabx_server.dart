@@ -1,6 +1,7 @@
 /// Deployable dart_pabx server: YAML configuration, media anchoring, and
-/// the SIP stack that runs the store, dial plan, registrar and B2BUA on
-/// every configured listener. The executable is `bin/pabx_server.dart`.
+/// the SIP stack that runs the store, dial plan, registrar, B2BUA and
+/// busy-lamp server on every configured listener, with call detail
+/// records. The executable is `bin/pabx_server.dart`.
 library;
 
 export 'src/media.dart';

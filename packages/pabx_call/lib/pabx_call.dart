@@ -1,9 +1,11 @@
 /// Call control for dart_pabx.
 ///
-/// So far: registration policy for extensions (digest credentials,
-/// admission, registration events), the lane router that lets the
-/// registrar and the B2BUA share one SIP socket, and the CallRouter that
-/// decides what the B2BUA does with each INVITE.
+/// Registration policy for extensions (digest credentials, admission,
+/// registration events), the lane router that lets the registrar, the
+/// presence server and the B2BUA share one SIP socket, the [CallRouter]
+/// that decides what the B2BUA does with each INVITE and REFER
+/// (forwarding, ring groups, transfer, pickup, park, caller ID), and
+/// [ExtensionActivity], which tracks who is in which call.
 library;
 
 export 'src/activity.dart';

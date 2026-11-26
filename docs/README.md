@@ -2,14 +2,15 @@
 
 | Document | Purpose |
 |---|---|
+| [STATUS.md](STATUS.md) | What works today, how it is tested, known gaps, next steps |
 | [../ROADMAP.md](../ROADMAP.md) | Phases, packages, upstream work, standards targets |
 | [DECISIONS.md](DECISIONS.md) | Architecture decision log (why things are the way they are) |
-| [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip` / `dart-webrtc` for dart_pabx, with API notes |
+| [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip`, `dart-webrtc` and `flutter_sip_ua` for dart_pabx, with API notes |
 | [phases/P0.md](phases/P0.md) | P0 Workspace foundations: plan, log, verification |
 | [phases/P1.md](phases/P1.md) | P1 Basic calling MVP: work plan and log |
 | [phases/P2.md](phases/P2.md) | P2 In-process media engine: plan, log, benchmarks |
 | [phases/P4.md](phases/P4.md) | P4 Media processing: slices, codec translation, benchmarks |
-| [phases/P5.md](phases/P5.md) | P5 Call features: plan, design notes, log |
+| [phases/P5.md](phases/P5.md) | P5 Call features: forwarding, ring groups, CDR, caller ID, transfer, pickup/park, BLF |
 | [interop/p1-softphones.md](interop/p1-softphones.md) | P1 exit check; checks 1–11 automated with flutter_sip_ua |
 
 ## How we work
@@ -25,4 +26,5 @@
    with a `U-NNN` id and the phase that needs them.
 4. A phase is closed only when its exit criteria pass via
    `dart run tool/ci.dart` (plus any listed manual checks). The roadmap
-   status marker is updated in the same change.
+   status marker is updated in the same change, and so is
+   [STATUS.md](STATUS.md).
