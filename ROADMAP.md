@@ -82,7 +82,7 @@ through the `RtpengineTransport` interface
 | `pabx_call` | Call controller and state machine over `sip_b2bua`: bridging, hold, transfer, forwarding, pickup, park, caller ID policy | `pabx_core`, `pabx_dialplan`, `sip_*` |
 | `pabx_presence` | Dialog-info (BLF), PIDF presence, message-summary (MWI) state over `sip_event` | `pabx_core`, `sip_event` |
 | `pabx_apps` | IVR, voicemail, music on hold, conference, ACD queues, parking lot | `pabx_core`, `pabx_call`, `pabx_media`, `dart_ffmpeg` |
-| `pabx_cdr` | Call detail records, CSV/JSON/webhook export | `pabx_core`, `pabx_store` |
+| `pabx_cdr` | Call detail records, CSV/JSON/webhook export | `pabx_core` |
 | `pabx_admin` | Admin/provisioning REST API, WebSocket event stream, auth | `pabx_core`, `pabx_store` |
 | `pabx_server` | Config loading, process wiring, `bin/pabx_server.dart`, Docker image | all |
 | `pabx_testkit` | Virtual SIP phones, RTP generators, tone/DTMF detectors, scenario DSL on `sip_testnet` | `sip_testnet`, `pabx_rtp` |

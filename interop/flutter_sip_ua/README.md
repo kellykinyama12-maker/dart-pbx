@@ -54,7 +54,9 @@ PBX_MEDIA=inprocess flutter test
   phones in each `SrtpMode`, 488s from phones and from the PBX's
   per-extension `srtp` policy, and hold/resume on an SRTP call.
   `forwarding_interop_test.dart`, `ring_group_interop_test.dart` and
-  `transfer_interop_test.dart` cover the P5 call features.
+  `transfer_interop_test.dart` cover the P5 call features;
+  `cdr_interop_test.dart` reads the CSV call records the PBX writes
+  (`PbxProcess.dir` holds the config and relative paths).
 - **No media under `flutter test`.** There is no microphone there. The
   tests answer the `record` plugin's platform channel with "no
   permission", and the UA takes its "media: failed to start" path.
