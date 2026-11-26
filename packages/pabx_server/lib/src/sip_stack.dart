@@ -86,6 +86,7 @@ final class PabxSipStack {
       aLocalContact: contact,
       bLocalContact: contact,
       routeInvite: router.route,
+      onRefer: router.onRefer,
       scheduler: scheduler,
       ringTimeout: config.ringTimeout,
       bodyRewriter: bodyRewriter,
@@ -141,6 +142,26 @@ final class PabxSipStack {
             answeredBy: router.activity.answered(aCallId, target),
           ),
         );
+      case B2buaCallTransferred(
+          :final aCallId,
+          :final callerReplaced,
+          :final target,
+          :final joinedCallId,
+        ):
+        events.emit(
+          CallTransferred(
+            now,
+            callId: aCallId,
+            callerReplaced: callerReplaced,
+            connectedTo: router.activity.transferred(
+              aCallId,
+              callerReplaced: callerReplaced,
+              target: target,
+              joinedCallId: joinedCallId,
+            ),
+            joinedCallId: joinedCallId,
+          ),
+        );
       case B2buaCallEnded(:final aCallId, :final statusCode):
         _started.remove(aCallId);
         router.activity.ended(aCallId);
@@ -160,7 +181,8 @@ final class PabxSipStack {
       switch (event.reason) {
         B2buaEndReason.callerHangup ||
         B2buaEndReason.calleeHangup ||
-        B2buaEndReason.terminated =>
+        B2buaEndReason.terminated ||
+        B2buaEndReason.transferred =>
           CallDisposition.answered,
         B2buaEndReason.cancelled => CallDisposition.cancelled,
         B2buaEndReason.noAnswer => CallDisposition.noAnswer,

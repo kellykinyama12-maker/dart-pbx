@@ -615,6 +615,111 @@ void main() {
     });
   });
 
+  group('transfers', () {
+    final carolDevice = _ep('10.0.0.30', 5064);
+
+    setUp(() async {
+      await bind('bob', 'sip:bob@10.0.0.20:5062');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+    });
+
+    B2buaTransferRequest refer(String to, {bool fromCaller = false}) =>
+        B2buaTransferRequest(
+          aCallId: 'call-1',
+          referTo: NameAddr.parse('<sip:$to@$_domain>'),
+          fromCaller: fromCaller,
+          refer: _invite(to: to).message as SipRequest,
+        );
+
+    /// alice (100) calls bob (101), who answers.
+    Future<void> aliceTalksToBob() async {
+      final route = (await routeAs('101'))! as B2buaRoute;
+      router.activity.answered('call-1', route);
+    }
+
+    test('bob sends alice on to carol, who sees alice', () async {
+      await aliceTalksToBob();
+
+      final route = (await router.onRefer(refer('102')))! as B2buaRoute;
+
+      expect(route.destination, carolDevice);
+      expect(route.from.toString(), '"Alice" <sip:100@$_domain>');
+      expect(
+        router.activity
+            .transferred('call-1', callerReplaced: false, target: route),
+        ExtensionNumber('102'),
+      );
+      expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
+      expect(router.activity.isInCall(ExtensionNumber('102')), isTrue);
+    });
+
+    test('the caller can transfer too; the target sees the callee', () async {
+      await aliceTalksToBob();
+
+      final route =
+          (await router.onRefer(refer('102', fromCaller: true)))! as B2buaRoute;
+
+      expect(route.from.toString(), '"Bob" <sip:101@$_domain>');
+      router.activity
+          .transferred('call-1', callerReplaced: true, target: route);
+      expect(router.activity.isInCall(ExtensionNumber('100')), isFalse);
+      expect(
+        router.activity.transferParties('call-1', fromCaller: true)!.transferor,
+        ExtensionNumber('102'),
+      );
+    });
+
+    test('transfers go through the dial plan as the transferor', () async {
+      await aliceTalksToBob();
+
+      final hunt = (await router.onRefer(refer('300')))! as B2buaHunt;
+      expect(
+        [for (final t in hunt.stages.single.targets) t.destination],
+        [carolDevice],
+        reason: 'bob, the transferor, is not rung',
+      );
+      final trunk = (await router.onRefer(refer('0977123456')))! as B2buaRoute;
+      expect(trunk.requestUri.user, '+260977123456');
+      expect(
+        ((await router.onRefer(refer('555')))! as B2buaReject).statusCode,
+        404,
+      );
+    });
+
+    test('only answered calls of extensions can transfer', () async {
+      expect(await router.onRefer(refer('102')), isNull, reason: 'no call');
+      await routeAs('101');
+      expect(await router.onRefer(refer('102')), isNull, reason: 'ringing');
+    });
+
+    test('attended: the consulted party takes the transferor\'s place',
+        () async {
+      await aliceTalksToBob();
+      // bob's consultation call to carol.
+      final toCarol = B2buaRoute(
+        destination: carolDevice,
+        requestUri: SipUri.parse('sip:carol@10.0.0.30:5064'),
+        to: NameAddr.parse('<sip:102@$_domain>'),
+      );
+      router.activity
+        ..routed(
+          'call-2',
+          caller: ExtensionNumber('101'),
+          targets: {toCarol: ExtensionNumber('102')},
+        )
+        ..answered('call-2', toCarol);
+
+      expect(
+        router.activity.transferred('call-1',
+            callerReplaced: false, joinedCallId: 'call-2'),
+        ExtensionNumber('102'),
+      );
+      router.activity.ended('call-2');
+      expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
+      expect(router.activity.isInCall(ExtensionNumber('102')), isTrue);
+    });
+  });
+
   group('trunk callers', () {
     test('reach the DID target without authentication', () async {
       await bind('alice', 'sip:alice@10.0.0.10:5060');

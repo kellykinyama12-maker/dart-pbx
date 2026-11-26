@@ -56,6 +56,29 @@ final class CallAnswered extends PabxEvent {
   final ExtensionNumber? answeredBy;
 }
 
+/// A party of an answered call was replaced by a transfer; the call
+/// keeps [callId].
+final class CallTransferred extends PabxEvent {
+  const CallTransferred(
+    super.at, {
+    required this.callId,
+    required this.callerReplaced,
+    this.connectedTo,
+    this.joinedCallId,
+  });
+
+  final String callId;
+
+  /// The caller's side was replaced; otherwise the callee's side was.
+  final bool callerReplaced;
+
+  /// The extension now in the replaced party's place, when it is one.
+  final ExtensionNumber? connectedTo;
+
+  /// Attended transfer: the consultation call that was merged in.
+  final String? joinedCallId;
+}
+
 enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }
 
 final class CallEnded extends PabxEvent {

@@ -180,6 +180,7 @@ final class CallRouter {
         FromExtension(:final extension) => extension.number,
         FromTrunk() => null,
       },
+      callerIdentity: _callerIdentity(callOrigin, from),
       targets: targets,
       callerCodecs: switch (callOrigin) {
         FromExtension(:final extension) => extension.codecs,
@@ -191,6 +192,50 @@ final class CallRouter {
         _ => null,
       },
     );
+    return result;
+  }
+
+  /// Routes a blind transfer ([B2bua.onRefer]): the transferor must be
+  /// an enabled extension, and dials the Refer-To user through the dial
+  /// plan as itself; the transferee keeps the identity the transferor
+  /// saw. `null` (403) for anyone else.
+  Future<B2buaRouteResult?> onRefer(B2buaTransferRequest request) async {
+    final parties = activity.transferParties(
+      request.aCallId,
+      fromCaller: request.fromCaller,
+    );
+    final number = parties?.transferor;
+    if (parties == null || number == null) return null;
+    final transferor = await store.extensions.byNumber(number);
+    if (transferor == null || !transferor.enabled) return null;
+    final dial = request.referTo.uri.user;
+    if (dial == null) return const B2buaReject(484, 'Address Incomplete');
+    final transferee = parties.transferee ??
+        NameAddr.parse('<sip:anonymous@${config.domain}>');
+
+    final origin = FromExtension(transferor);
+    final decision = await dialplan.route(origin, dial);
+    final targets = <B2buaRoute, ExtensionNumber>{};
+    // The transferee's media was already negotiated with the PBX, so the
+    // SRTP policy is not re-checked here.
+    final result = switch (decision) {
+      Reject(:final status, :final reason) => B2buaReject(status, reason),
+      ToExtension(:final extension) =>
+        await _toExtension(extension, transferee, targets),
+      ToTrunk() => await _toTrunk(decision, origin),
+      ToRingGroup(:final group) =>
+        await _toRingGroup(group, origin, transferee, null, targets),
+    };
+    if (result is! B2buaReject) {
+      activity.referred(
+        request.aCallId,
+        targets,
+        codecs: switch (decision) {
+          ToExtension(:final extension) => extension.codecs,
+          _ => null,
+        },
+      );
+    }
     return result;
   }
 
@@ -362,7 +407,7 @@ final class CallRouter {
     RingGroup group,
     CallOrigin origin,
     NameAddr caller,
-    _SrtpOffer offer,
+    _SrtpOffer? offer,
     Map<B2buaRoute, ExtensionNumber> targets,
   ) async {
     var members = await _groupMembers(group, origin, offer);
@@ -374,8 +419,10 @@ final class CallRouter {
     }
     final memberDevices = [
       for (final m in members)
-        if (await _devices(m, caller, targets) case final d when d.isNotEmpty)
-          d,
+        // A transferee may be a member.
+        if (m.number.value != caller.uri.user)
+          if (await _devices(m, caller, targets) case final d when d.isNotEmpty)
+            d,
     ];
     final stages = switch (group.strategy) {
       RingStrategy.ringAll => [

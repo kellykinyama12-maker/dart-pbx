@@ -200,6 +200,15 @@ String _describe(PabxEvent event) => switch (event) {
         'call $callId started: $from -> $to',
       CallAnswered(:final callId, :final answeredBy) =>
         'call $callId answered${answeredBy == null ? '' : ' by $answeredBy'}',
+      CallTransferred(
+        :final callId,
+        :final callerReplaced,
+        :final connectedTo,
+        :final joinedCallId,
+      ) =>
+        'call $callId transferred: ${callerReplaced ? 'caller' : 'callee'} '
+            'now ${connectedTo ?? 'external'}'
+            '${joinedCallId == null ? '' : ' (joined $joinedCallId)'}',
       CallEnded(:final callId, :final disposition, :final sipStatus) =>
         'call $callId ended: ${disposition.name}'
             '${sipStatus == null ? '' : ' ($sipStatus)'}',
