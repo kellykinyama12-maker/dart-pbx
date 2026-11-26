@@ -26,6 +26,11 @@ flutter test integration_test/audio_call_test.dart -d windows \
 flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=MEDIA=inprocess --dart-define=HOLD=true
 
+# Transfers: bob takes alice's call and sends her to carol (102), then
+# audio must flow between alice and carol. TRANSFER=blind or attended.
+flutter test integration_test/audio_call_test.dart -d windows \
+  --dart-define=TRANSFER=attended --dart-define=MEDIA=inprocess
+
 # Every suite with the PBX relaying media (PowerShell: $env:PBX_MEDIA=...)
 PBX_MEDIA=inprocess flutter test
 ```
@@ -48,6 +53,8 @@ PBX_MEDIA=inprocess flutter test
   `test/srtp_interop_test.dart` checks SDES-SRTP negotiation between
   phones in each `SrtpMode`, 488s from phones and from the PBX's
   per-extension `srtp` policy, and hold/resume on an SRTP call.
+  `forwarding_interop_test.dart`, `ring_group_interop_test.dart` and
+  `transfer_interop_test.dart` cover the P5 call features.
 - **No media under `flutter test`.** There is no microphone there. The
   tests answer the `record` plugin's platform channel with "no
   permission", and the UA takes its "media: failed to start" path.

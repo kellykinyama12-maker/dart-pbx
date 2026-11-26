@@ -9,6 +9,9 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `7740204` | U-032 | `sip_b2bua`: `onJoin` (`B2buaJoinRequest`) authorises attended transfers (a party's URI differs between its calls); transfer paths recheck the bridges after their callback |
+| `e7d3dd7` | U-032 | `sip_b2bua`: REFER handled locally (`onRefer`): blind transfer and `Replaces` (attended), NOTIFY sipfrag progress, `B2buaCallTransferred`, `B2buaEndReason.transferred` |
+| `170912f` | U-032 | `sip_b2bua`: refactor, a bridge's two ends are symmetric (either party can be replaced) |
 | `fda38d9` | U-031 | `sip_b2bua`: hunt stages whose `when` doesn't match are skipped (busy and no-answer to different targets) |
 | `b6dea91` | U-031 | `sip_b2bua`: `B2buaHunt` / `B2buaHuntStage` / `B2buaHuntOutcome`; routes and forks run as one-stage hunts; `B2buaCallAnswered.target` |
 | `02ce1b0` | U-030 | `sip_b2bua`: `hangup(aCallId)` sends BYE on both legs of an answered call; `activeCallIds`; `B2buaEndReason.terminated` |
@@ -120,6 +123,27 @@ show:
 - **`hangup` (U-030).** The B2BUA could only end unanswered calls
   (`cancelPending`). The media timeout needs to end answered ones.
 
+### Call transfer (U-032)
+
+- **REFER is terminated, not relayed.** With `onRefer` set, a REFER
+  from either party of a bridge is a transfer of the other party. The
+  202 goes out first; the target is then dialled with the transferee's
+  last SDP, taken off hold. On answer, the transferee is re-INVITEd with
+  the target's SDP and the new end replaces the transferor in the
+  bridge. Progress goes back as NOTIFY (`Event: refer`,
+  `message/sipfrag;version=2.0`); then the transferor gets a BYE.
+- **Attended.** A Refer-To with `?Replaces=call-id;to-tag;from-tag`
+  names another bridge (`to-tag` is the B2BUA's tag on that dialog). The
+  B2BUA joins the two remaining parties with two re-INVITEs, keeps the
+  first call's A-leg Call-ID, and ends the other call with
+  `B2buaEndReason.transferred`.
+- **Authorisation.** `onJoin` decides whether the REFER's sender may
+  take over the dialog `Replaces` names. The first version required
+  equal remote URIs, which no real phone passes: a callee addressed by
+  number calls out under its user name.
+- A transferor BYE during a transfer is answered locally and doesn't
+  end the call; a transferee BYE cancels the transfer.
+
 ### All transports (U-018, U-021) and unique branches (U-027)
 
 - **`Binding.source` (U-018).** The registrar stores the flow each
@@ -145,6 +169,7 @@ The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-refer
 
 | Commit | Item | Change |
 |---|---|---|
+| `0b8d336` | U-033 | Call transfer: `transfer`, `attendedTransfer` (REFER, Replaces), `SipCall.transferStatus` from refer NOTIFYs; `MediaSession.retarget` when a re-INVITE moves the peer, ignoring the old source's in-flight packets; jitter buffer restarts on a new SSRC; SRTP rejects in the packet tap; call page transfer sheet |
 | `7848dd2` | U-028 | SDES-SRTP for audio: `lib/sip/srtp/` (SRTP/SRTCP, `AES_CM_128_HMAC_SHA1_80/32`), `a=crypto` and `RTP/SAVP` in `sdp.dart`, `SipAccount.srtp` (`SrtpMode`), `SipCall.secure`, `MediaSession.srtp` |
 | `b4f05ee` | U-026 | `UdpSendQueue` for RTP, RTCP, DTMF and video sockets: frames the socket can't take yet wait for the next write event (were lost, ~1 in 3 on Windows) |
 | `c9277a9` | U-025 | `transport_udp_io`: queue SIP datagrams the socket can't take yet (same issue as U-024) |

@@ -303,6 +303,8 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-027 | `dart_sip` | `sip_b2bua`: in-dialog branches were the leading clock digits, identical for ~16 minutes, so the next BYE/re-INVITE hit "duplicate transaction key" and got 500 | P1 | ✅ `552f20a` |
 | U-028 | `flutter_sip_ua` | SDES-SRTP (RFC 4568 `a=crypto`, `AES_CM_128_HMAC_SHA1_80/32`) for RTP and RTCP ([D-010](docs/DECISIONS.md#d-010-srtp-sdes-for-sip-phones-dtls-srtp-for-webrtc)) | P2 | ✅ `7848dd2` |
 | U-031 | `dart_sip` | `sip_b2bua`: staged hunts (`B2buaHunt`, advance on busy / no answer / failure) for forwarding, follow-me and ring-group overflow; `B2buaCallAnswered.target` | P5 | ✅ `b6dea91`, `fda38d9` |
+| U-032 | `dart_sip` | `sip_b2bua`: call transfer handled in the B2BUA: REFER (RFC 3515) blind transfer via `onRefer`, `Replaces` (RFC 3891) attended transfer authorised by `onJoin`, NOTIFY progress | P5 | ✅ `170912f`, `e7d3dd7`, `7740204` |
+| U-033 | `flutter_sip_ua` | Call transfer in the reference client (REFER, Replaces, refer NOTIFY), and RTP that follows a re-INVITE to a new peer | P5 | ✅ `0b8d336` |
 | U-029 | `dart_sip` | `sip_b2bua`: a re-INVITE/UPDATE 2xx body was rewritten with the request's phase, so a media anchor took the answerer's address for the offerer and audio broke after hold; phases now name the sender | P2 | ✅ `92bd3bd` |
 | U-030 | `dart_sip` | `sip_b2bua`: `hangup(aCallId)` for answered calls (BYE both legs, `B2buaEndReason.terminated`), for media timeouts and admin hang-up | P2 | ✅ `02ce1b0` |
 
