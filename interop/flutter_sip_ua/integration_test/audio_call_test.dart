@@ -17,6 +17,8 @@
 // call on hold and back, then checks audio flows again both ways.
 // --dart-define=ALICE_CODECS=pcmu --dart-define=BOB_CODECS=pcma (with
 // MEDIA=inprocess) makes the PBX translate between the two phones.
+// --dart-define=TRANSFER=blind (or attended) has Bob then transfer Alice
+// to Carol (102), and checks audio flows between Alice and Carol.
 import 'dart:io';
 
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
@@ -47,6 +49,7 @@ final _srtp = SrtpMode.values.byName(
 
 const _media = String.fromEnvironment('MEDIA', defaultValue: 'direct');
 const _hold = bool.fromEnvironment('HOLD');
+const _transfer = String.fromEnvironment('TRANSFER');
 const _codecs = {
   'alice': String.fromEnvironment('ALICE_CODECS'),
   'bob': String.fromEnvironment('BOB_CODECS'),
@@ -76,15 +79,17 @@ void main() {
 extensions:
   - {number: '100', sipUser: alice, password: pw-alice${_codecsYaml('alice')}}
   - {number: '101', sipUser: bob, password: pw-bob${_codecsYaml('bob')}}
+  - {number: '102', sipUser: carol, password: pw-carol}
 ''',
     );
     addTearDown(pbx.stop);
 
-    final taps = <String, List<String>>{'alice': [], 'bob': []};
+    final taps = <String, List<String>>{'alice': [], 'bob': [], 'carol': []};
     // flutter_pcm_sound is a process-wide singleton: only Alice plays
     // through the speakers, Bob's sink just measures.
     final aliceHears = ProbeSink(PcmAudioSink());
     final bobHears = ProbeSink();
+    final carolHears = ProbeSink();
     Softphone phone(String user, ProbeSink sink) => Softphone(
       user,
       password: 'pw-$user',
@@ -94,11 +99,12 @@ extensions:
     );
     final alice = phone('alice', aliceHears);
     final bob = phone('bob', bobHears);
-    for (final p in [alice, bob]) {
+    final carol = phone('carol', carolHears);
+    for (final p in [alice, bob, if (_transfer.isNotEmpty) carol]) {
       p.ua.logStream.listen((l) => printOnFailure('[${p.username}] $l'));
       await p.start(
         domain: _domain,
-        serverUri: pbx.serverUri(_transports[p.username]!),
+        serverUri: pbx.serverUri(_transports[p.username] ?? 'udp'),
         srtp: _srtp,
       );
       addTearDown(p.stop);
@@ -139,6 +145,64 @@ extensions:
         greaterThan(minAfter),
         reason: 'alice -> bob after resume',
       );
+    }
+
+    if (_transfer.isNotEmpty) {
+      final SipCall atCarol;
+      if (_transfer == 'attended') {
+        expect(bob.ua.setHold(inc.id, true), isTrue);
+        final consult = await bob.call('102');
+        atCarol = await carol.incoming();
+        await carol.ua.answer(atCarol.id);
+        await bob.expectState(consult, CallState.active);
+        await Future<void>.delayed(const Duration(seconds: 1));
+        bob.ua.attendedTransfer(inc.id, consult.id);
+        await bob.expectState(consult, CallState.ended);
+      } else {
+        bob.ua.transfer(inc.id, '102');
+        atCarol = await carol.incoming();
+        await carol.ua.answer(atCarol.id);
+      }
+      await bob.expectState(inc, CallState.ended);
+      expect(bob.calls[inc.id]!.transferStatus, 200);
+      await pbx.waitForEvent('transferred: callee now 102');
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final (aliceBefore, carolBefore) = (aliceHears.frames, carolHears.frames);
+      await Future<void>.delayed(_talkTime);
+      final minAfter = _talkTime.inSeconds * 50 * 3 ~/ 4;
+      // ignore: avoid_print
+      print(
+        'after the $_transfer transfer: alice heard '
+        '${aliceHears.frames - aliceBefore} frames, carol heard '
+        '${carolHears.frames - carolBefore} frames',
+      );
+      final (aliceGot, carolGot) = (
+        aliceHears.frames - aliceBefore,
+        carolHears.frames - carolBefore,
+      );
+      alice.ua.hangup(out.id);
+      await carol.expectState(atCarol, CallState.ended);
+      await pbx.waitForEvent('ended: answered');
+      if (_media == 'inprocess') {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        // ignore: avoid_print
+        print(pbx.output.where((l) => l.contains(' media call ')).join('\n'));
+      }
+      for (final user in ['alice', 'carol']) {
+        printOnFailure('$user RTP tap:\n  ${taps[user]!.join('\n  ')}');
+      }
+      expect(
+        aliceGot,
+        greaterThan(minAfter),
+        reason: 'carol -> alice after the transfer',
+      );
+      expect(
+        carolGot,
+        greaterThan(minAfter),
+        reason: 'alice -> carol after the transfer',
+      );
+      expect(pbx.output.where((l) => l.contains('no media')), isEmpty);
+      return;
     }
 
     // ignore: avoid_print

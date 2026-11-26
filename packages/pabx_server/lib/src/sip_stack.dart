@@ -87,6 +87,7 @@ final class PabxSipStack {
       bLocalContact: contact,
       routeInvite: router.route,
       onRefer: router.onRefer,
+      onJoin: router.onJoin,
       scheduler: scheduler,
       ringTimeout: config.ringTimeout,
       bodyRewriter: bodyRewriter,

@@ -195,6 +195,21 @@ final class CallRouter {
     return result;
   }
 
+  /// Authorises an attended transfer ([B2bua.onJoin]): the transferor
+  /// must be the same extension in both calls.
+  bool onJoin(B2buaJoinRequest request) {
+    final transferor = activity
+        .transferParties(request.aCallId, fromCaller: request.fromCaller)
+        ?.transferor;
+    final joined = activity
+        .transferParties(
+          request.joinedCallId,
+          fromCaller: request.joinedFromCaller,
+        )
+        ?.transferor;
+    return transferor != null && transferor == joined;
+  }
+
   /// Routes a blind transfer ([B2bua.onRefer]): the transferor must be
   /// an enabled extension, and dials the Refer-To user through the dial
   /// plan as itself; the transferee keeps the identity the transferor

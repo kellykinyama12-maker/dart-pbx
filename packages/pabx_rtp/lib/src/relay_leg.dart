@@ -55,7 +55,9 @@ final class LegCounters {
 /// **Latching (symmetric RTP, RFC 4961).** The target from the SDP is a
 /// first guess. After every [setTarget], the source of the first RTP
 /// (and, separately, RTCP) packet from the party becomes the target, so
-/// phones behind NAT get their media back.
+/// phones behind NAT get their media back. When the SDP moves the party
+/// (a transfer put someone else on the leg), packets still arriving from
+/// the previously latched source are dropped instead of latched.
 final class RelayLeg {
   RelayLeg(this.sockets, {DateTime Function()? clock})
       : _clock = clock,
@@ -94,6 +96,12 @@ final class RelayLeg {
   Uint8List? Function(Uint8List packet)? rtpTransform;
 
   MediaTarget? _target;
+  MediaTarget? _signalled;
+
+  /// The source latched before the SDP moved the party elsewhere (a
+  /// transfer put someone else on this leg): its in-flight packets are
+  /// dropped and must not latch the leg back onto it.
+  MediaTarget? _stale;
   bool _rtpLatched = false;
   bool _rtcpLatched = false;
   bool _closed = false;
@@ -107,6 +115,12 @@ final class RelayLeg {
   /// Sets the party's address from its SDP (`null` for none, e.g. a
   /// `c=0.0.0.0` hold) and re-arms latching.
   void setTarget(MediaTarget? target) {
+    final was = _signalled;
+    final moved = was != null &&
+        target != null &&
+        (was.address != target.address || was.rtpPort != target.rtpPort);
+    if (moved) _stale = _rtpLatched ? _target : null;
+    if (target != null) _signalled = target;
     _target = target;
     _rtpLatched = false;
     _rtcpLatched = false;
@@ -140,6 +154,13 @@ final class RelayLeg {
       counters._lastMicros = LegCounters._mono.elapsedMicroseconds;
     } else {
       counters._lastAt = clock();
+    }
+    final stale = _stale;
+    if (stale != null &&
+        dg.address == stale.address &&
+        dg.port == (rtcp ? stale.rtcpPort : stale.rtpPort)) {
+      counters.packetsDropped++;
+      return;
     }
     _latch(dg, rtcp: rtcp);
     final p = peer;

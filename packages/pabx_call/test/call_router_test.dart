@@ -709,6 +709,19 @@ void main() {
         )
         ..answered('call-2', toCarol);
 
+      B2buaJoinRequest join({required bool joinedFromCaller}) =>
+          B2buaJoinRequest(
+            aCallId: 'call-1',
+            fromCaller: false,
+            joinedCallId: 'call-2',
+            joinedFromCaller: joinedFromCaller,
+            refer: _invite(to: '102').message as SipRequest,
+          );
+      expect(router.onJoin(join(joinedFromCaller: true)), isTrue,
+          reason: 'bob in both calls');
+      expect(router.onJoin(join(joinedFromCaller: false)), isFalse,
+          reason: "carol's dialog is not bob's");
+
       expect(
         router.activity.transferred('call-1',
             callerReplaced: false, joinedCallId: 'call-2'),

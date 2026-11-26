@@ -135,6 +135,28 @@ void main() {
       expect(toAlice.counters.lastPacketAt, isNotNull);
     });
 
+    test('a new party is not latched back onto the old one', () async {
+      final carol = await _Phone.bind();
+      addTearDown(carol.close);
+      toAlice.setTarget(MediaTarget(_lo, alice.port, alice.port + 1));
+      toBob.setTarget(MediaTarget(_lo, bob.port, bob.port + 1));
+      bob.send([1], toBob.rtpPort);
+      await alice.next();
+
+      // A transfer: carol takes bob's place; bob still has a packet in
+      // flight.
+      toBob.setTarget(MediaTarget(_lo, carol.port, carol.port + 1));
+      bob.send([2], toBob.rtpPort);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(toBob.counters.packetsDropped, 1, reason: "bob's straggler");
+      carol.send([3], toBob.rtpPort);
+      expect((await alice.next()).data, [3]);
+
+      final atCarol = carol.next();
+      alice.send([4], toAlice.rtpPort);
+      expect((await atCarol).data, [4]);
+    });
+
     test('latches onto the real source behind NAT', () async {
       // Alice's SDP names a port she doesn't use.
       toAlice.setTarget(MediaTarget(_lo, 9, 10));
