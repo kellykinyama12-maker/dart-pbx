@@ -201,7 +201,7 @@ calls work with at least one hardware phone.
 ### P5 — Call features 🟨
 
 Log: [docs/phases/P5.md](docs/phases/P5.md). Done: forwarding (always,
-busy, no answer, unreachable), DND, call waiting.
+busy, no answer, unreachable), DND, call waiting, ring groups.
 
 - Hold/resume (re-INVITE `sendonly`/`inactive`) with music on hold.
 - Blind transfer (REFER, RFC 3515) and attended transfer (REFER with
