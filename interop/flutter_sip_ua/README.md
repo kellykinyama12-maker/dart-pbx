@@ -27,7 +27,9 @@ flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=MEDIA=inprocess --dart-define=HOLD=true
 
 # Transfers: bob takes alice's call and sends her to carol (102), then
-# audio must flow between alice and carol. TRANSFER=blind or attended.
+# audio must flow between alice and carol. TRANSFER=blind or attended;
+# park (bob parks alice in 701, carol retrieves) or pickup (alice rings
+# bob, carol dials *8).
 flutter test integration_test/audio_call_test.dart -d windows \
   --dart-define=TRANSFER=attended --dart-define=MEDIA=inprocess
 
@@ -54,7 +56,8 @@ PBX_MEDIA=inprocess flutter test
   phones in each `SrtpMode`, 488s from phones and from the PBX's
   per-extension `srtp` policy, and hold/resume on an SRTP call.
   `forwarding_interop_test.dart`, `ring_group_interop_test.dart` and
-  `transfer_interop_test.dart` cover the P5 call features;
+  `transfer_interop_test.dart`, `pickup_park_interop_test.dart` (also
+  caller ID) and `blf_interop_test.dart` cover the P5 call features;
   `cdr_interop_test.dart` reads the CSV call records the PBX writes
   (`PbxProcess.dir` holds the config and relative paths).
 - **No media under `flutter test`.** There is no microphone there. The

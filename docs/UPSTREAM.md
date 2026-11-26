@@ -9,6 +9,9 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `5e77fb7` | U-035 | `sip_event`: `DialogInfo` / `DialogInfoEntry` (RFC 4235 `dialog-info+xml`, parse and build, `summary`); the XML reader moved to an internal `xml_lite.dart` shared with PIDF |
+| `5bd6958` | U-034 | `sip_b2bua`: `B2buaPickup` (answer a ringing call with another INVITE), `B2buaPark` / `B2buaRetrieve`, `ringBack`, `B2buaCallParked`, `pickupCallId` / `retrieveCallId`, `parkedCallIds`; `sdpAnswerFromOffer` |
+| `e7ddf3b` | U-034 | `sip_b2bua`: `B2buaRoute.headers` for the B-leg INVITE (P-Asserted-Identity, Privacy) |
 | `7740204` | U-032 | `sip_b2bua`: `onJoin` (`B2buaJoinRequest`) authorises attended transfers (a party's URI differs between its calls); transfer paths recheck the bridges after their callback |
 | `e7d3dd7` | U-032 | `sip_b2bua`: REFER handled locally (`onRefer`): blind transfer and `Replaces` (attended), NOTIFY sipfrag progress, `B2buaCallTransferred`, `B2buaEndReason.transferred` |
 | `170912f` | U-032 | `sip_b2bua`: refactor, a bridge's two ends are symmetric (either party can be replaced) |
@@ -144,6 +147,23 @@ show:
 - A transferor BYE during a transfer is answered locally and doesn't
   end the call; a transferee BYE cancels the transfer.
 
+### Pickup, park and caller ID (U-034)
+
+- **Pickup** needs the B2BUA to answer a ringing call with a different
+  INVITE. Both INVITEs carry offers, so `sdpAnswerFromOffer` turns each
+  into an answer for the other: codecs both offered, each side's own
+  payload type numbers (each receives on its own numbers), the peer's
+  profile, and the SDES key whose suite both offered under the peer's
+  tag. A 2xx from a rung phone that races the pickup is ACKed and
+  released.
+- **Park** is a REFER decision (`B2buaPark`): the transferee waits alone
+  after an `a=inactive` re-INVITE; `B2buaRetrieve` re-INVITEs it with a
+  new INVITE's offer and answers that INVITE with the result.
+  `ringBack` dials a route for a parked call and connects whoever
+  answers, like a blind transfer.
+- `B2buaRoute.headers` lets the PBX assert identities; nothing is copied
+  from the A-leg.
+
 ### All transports (U-018, U-021) and unique branches (U-027)
 
 - **`Binding.source` (U-018).** The registrar stores the flow each
@@ -169,6 +189,7 @@ The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-refer
 
 | Commit | Item | Change |
 |---|---|---|
+| `eaa3e35` | U-036 | Busy lamp fields: `watch` / `unwatch` (SUBSCRIBE `Event: dialog`, digest, refresh), `blfStream` / `blfStatus` with `BlfState` from dialog-info NOTIFYs |
 | `0b8d336` | U-033 | Call transfer: `transfer`, `attendedTransfer` (REFER, Replaces), `SipCall.transferStatus` from refer NOTIFYs; `MediaSession.retarget` when a re-INVITE moves the peer, ignoring the old source's in-flight packets; jitter buffer restarts on a new SSRC; SRTP rejects in the packet tap; call page transfer sheet |
 | `7848dd2` | U-028 | SDES-SRTP for audio: `lib/sip/srtp/` (SRTP/SRTCP, `AES_CM_128_HMAC_SHA1_80/32`), `a=crypto` and `RTP/SAVP` in `sdp.dart`, `SipAccount.srtp` (`SrtpMode`), `SipCall.secure`, `MediaSession.srtp` |
 | `b4f05ee` | U-026 | `UdpSendQueue` for RTP, RTCP, DTMF and video sockets: frames the socket can't take yet wait for the next write event (were lost, ~1 in 3 on Windows) |

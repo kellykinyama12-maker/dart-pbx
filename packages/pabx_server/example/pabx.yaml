@@ -61,6 +61,17 @@ dialplan:
       strategy: ringAll
       ringSeconds: 25
       # overflow: '0977123456'
+  # Feature codes (defaults shown). Dial *67<number> to withhold your
+  # number once, *8 to pick up a call ringing in your pickupGroup,
+  # **<ext> to pick up a call ringing at <ext>. Transfer a call to a park
+  # slot to park it; dial the slot to retrieve it. Unretrieved calls ring
+  # back whoever parked them after parkTimeoutSeconds.
+  # features:
+  #   withhold: '*67'
+  #   pickup: '*8'
+  #   directedPickup: '**'
+  #   parkSlots: '701-709'
+  #   parkTimeoutSeconds: 60
 
 extensions:
   # Passwords are accepted for a quick start; the server logs the HA1 to
@@ -87,6 +98,11 @@ extensions:
     # first. With media: inprocess the PBX translates between callers that
     # share no codec (never for SRTP calls, whose keys are end to end).
     # codecs: [g722, pcmu]
+    # Caller ID: the number trunk calls present (else the trunk's
+    # callerId), always withholding it, and the pickup group.
+    # callerId: '+260211000100'
+    # privacy: false
+    # pickupGroup: sales
   - number: '101'
     sipUser: bob
     password: change-me-101
@@ -98,6 +114,10 @@ trunks:
     host: 203.0.113.5     # carrier SBC; inbound traffic from this IP is trusted
     port: 5060
     callerId: '+260211000000'
+    # Inbound caller IDs in national form (0977...) become E.164 with
+    # this country code; trustPai reads the carrier's P-Asserted-Identity.
+    # countryCode: '260'
+    # trustPai: true
 
 inboundRoutes:
   - number: '+260211000100'
