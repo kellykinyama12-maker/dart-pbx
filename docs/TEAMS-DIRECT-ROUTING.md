@@ -1,0 +1,90 @@
+# Microsoft Teams Direct Routing: requirements and gaps
+
+What it takes for dart_pabx to act as the Direct Routing SBC for
+`sbc.example.com`, checked against Microsoft's documentation
+(Plan Direct Routing; Direct Routing SIP protocol; Direct Routing media,
+all updated 2026-09/11).
+
+Status: ✅ already works · 🟨 partly · ❌ missing. Priority: **M** must
+have for calls to work, **S** should have (reliability, Microsoft
+expectations), **O** optional.
+
+## Tenant and certificate
+
+| Requirement | Status | Notes |
+|---|---|---|
+| SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | ❓ | Tenant admin task; a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
+| Public DNS A record for the FQDN | ✅ | `sbc.example.com` → 203.0.113.10 |
+| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | 🟨 | Deployment task; e.g. a Sectigo DV certificate (Sectigo is in the program) |
+| Users licensed for Teams Phone, `Set-CsOnlinePSTNGateway` and voice routing configured | ❓ | Tenant admin task |
+
+## SIP signalling
+
+| # | Requirement | Status | Pri |
+|---|---|---|---|
+| 1 | SIP over TLS to `sip.pstnhub.microsoft.com:5061`, with `sip2` and `sip3` as failover (try in order; on 503 + Retry-After try the next) | 🟨 TLS trunks to a host name work; no ordered failover between hosts | M (one host) / S (failover) |
+| 2 | The SBC **presents its certificate** when it connects to Teams (Teams matches it against the Contact FQDN) | ❌ outbound TLS has no client certificate (`TlsSipTransport.clientContext` unset) | M |
+| 3 | Teams connects in on TLS 5061 from **any IP in 52.112.0.0/14 and 52.120.0.0/14**; those calls must be accepted as the Teams trunk | ❌ trunks are matched by exact host/IP only | M |
+| 4 | **Contact** (and any Record-Route) on everything sent to Teams uses the SBC **FQDN**, not an IP, with `transport=tls`: `<sip:+number@sbc.example.com:5061;transport=tls>`. An IP gets 403 | ❌ Contact is `<sip:pbx@203.0.113.10:port>` without `transport` | M |
+| 5 | The SBC **sends OPTIONS** to Teams periodically (Contact = FQDN) and answers Teams' OPTIONS with 200; Teams marks the SBC active only then | 🟨 answers OPTIONS (since `9b932f0`); never sends them | M |
+| 6 | Request-URI to Teams: `sip:+E164@sip.pstnhub.microsoft.com:5061;user=phone`; **From** user is `+E164`, host the SBC FQDN | 🟨 dial plan can prepend `+`; no `user=phone`; From host is `fromDomain` | M |
+| 7 | Inbound from Teams: Request-URI `sip:+E164@sbc…` matched to a DID; From `+E164` | ✅ DID lookup with/without `+`; CLI normalisation | — |
+| 8 | No delayed offer (INVITE without SDP) | ✅ phones always offer | — |
+| 9 | Teams forks: several 180s with different To-tags, a **183 with SDP** (media processor), then 200 | 🟨 provisionals are relayed without their body, so 183 early media (announcements, voicemail greeting, ringback from Teams) is lost | S |
+| 10 | Transfers: if the SBC's `Allow` lists REFER, Teams sends REFER and expects the SBC to make the new call (RFC 5589 §6, Refer-To up to 400 chars, `x-m`/`x-t` params); otherwise Teams transfers itself | 🟨 we advertise REFER but would answer a REFER from the Teams side with 403 (transferor not an extension) | M (stop advertising REFER toward Teams) / S (handle it) |
+| 11 | Don't send `Replaces` headers to Teams | ✅ the PBX terminates transfers | — |
+| 12 | 603 Decline must not be retried | ✅ 6xx ends a hunt | — |
+| 13 | Messages may exceed 1,500 bytes (large SDP); strip ICE candidates and unused codecs before UDP phones | 🟨 the relay rewrites addresses but keeps candidates/codec list | S |
+| 14 | Session timers offered by Teams | ✅ relayed / refreshed | — |
+| 15 | History-Info, `cause` param for forwarding from Teams | — | O |
+| 16 | SIPS URIs not used | ✅ | — |
+
+## Media
+
+| # | Requirement | Status | Pri |
+|---|---|---|---|
+| 17 | **SRTP** on the Teams leg: `RTP/SAVP`, SDES `AES_CM_128_HMAC_SHA1_80` (`inline:key\|2^31`) | 🟨 the relay passes SRTP **end to end** (phone ↔ Teams media processor) when the phone does SDES-SRTP with that suite; plain-RTP phones need the PBX to terminate SRTP (P4.3), which it can't yet | M |
+| 18 | Codecs: G.711, G.722, G.729, SILK (AMR-WB non-bypass) | ✅ G.711/G.722 common with phones; translation between them works for RTP, not SRTP | — |
+| 19 | RTCP: Teams offers `a=rtcp-mux` | 🟨 relay uses separate RTCP ports; mux is declined in the answer, which is allowed | S |
+| 20 | Non-bypass: media to Microsoft media processors (52.112.0.0/14, 52.120.0.0/14, ports 3478–3481, 49152–53247) | ✅ outbound UDP allowed; relay ports 10000–20000 open | — |
+| 21 | Media bypass (ICE-lite, STUN responses, ICE restart) | ❌ | O (use non-bypass) |
+| 22 | Non-audio m-lines rejected with port 0 | ✅ engine leaves unknown streams | — |
+| 23 | Don't re-target media mid-call (Teams ignores new address in re-INVITE) | ✅ the relay keeps its ports toward Teams through transfers | — |
+
+## Support boundary
+
+Microsoft supports Direct Routing only with **certified SBCs**. A
+non-certified SBC (dart_pabx, or Kamailio/rtpengine) can work, but
+Microsoft may decline support cases. The phones behind it are our
+responsibility either way.
+
+## Plan to make dart_pabx a working Direct Routing SBC (non-bypass)
+
+1. **Teams trunk type** (`teams: true` on a trunk, or a `directRouting`
+   config section): FQDN, connection points `sip`, `sip2`, `sip3`, the
+   two source subnets. Inbound from those subnets is the Teams trunk
+   (#3).
+2. **Identity toward Teams**: Contact/From with the FQDN and
+   `transport=tls`; `+E164` users and `user=phone` (#4, #6). Needs a
+   per-route Contact in `sip_b2bua` (upstream).
+3. **TLS client certificate** for outbound connections, from the same
+   listener certificate (#2); verify Teams' certificate (SAN
+   `sip.pstnhub.microsoft.com`).
+4. **OPTIONS keepalive** to each connection point every 60 s, marking
+   them up/down; route to the first that is up, fail over on 503/408/
+   timeout (#1, #5).
+5. **REFER toward Teams**: leave REFER out of `Allow` on the Teams leg
+   first (Teams then transfers itself), later handle Teams' REFER
+   (#10).
+6. **183 early media** relayed with SDP through the B2BUA and media
+   engine (#9).
+7. **SRTP**: require SDES-SRTP (`srtp: required`, `AES_CM_128_HMAC_SHA1_80`)
+   for extensions that call Teams, as a first step; P4.3 (SRTP
+   termination in the relay) for plain-RTP phones (#17).
+8. **SDP trimming** toward phones: drop `a=candidate`, unused codecs
+   (#13).
+9. Firewall: allow 5061/tcp from 52.112.0.0/14 and 52.120.0.0/14 only
+   (or keep it open for TLS clients too).
+
+Steps 1–5 and 7 are the minimum for two-way calls; 6 and 8 make it
+reliable.

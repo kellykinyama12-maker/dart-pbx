@@ -3,6 +3,7 @@
 | Document | Purpose |
 |---|---|
 | [STATUS.md](STATUS.md) | What works today, how it is tested, known gaps, next steps |
+| [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md) | Microsoft Teams Direct Routing: requirements, gaps, plan |
 | [DEPLOY.md](DEPLOY.md) | Cloud deployment (systemd, TLS, firewall), operations, Teams Direct Routing notes |
 | [../ROADMAP.md](../ROADMAP.md) | Phases, packages, upstream work, standards targets |
 | [DECISIONS.md](DECISIONS.md) | Architecture decision log (why things are the way they are) |
