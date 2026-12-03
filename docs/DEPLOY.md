@@ -101,7 +101,7 @@ flutter test integration_test/remote_call_test.dart -d windows \
   registration needs digest authentication, but SIP has no rate
   limiting or automatic banning yet (`sip_guard`, P8). Use long random
   extension passwords (`openssl rand -base64 18`; the reference
-  deployment's are 25 characters). The config holds only HA1 hashes;
+  deployment's are 16 random characters). The config holds only HA1 hashes;
   `/etc/pabx/credentials.txt` is root-only.
 - Calls from a configured trunk's address (or `sourceSubnets`) are
   trusted without a password. TCP and TLS trunks (Teams) are trusted only
