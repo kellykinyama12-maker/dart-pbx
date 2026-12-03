@@ -24,8 +24,13 @@ chown root:pabx /etc/pabx /etc/pabx/tls && chmod 0750 /etc/pabx /etc/pabx/tls
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq certbot ufw >/dev/null
+# RSA 2048: Microsoft's Direct Routing guidance assumes an RSA key of at
+# least 2048 bits, and Let's Encrypt's RSA certificates chain to ISRG Root
+# X1 (in the Microsoft Trusted Root Program). The default ECDSA ones chain
+# to ISRG Root X2 instead.
 [ -d "/etc/letsencrypt/live/$DOMAIN" ] || certbot certonly --standalone \
-  --non-interactive --agree-tos --register-unsafely-without-email -d "$DOMAIN"
+  --non-interactive --agree-tos --register-unsafely-without-email -d "$DOMAIN" \
+  --key-type rsa --rsa-key-size 2048
 sed "s/__DOMAIN__/$DOMAIN/g" "$HERE/pabx-cert-hook" > /etc/letsencrypt/renewal-hooks/deploy/pabx
 chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/pabx
 /etc/letsencrypt/renewal-hooks/deploy/pabx

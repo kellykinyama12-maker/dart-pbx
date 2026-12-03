@@ -9,7 +9,7 @@ worked example (host name and address replaced by placeholders). Files: [`deploy
 |---|---|
 | Server | Cloud VM, Ubuntu 24.04, 1 vCPU, 512 MB (+1 GB swap), public IP `203.0.113.10` |
 | Domain | `sbc.example.com` (DNS A → 203.0.113.10) |
-| Certificate | Let's Encrypt, renewed by certbot; `/etc/letsencrypt/renewal-hooks/deploy/pabx` copies it to `/etc/pabx/tls/` and restarts the PBX |
+| Certificate | Let's Encrypt, RSA 2048 (chains to ISRG Root X1, for Teams), renewed by certbot; `/etc/letsencrypt/renewal-hooks/deploy/pabx` copies it to `/etc/pabx/tls/` and restarts the PBX |
 | Service | systemd `pabx`, user `pabx`, binary `/opt/pabx/pabx_server` |
 | Config | `/etc/pabx/pabx.yaml` (extension HA1s only, no passwords) |
 | Credentials | `/etc/pabx/credentials.txt` (root only): the initial extension passwords |

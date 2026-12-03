@@ -15,7 +15,7 @@ expectations), **O** optional.
 |---|---|---|
 | SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | ❓ | Tenant admin task; a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
 | Public DNS A record for the FQDN | ❓ | Deployment task: `sbc.example.com` → the PBX's public IP |
-| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ✅ | Let's Encrypt works: its root (ISRG Root X1) is in the Microsoft Trusted Root Program, and its certificates name the FQDN with the Server Authentication EKU. `deploy/setup.sh` gets one and renews it. Commercial CAs (e.g. Sectigo) work too. GCC High / DoD accept DigiCert roots only |
+| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ✅ | Let's Encrypt works: its root (ISRG Root X1) is in the Microsoft Trusted Root Program, and its certificates name the FQDN with the Server Authentication EKU. `deploy/setup.sh` gets an RSA 2048 one (chaining to ISRG Root X1; the ECDSA default chains to ISRG Root X2) and renews it. Commercial CAs (e.g. Sectigo) work too. GCC High / DoD accept DigiCert roots only |
 | Users licensed for Teams Phone, `Set-CsOnlinePSTNGateway` and voice routing configured | ❓ | Tenant admin task |
 
 ## SIP signalling
