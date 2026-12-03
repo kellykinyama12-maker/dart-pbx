@@ -64,6 +64,20 @@ cdr:
       }
     });
 
+    test('parses the cloud deployment example', () async {
+      final config = PabxServerConfig.parseYaml(
+        await File('../../deploy/pabx.cloud.example.yaml').readAsString(),
+      );
+      expect(config.pbx.media, MediaMode.inprocess);
+      expect(config.advertiseAddress, '203.0.113.10');
+      expect(config.pbx.listeners.map((l) => l.transport), [
+        SipTransportKind.udp,
+        SipTransportKind.tls,
+        SipTransportKind.wss,
+      ]);
+      expect(config.warnings, isEmpty);
+    });
+
     test('turns a plaintext password into the HA1 and warns', () {
       final config = PabxServerConfig.parseYaml('''
 pbx: {domain: pbx.test}

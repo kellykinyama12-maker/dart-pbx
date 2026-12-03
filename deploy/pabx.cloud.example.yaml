@@ -1,0 +1,30 @@
+# dart_pabx on a cloud server with a public IP (e.g. a DigitalOcean
+# droplet). Copy to /etc/pabx/pabx.yaml, fill in the placeholders and
+# `systemctl restart pabx`. Extensions should use ha1 (the server logs the
+# HA1 for any plaintext password, so you can swap it in).
+pbx:
+  domain: pbx.example.com             # SIP domain = certificate name
+  bindAddress: 0.0.0.0
+  advertiseAddress: 203.0.113.10      # the server's public IP (SDP, Contact)
+  listeners:
+    - {transport: udp, port: 5060}
+    - {transport: tls, port: 5061, certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}
+    - {transport: wss, port: 443, certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}
+  media: inprocess                    # the PBX relays RTP: works with NATed phones
+  rtpPorts: 10000-20000               # must match the firewall
+  ringTimeoutSeconds: 30
+  mediaTimeoutSeconds: 60
+store:
+  snapshot: /var/lib/pabx/pbx.json
+cdr:
+  csv: /var/lib/pabx/cdr.csv
+dialplan:
+  features: {parkSlots: '701-705'}
+  # outboundRules:
+  #   - {name: e164, pattern: '_+.', trunk: sbc}
+extensions:
+  - {number: '100', sipUser: ext100, ha1: 0123456789abcdef0123456789abcdef}
+# trunks:
+#   - {id: sbc, host: sbc.example.com, port: 5061, transport: tls}
+# inboundRoutes:
+#   - {number: '+260211000100', target: '100'}

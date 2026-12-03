@@ -3,6 +3,7 @@
 | Document | Purpose |
 |---|---|
 | [STATUS.md](STATUS.md) | What works today, how it is tested, known gaps, next steps |
+| [DEPLOY.md](DEPLOY.md) | Cloud deployment (systemd, TLS, firewall), operations, Teams Direct Routing notes |
 | [../ROADMAP.md](../ROADMAP.md) | Phases, packages, upstream work, standards targets |
 | [DECISIONS.md](DECISIONS.md) | Architecture decision log (why things are the way they are) |
 | [UPSTREAM.md](UPSTREAM.md) | Commits made in `dart_sip`, `dart-webrtc` and `flutter_sip_ua` for dart_pabx, with API notes |

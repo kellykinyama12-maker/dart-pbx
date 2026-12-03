@@ -1,0 +1,6 @@
+#!/bin/sh
+# certbot deploy hook: give the PBX the renewed certificate and restart it.
+set -e
+install -o root -g pabx -m 0640 /etc/letsencrypt/live/__DOMAIN__/fullchain.pem /etc/pabx/tls/fullchain.pem
+install -o root -g pabx -m 0640 /etc/letsencrypt/live/__DOMAIN__/privkey.pem /etc/pabx/tls/privkey.pem
+systemctl restart pabx 2>/dev/null || true

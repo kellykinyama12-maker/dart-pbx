@@ -1,0 +1,150 @@
+# Deployment
+
+How dart_pabx runs on a cloud server, using the production instance as
+the worked example. Files: [`deploy/`](../deploy/).
+
+## Current deployment
+
+| | |
+|---|---|
+| Server | cloud VM, Ubuntu 24.04, 1 vCPU, 512 MB (+1 GB swap), `203.0.113.10` |
+| Domain | `sbc.example.com` (DNS A → 203.0.113.10) |
+| Certificate | Let's Encrypt, renewed by certbot; `/etc/letsencrypt/renewal-hooks/deploy/pabx` copies it to `/etc/pabx/tls/` and restarts the PBX |
+| Service | systemd `pabx`, user `pabx`, binary `/opt/pabx/pabx_server` |
+| Config | `/etc/pabx/pabx.yaml` (extension HA1s only, no passwords) |
+| Credentials | `/etc/pabx/credentials.txt` (root only): the initial extension passwords |
+| Data | `/var/lib/pabx/pbx.json` (store snapshot), `/var/lib/pabx/cdr.csv` (call records) |
+| Media | `inprocess`: the PBX relays RTP on UDP 10000–20000, advertising 203.0.113.10 |
+| Firewall (ufw) | 22/tcp, 80/tcp (certificate renewals), 5060/udp, 5061/tcp, 443/tcp, 10000–20000/udp |
+
+Extensions 100, 101 and 102 (SIP users `ext100`–`ext102`, pickup
+group `office`); park slots 701–705.
+
+### Connecting a client
+
+| Transport | Server / proxy | Notes |
+|---|---|---|
+| UDP | `sbc.example.com:5060` | most desk phones and softphones |
+| TLS | `sbc.example.com:5061`, transport TLS | encrypted signalling; use with SRTP |
+| WSS | `wss://sbc.example.com:443` | browsers and WebSocket clients |
+
+Account: user `ext100` (etc.), domain `sbc.example.com`, password from
+`/etc/pabx/credentials.txt`. Clients behind NAT need nothing special: the
+PBX answers on the flow they registered from and relays their media.
+SRTP (SDES) works on any transport but only protects keys on TLS/WSS.
+
+### Verified
+
+From a Windows PC behind NAT, two real flutter_sip_ua phones registered
+to the cloud PBX and called each other with real audio (`remote_call_test`
+below): UDP↔UDP, TLS↔WSS, TLS↔UDP with SRTP, UDP↔TLS with optional SRTP,
+WSS↔WSS with SRTP. Each direction got 80–99 % of 20 ms frames over a
+4 s call (the first ~0.5 s is microphone start-up). The relay counters
+showed 0 dropped packets. CDRs were written for every call.
+
+Two bugs only showed up over a real WAN round trip (~170 ms), and were
+fixed and deployed:
+- `sip_transaction` ran UDP retransmission timers on TLS/WSS, so a 407
+  was sent twice (dart_sip `a334c06`).
+- flutter_sip_ua answered the duplicate 407 with a second INVITE
+  (`8de79ca`).
+
+`OPTIONS` pings are now answered with 200 (dart_sip `9b932f0`), so SBCs
+keep the trunk up.
+
+## Operations
+
+```bash
+journalctl -u pabx -f                # live log: registrations, calls, CDRs, media stats
+systemctl restart pabx               # after editing /etc/pabx/pabx.yaml
+tail /var/lib/pabx/cdr.csv           # call records
+certbot renew --dry-run              # check renewal (the hook restarts the PBX)
+```
+
+Upgrade from a development machine (builds the Linux binary, copies it,
+restarts):
+
+```bash
+deploy/upgrade.sh root@203.0.113.10
+```
+
+Add an extension: compute `md5(user:sbc.example.com:password)`, add
+`{number: '103', sipUser: ext103, ha1: <hex>}` to `pabx.yaml`, restart.
+(A plaintext `password:` also works; the server logs its HA1 to paste
+in.) Extensions in the config replace the stored ones on each start.
+
+New server: point DNS at it, then
+
+```bash
+dart compile exe --target-os=linux --target-arch=x64 \
+  packages/pabx_server/bin/pabx_server.dart -o build/linux/pabx_server
+scp -r deploy build/linux/pabx_server root@SERVER:/tmp/
+ssh root@SERVER 'bash /tmp/deploy/setup.sh pbx.example.com'
+# copy a pabx.yaml based on deploy/pabx.cloud.example.yaml to /etc/pabx/
+ssh root@SERVER 'systemctl restart pabx'
+```
+
+### Smoke test against the deployment
+
+```bash
+cd interop/flutter_sip_ua
+flutter test integration_test/remote_call_test.dart -d windows \
+  --dart-define=DOMAIN=sbc.example.com \
+  --dart-define=A_USER=ext100 --dart-define=A_PASS=... \
+  --dart-define=B_USER=ext101 --dart-define=B_PASS=... --dart-define=B_NUMBER=101 \
+  --dart-define=A_TRANSPORT=tls --dart-define=B_TRANSPORT=wss --dart-define=SRTP=required
+```
+
+## Security notes
+
+- Port 5060 on the internet is scanned constantly. Every call and
+  registration needs digest authentication, but there is no rate
+  limiting or automatic banning yet (`sip_guard`, P8). Use long random
+  passwords (the generated ones are 16 characters) and consider
+  `fail2ban` on the `journalctl` output.
+- Calls from a configured trunk's IP are trusted without a password.
+  Only add the real SBC's address as a trunk.
+- There is no toll-fraud protection beyond the dial plan: only add
+  outbound rules you mean to allow.
+- Root SSH uses a key; consider disabling password login
+  (`PasswordAuthentication no`).
+
+## Microsoft Teams Direct Routing
+
+The intended setup is Teams ⇄ SBC (Direct Routing) ⇄ this PBX ⇄ clients.
+What that needs:
+
+1. **A Direct Routing SBC.** Teams only talks to an SBC that meets its
+   requirements:
+   - SIP over TLS on a public FQDN, and a certificate from a CA in
+     Microsoft's trusted list. Let's Encrypt may not be accepted; check
+     Microsoft's current list.
+   - Answering Teams' OPTIONS, and Teams-specific headers.
+   - SRTP media.
+   - Usually media bypass with ICE-lite.
+
+   dart_pabx is **not** a Direct Routing SBC: it can't terminate SRTP
+   (P4.3), so it can't bridge Teams' SRTP to RTP phones, and it doesn't
+   implement Teams' header requirements. Use a certified SBC (e.g.
+   AudioCodes Mediant VE/SE, Ribbon, Oracle), or an SBC built with
+   Kamailio + rtpengine, on its own host name.
+2. **The SBC as a trunk on this PBX**, over TLS to port 5061:
+   ```yaml
+   trunks:
+     - {id: sbc, host: <sbc host or IP>, port: 5061, transport: tls}
+   inboundRoutes:
+     - {number: '+260211000100', target: '100'}   # Teams users' DIDs -> extensions
+   dialplan:
+     outboundRules:
+       - {name: teams, pattern: '_+.', trunk: sbc} # numbers to send to Teams/PSTN
+   ```
+   The PBX trusts calls whose source IP matches the trunk host, so the
+   SBC must send from that address. It answers the SBC's OPTIONS pings.
+3. **Host names.** `sbc.example.com` currently points at this PBX. If
+   the Teams SBC needs that name (it is the FQDN configured in Teams),
+   move the PBX to another name (e.g. `pbx.example.com`) with its own
+   certificate. Teams sending Direct Routing traffic straight to the PBX
+   will not work.
+
+The numbering plan (which DIDs map to which extensions, and which dialled
+numbers go to Teams) is still to be decided.

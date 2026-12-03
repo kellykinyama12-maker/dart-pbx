@@ -89,8 +89,18 @@ Performance (Linux AOT, `relay_perf_test.dart`): 200 concurrent relayed
 calls, and 400 translated calls, with 0 loss; the relay adds
 ~1.2–1.4 ms median.
 
+## Deployment
+
+Running on a cloud VM as `sbc.example.com` since
+2026-12-03 (systemd, Let's Encrypt TLS, UDP/TLS/WSS, in-process media).
+Real-audio calls between NATed clients through it pass on every
+transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
+
 ## Known gaps
 
+- **Teams Direct Routing:** needs a separate Direct Routing SBC in
+  front of the PBX (see [DEPLOY.md](DEPLOY.md#microsoft-teams-direct-routing));
+  the numbering plan is not decided yet.
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
 - **Hardware phones:** only flutter_sip_ua has been tested. Hold

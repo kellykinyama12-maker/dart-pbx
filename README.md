@@ -35,6 +35,9 @@ A pure-Dart PABX built on:
 
 ## Quick start
 
+Production deployment on a cloud server: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+
 ```bash
 dart pub get
 cp packages/pabx_server/example/pabx.yaml pabx.yaml   # then edit addresses
