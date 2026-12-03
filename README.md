@@ -35,6 +35,7 @@ A pure-Dart PABX built on:
 
 ## Quick start
 
+Source repositories and how to clone them: [docs/REPOSITORIES.md](docs/REPOSITORIES.md).
 Production deployment on a cloud server: [docs/DEPLOY.md](docs/DEPLOY.md).
 Connecting it to Microsoft Teams (Direct Routing): [docs/TEAMS-SETUP.md](docs/TEAMS-SETUP.md).
 
