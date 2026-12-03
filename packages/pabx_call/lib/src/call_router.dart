@@ -46,8 +46,10 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 /// The PBX's [B2buaRouteFn] (decision D-007): turns an inbound INVITE into
 /// a B2BUA route, fork or rejection.
 ///
-/// 1. **Origin.** A source address matching an enabled trunk's host is
-///    that trunk and is trusted without authentication. Anything else
+/// 1. **Origin.** A source address matching an enabled trunk's host (or
+///    one of its [Trunk.sourceSubnets]) is that trunk and is trusted
+///    without authentication; for TCP and TLS trunks only when the
+///    INVITE came over that transport, as UDP sources can be forged. Anything else
 ///    must be an extension: it answers a 407 digest challenge, and the
 ///    digest username must be the `From` user (else 403).
 /// 2. **Dial plan.** The Request-URI user is routed by [Dialplan].
@@ -447,12 +449,24 @@ final class CallRouter {
     NameAddr from,
   ) async {
     final source = inbound.source.address;
+    // A TCP or TLS trunk is trusted only on its own transport: a UDP
+    // source address can be forged, a connection's can't.
+    bool viaOwnTransport(Trunk trunk) =>
+        trunk.transport == TrunkTransport.udp ||
+        inbound.source.protocol ==
+            (trunk.transport == TrunkTransport.tls
+                ? TransportProtocol.tls
+                : TransportProtocol.tcp);
     final trunks = await store.trunks.byHost(source.address);
     for (final trunk in trunks) {
-      if (trunk.enabled) return _Identified(FromTrunk(trunk));
+      if (trunk.enabled && viaOwnTransport(trunk)) {
+        return _Identified(FromTrunk(trunk));
+      }
     }
     await refreshTrunks();
-    if (trunkAt(source) case final trunk?) return _Identified(FromTrunk(trunk));
+    if (trunkAt(source) case final trunk? when viaOwnTransport(trunk)) {
+      return _Identified(FromTrunk(trunk));
+    }
 
     final verdict = await authenticator.verifyRequest(
       req,

@@ -904,23 +904,34 @@ void main() {
         buildRouter({TransportProtocol.udp, TransportProtocol.tls});
       });
 
-      test('calls from its source networks are the trunk', () async {
+      test('calls from its source networks over TLS are the trunk', () async {
         await bind('alice', 'sip:alice@10.0.0.10:5062');
-        final route = await router.route(
-          _invite(
-            to: '+260211000100',
-            fromUser: '+15550100',
-            fromHost: 'sip.pstnhub.microsoft.com',
-            source: _ep('52.113.20.5', 5061),
-            sdp: 'v=0\r\no=- 1 1 IN IP4 52.113.20.6\r\ns=-\r\n'
-                'c=IN IP4 52.113.20.6\r\nt=0 0\r\n'
-                'm=audio 50000 RTP/SAVP 0\r\n'
-                'a=crypto:1 AES_CM_128_HMAC_SHA1_80 '
-                'inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz|2^31\r\n',
-          ),
-        );
+        Future<B2buaRouteResult?> fromTeams(TransportProtocol protocol) =>
+            router.route(
+              _invite(
+                to: '+260211000100',
+                fromUser: '+15550100',
+                fromHost: 'sip.pstnhub.microsoft.com',
+                source: Endpoint(
+                  address: InternetAddress('52.113.20.5'),
+                  port: 5061,
+                  protocol: protocol,
+                ),
+                sdp: 'v=0\r\no=- 1 1 IN IP4 52.113.20.6\r\ns=-\r\n'
+                    'c=IN IP4 52.113.20.6\r\nt=0 0\r\n'
+                    'm=audio 50000 RTP/SAVP 0\r\n'
+                    'a=crypto:1 AES_CM_128_HMAC_SHA1_80 '
+                    'inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz|2^31\r\n',
+              ),
+            );
 
-        expect(route, isA<B2buaRoute>(), reason: 'no 407 challenge');
+        expect(await fromTeams(TransportProtocol.tls), isA<B2buaRoute>(),
+            reason: 'no 407 challenge');
+        expect(
+          ((await fromTeams(TransportProtocol.udp))! as B2buaReject).statusCode,
+          407,
+          reason: 'a UDP source address can be forged',
+        );
         expect(
             router.trunkAt(InternetAddress('52.121.0.9'))?.id.value, 'secure');
         expect(router.trunkAt(InternetAddress('52.130.0.9')), isNull);

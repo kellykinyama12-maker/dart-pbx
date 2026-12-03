@@ -298,5 +298,5 @@ carries it out and keeps the Teams leg's media where it was.
 | An extension's call to Teams gets 404 | The Teams user has no Direct Routing number, or the number isn't `+E164` |
 | An extension's call to Teams gets 488 | `media` isn't `inprocess`, so the PBX can't convert the phone's RTP to SRTP |
 | Calls connect but there is no audio | RTP ports (`rtpPorts`) blocked inbound, or `advertiseAddress` isn't the public IP |
-| Calls from Teams are challenged (407) | The source address isn't in the trunk's `sourceSubnets` |
+| Calls from Teams are challenged (407) | The source address isn't in the trunk's `sourceSubnets`, or the INVITE didn't come over TLS (a TLS trunk is trusted only on TLS, since UDP sources can be forged) |
 | The certificate was renewed but the PBX still serves the old one | The certbot deploy hook is missing: it copies to `/etc/pabx/tls/` and restarts the PBX |

@@ -23,7 +23,22 @@ chown pabx:pabx /var/lib/pabx
 chown root:pabx /etc/pabx /etc/pabx/tls && chmod 0750 /etc/pabx /etc/pabx/tls
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq certbot ufw >/dev/null
+apt-get update -qq && apt-get install -y -qq certbot ufw fail2ban >/dev/null
+# SSH: ban an address for 1 h after 5 failed logins in 10 min, longer for
+# repeat offenders. Ubuntu's unit is ssh.service (fail2ban's default
+# journal match, sshd.service, sees nothing).
+cat > /etc/fail2ban/jail.d/sshd.local <<'EOF'
+[sshd]
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+EOF
+systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban
 # RSA 2048: Microsoft's Direct Routing guidance assumes an RSA key of at
 # least 2048 bits, and Let's Encrypt's RSA certificates chain to ISRG Root
 # X1 (in the Microsoft Trusted Root Program). The default ECDSA ones chain

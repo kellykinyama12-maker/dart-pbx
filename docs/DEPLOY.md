@@ -98,16 +98,23 @@ flutter test integration_test/remote_call_test.dart -d windows \
 ## Security notes
 
 - Port 5060 on the internet is scanned constantly. Every call and
-  registration needs digest authentication, but there is no rate
+  registration needs digest authentication, but SIP has no rate
   limiting or automatic banning yet (`sip_guard`, P8). Use long random
-  passwords (the generated ones are 16 characters) and consider
-  `fail2ban` on the `journalctl` output.
-- Calls from a configured trunk's IP are trusted without a password.
-  Only add the real SBC's address as a trunk.
+  extension passwords (`openssl rand -base64 18`; the reference
+  deployment's are 25 characters). The config holds only HA1 hashes;
+  `/etc/pabx/credentials.txt` is root-only.
+- Calls from a configured trunk's address (or `sourceSubnets`) are
+  trusted without a password. TCP and TLS trunks (Teams) are trusted only
+  on their own transport, since a UDP source address can be forged; a
+  UDP trunk is trusted by address alone. Only add real carriers. Calls
+  from a trunk can reach only `inboundRoutes` numbers.
 - There is no toll-fraud protection beyond the dial plan: only add
   outbound rules you mean to allow.
-- Root SSH uses a key; consider disabling password login
-  (`PasswordAuthentication no`).
+- SSH is attacked constantly (hundreds of password guesses a day).
+  `setup.sh` installs fail2ban: 5 failures in 10 minutes ban the address
+  for an hour, longer for repeat offenders (`fail2ban-client status
+  sshd`). Use a strong root password, change it if it was ever shared,
+  and prefer key-only login (`PasswordAuthentication no`) when you can.
 
 ## Microsoft Teams Direct Routing
 
