@@ -64,12 +64,16 @@ final class ExtensionActivity {
     Map<B2buaRoute, ExtensionNumber> targets = const {},
     List<String>? callerCodecs,
     List<String>? calleeCodecs,
+    SrtpPolicy callerSrtp = SrtpPolicy.optional,
+    SrtpPolicy calleeSrtp = SrtpPolicy.optional,
   }) {
     _calls[callId] = _Call(Map.of(targets))
       ..caller = caller
       ..callerIdentity = callerIdentity
       ..callerCodecs = callerCodecs
-      ..calleeCodecs = calleeCodecs;
+      ..calleeCodecs = calleeCodecs
+      ..callerSrtp = callerSrtp
+      ..calleeSrtp = calleeSrtp;
     _changed();
   }
 
@@ -78,6 +82,13 @@ final class ExtensionActivity {
   List<String>? codecsFor(String callId, {required bool caller}) {
     final call = _calls[callId];
     return caller ? call?.callerCodecs : call?.calleeCodecs;
+  }
+
+  /// The SRTP policy of the caller's or the callee's side of [callId]
+  /// ([Extension.srtp], [Trunk.srtp]); `null` for an unknown call.
+  SrtpPolicy? srtpFor(String callId, {required bool caller}) {
+    final call = _calls[callId];
+    return caller ? call?.callerSrtp : call?.calleeSrtp;
   }
 
   /// Records the answer; returns the extension that answered, if any.
@@ -96,7 +107,8 @@ final class ExtensionActivity {
       call
         ..answeredBy = pickup.number
         ..calleeIdentity = pickup.identity
-        ..calleeCodecs = pickup.codecs;
+        ..calleeCodecs = pickup.codecs
+        ..calleeSrtp = pickup.srtp;
     } else {
       call
         ..answeredBy = target == null ? null : call.targets[target]
@@ -129,12 +141,14 @@ final class ExtensionActivity {
     required ExtensionNumber number,
     NameAddr? identity,
     List<String>? codecs,
+    SrtpPolicy srtp = SrtpPolicy.optional,
   }) =>
       _taking[callId] = (
         target: targetCallId,
         number: number,
         identity: identity,
         codecs: codecs,
+        srtp: srtp,
       );
 
   final Map<
@@ -144,6 +158,7 @@ final class ExtensionActivity {
         ExtensionNumber number,
         NameAddr? identity,
         List<String>? codecs,
+        SrtpPolicy srtp,
       })> _taking = {};
 
   /// The call parked in [slot], if any.
@@ -215,13 +230,15 @@ final class ExtensionActivity {
   }
 
   /// The router accepted a blind transfer of [callId] to [targets];
-  /// [codecs] are the target's [Extension.codecs].
+  /// [codecs] and [srtp] are the target's.
   void referred(
     String callId,
     Map<B2buaRoute, ExtensionNumber> targets, {
     List<String>? codecs,
+    SrtpPolicy srtp = SrtpPolicy.optional,
   }) {
-    _calls[callId]?.referral = (targets: Map.of(targets), codecs: codecs);
+    _calls[callId]?.referral =
+        (targets: Map.of(targets), codecs: codecs, srtp: srtp);
   }
 
   /// Applies a completed transfer; returns the extension now in the
@@ -241,10 +258,12 @@ final class ExtensionActivity {
     final ExtensionNumber? number;
     final NameAddr? identity;
     final List<String>? codecs;
+    final SrtpPolicy srtp;
     if (retrieve != null) {
       number = retrieve.number;
       identity = retrieve.identity;
       codecs = retrieve.codecs;
+      srtp = retrieve.srtp;
     } else if (joinedCallId != null) {
       // The joined call's party that isn't the transferor.
       final transferor = callerReplaced ? call.caller : call.answeredBy;
@@ -265,23 +284,31 @@ final class ExtensionActivity {
           : callerStays
               ? joined.callerCodecs
               : joined.calleeCodecs;
+      srtp = joined == null
+          ? SrtpPolicy.optional
+          : callerStays
+              ? joined.callerSrtp
+              : joined.calleeSrtp;
     } else {
       final referral = call.referral;
       number = target == null ? null : referral?.targets[target];
       identity = target?.to;
       codecs = referral?.codecs;
+      srtp = referral?.srtp ?? SrtpPolicy.optional;
     }
     call.referral = null;
     if (callerReplaced) {
       call
         ..caller = number
         ..callerIdentity = identity
-        ..callerCodecs = codecs;
+        ..callerCodecs = codecs
+        ..callerSrtp = srtp;
     } else {
       call
         ..answeredBy = number
         ..calleeIdentity = identity
-        ..calleeCodecs = codecs;
+        ..calleeCodecs = codecs
+        ..calleeSrtp = srtp;
     }
     _changed();
     return number;
@@ -319,7 +346,13 @@ final class _Call {
   NameAddr? calleeIdentity;
   List<String>? callerCodecs;
   List<String>? calleeCodecs;
-  ({Map<B2buaRoute, ExtensionNumber> targets, List<String>? codecs})? referral;
+  SrtpPolicy callerSrtp = SrtpPolicy.optional;
+  SrtpPolicy calleeSrtp = SrtpPolicy.optional;
+  ({
+    Map<B2buaRoute, ExtensionNumber> targets,
+    List<String>? codecs,
+    SrtpPolicy srtp,
+  })? referral;
   ({String slot, ExtensionNumber? parker, bool parkerIsCaller})? parking;
 }
 

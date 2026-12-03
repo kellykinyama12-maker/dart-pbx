@@ -258,3 +258,75 @@ String setSdpFormats(
   out.addAll(pending);
   return '${out.join('\r\n')}\r\n';
 }
+
+/// One SDES `a=crypto` line (RFC 4568).
+final class SdpCrypto {
+  const SdpCrypto(this.tag, this.suite, this.inlineKey, {this.hasMki = false});
+
+  final String tag;
+  final String suite;
+
+  /// Base64 key||salt of the `inline:` parameter (lifetime and MKI cut).
+  final String inlineKey;
+
+  /// The key has an MKI (`|mki:length`), which the engine doesn't do.
+  final bool hasMki;
+}
+
+/// The `a=crypto` lines of `m=` section [index] of [sdp].
+List<SdpCrypto> sdpCryptos(String sdp, int index) {
+  var i = -1;
+  final out = <SdpCrypto>[];
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+    } else if (i == index && line.startsWith('a=crypto:')) {
+      final f = line.substring(9).trim().split(RegExp(r'\s+'));
+      if (f.length < 3 || !f[2].startsWith('inline:')) continue;
+      final parts = f[2].substring(7).split('|');
+      out.add(
+        SdpCrypto(
+          f[0],
+          f[1],
+          parts.first,
+          hasMki: parts.skip(1).any((p) => p.contains(':')),
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/// Sets `m=` section [index] of [sdp] to a secure (`RTP/SAVP`) or plain
+/// (`RTP/AVP`) profile; replaces its `a=crypto` lines with [crypto] (none
+/// when `null`).
+String setSdpSecurity(
+  String sdp,
+  int index, {
+  required bool secure,
+  String? crypto,
+}) {
+  final out = <String>[];
+  var i = -1;
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+      if (i == index) {
+        final f = line.split(' ');
+        if (f.length > 2) {
+          final avpf = f[2].endsWith('AVPF');
+          f[2] = secure
+              ? (avpf ? 'RTP/SAVPF' : 'RTP/SAVP')
+              : (avpf ? 'RTP/AVPF' : 'RTP/AVP');
+        }
+        out.add(f.join(' '));
+        if (crypto != null) out.add(crypto);
+        continue;
+      }
+    } else if (i == index && line.startsWith('a=crypto:')) {
+      continue;
+    }
+    out.add(line);
+  }
+  return '${out.join('\r\n')}\r\n';
+}

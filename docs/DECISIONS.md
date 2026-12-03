@@ -220,9 +220,10 @@ it exactly as they drive an external rtpengine.
 - **DTMF.** telephone-event packets are passed with their payload type
   mapped between legs. Other payload types (e.g. comfort noise) are
   dropped on translated legs.
-- **SRTP is never translated.** Its keys are end to end (D-010), so a
-  call whose offer carries `a=crypto` is offered only common codecs;
-  translating it needs the PBX to terminate SRTP (later P4 slice).
+- **End-to-end SRTP is never translated.** Its keys are end to end
+  (D-010), so a call whose offer carries `a=crypto` is offered only
+  common codecs. Streams the engine terminates (D-016) are translated
+  like RTP.
 - **Limits of this slice.** The callee's list applies to its forward
   targets too; trunks have no codec list yet; there is no jitter buffer
   in front of the decoder (stateless G.711 doesn't need one; G.722's
@@ -280,3 +281,27 @@ is coalesced per microtask, so one event burst sends one NOTIFY.
 **Consequences.** The B2BUA's REFER NOTIFYs and the BLF NOTIFYs share
 the socket without seeing each other's responses. Message-summary (MWI,
 P6) can reuse the same server.
+
+## D-016 The in-process engine terminates SDES-SRTP per party
+
+**Context.** Microsoft Teams Direct Routing sends and requires
+SDES-SRTP. Most phones (and many carriers) do plain RTP. D-010 kept
+SRTP end to end and answered 488 when policies didn't match.
+
+**Decision.** `Extension.srtp` and the new `Trunk.srtp` are per-party
+policies. The router records the caller's and the callee's policy per
+call (`ExtensionActivity.srtpFor`, kept through transfers, pickup and
+park), and the in-process engine asks for them (`MediaSecurityPolicy`):
+`required` → SRTP, `off` → RTP, `optional` → whatever the other side
+offers. When the two differ on a stream, the engine terminates SRTP on
+that party's relay leg with its own SDES key
+(`AES_CM_128_HMAC_SHA1_80` when it offers; the offerer's suite when it
+answers). With `media: inprocess` the router therefore no longer
+refuses callees over SRTP (a `required` caller must still offer
+`a=crypto`); with direct media or rtpengine D-010's 488s stay.
+
+**Consequences.** RTP phones can call Teams (and SRTP phones RTP
+trunks); terminated streams can be codec-translated. Media is in clear
+inside the PBX process, as with any SBC. SRTP stays end to end whenever
+both sides allow it. No MKI, no DTLS-SRTP yet (WebRTC, P3), and only
+the first usable `a=crypto` of an offer is used.

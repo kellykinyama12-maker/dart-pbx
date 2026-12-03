@@ -501,6 +501,124 @@ void main() {
     });
   });
 
+  group('SRTP termination', () {
+    final security = <bool, MediaSecurity?>{};
+    final codecs = <bool, List<AudioCodec>?>{};
+    const suite = SrtpSuite.aesCm128HmacSha1_80;
+
+    setUp(() async {
+      await engine.close();
+      security.clear();
+      codecs.clear();
+      engine = InProcessMediaEngine(
+        pool: pool,
+        advertisedAddress: InternetAddress('192.0.2.10'),
+        clock: () => now,
+        codecPolicy: (_, {required caller}) => codecs[caller],
+        srtpPolicy: (_, {required caller}) => security[caller],
+      );
+      client = RtpengineClient(transport: engine);
+    });
+
+    String sdp(String user, int port,
+            {SrtpKeyMaterial? key, String pts = '0', String extra = ''}) =>
+        'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+        'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+        'm=audio $port RTP/${key == null ? 'AVP' : 'SAVP'} $pts\r\n'
+        'a=rtpmap:0 PCMU/8000\r\n'
+        '${key == null ? '' : 'a=crypto:1 ${suite.sdpName} inline:${key.inline}|2^31\r\n'}'
+        '$extra';
+
+    Future<String> offer(String sdp) async => (await client.offer(
+          OfferRequest(callId: 'c1', fromTag: 'a-leg', sdp: sdp),
+        ))
+            .sdp;
+
+    Future<String> answer(String sdp) async => (await client.answer(
+          AnswerRequest(
+              callId: 'c1', fromTag: 'a-leg', toTag: 'b-leg', sdp: sdp),
+        ))
+            .sdp;
+
+    SrtpKeyMaterial engineKey(String sdp) {
+      final c = sdpCryptos(sdp, 0).single;
+      expect(c.suite, suite.sdpName);
+      return SrtpKeyMaterial.fromInline(c.inlineKey)!;
+    }
+
+    Uint8List rtp(int seq, List<int> payload) => Uint8List.fromList(
+        [0x80, 0, 0, seq, 0, 0, 0, 160, 1, 2, 3, 4, ...payload]);
+
+    test('an RTP caller reaches an SRTP callee', () async {
+      security[false] = MediaSecurity.srtp;
+      final bobKey = SrtpKeyMaterial.random();
+      final toBob = await offer(sdp('alice', alice.port));
+      expect(toBob, contains('m=audio ${_audioPort(toBob)} RTP/SAVP 0'));
+      final toAlice = await answer(sdp('bob', bob.port, key: bobKey));
+      expect(toAlice, contains('RTP/AVP 0'));
+      expect(toAlice, isNot(contains('a=crypto')));
+
+      final bobReceives = SrtpContext(suite, engineKey(toBob));
+      final atBob = bob.next();
+      alice.send(rtp(1, [1, 2, 3]), _audioPort(toAlice));
+      expect(bobReceives.unprotectRtp((await atBob).data), rtp(1, [1, 2, 3]));
+
+      final atAlice = alice.next();
+      bob.send(SrtpContext(suite, bobKey).protectRtp(rtp(5, [7])),
+          _audioPort(toBob));
+      expect((await atAlice).data, rtp(5, [7]));
+    });
+
+    test('an SRTP caller reaches an RTP callee', () async {
+      security[false] = MediaSecurity.rtp;
+      final aliceKey = SrtpKeyMaterial.random();
+      final toBob = await offer(sdp('alice', alice.port, key: aliceKey));
+      expect(toBob, contains('RTP/AVP 0'));
+      expect(toBob, isNot(contains('a=crypto')));
+      final toAlice = await answer(sdp('bob', bob.port));
+      expect(toAlice, contains('RTP/SAVP 0'));
+      expect(toAlice, contains('a=crypto:1 '), reason: 'the offered tag');
+
+      final atBob = bob.next();
+      alice.send(SrtpContext(suite, aliceKey).protectRtp(rtp(1, [4])),
+          _audioPort(toAlice));
+      expect((await atBob).data, rtp(1, [4]));
+
+      final atAlice = alice.next();
+      bob.send(rtp(2, [5, 6]), _audioPort(toBob));
+      expect(
+        SrtpContext(suite, engineKey(toAlice)).unprotectRtp(
+          (await atAlice).data,
+        ),
+        rtp(2, [5, 6]),
+      );
+    });
+
+    test('keeps its keys through a re-INVITE', () async {
+      security[false] = MediaSecurity.srtp;
+      final bobKey = SrtpKeyMaterial.random();
+      final first = await offer(sdp('alice', alice.port));
+      await answer(sdp('bob', bob.port, key: bobKey));
+      final again = await offer(
+        sdp('alice', alice.port, extra: 'a=sendonly\r\n'),
+      );
+      expect(engineKey(again), engineKey(first));
+    });
+
+    test('leaves SRTP on both sides end to end', () async {
+      final aliceKey = SrtpKeyMaterial.random();
+      final toBob = await offer(sdp('alice', alice.port, key: aliceKey));
+      expect(engineKey(toBob), aliceKey);
+    });
+
+    test('a terminated stream can be transcoded', () async {
+      security[false] = MediaSecurity.srtp;
+      codecs[false] = [AudioCodec.pcma];
+      final toBob = await offer(sdp('alice', alice.port));
+      expect(sdpFormats(toBob, 0).payloadTypes, [8]);
+    });
+  });
+
   test('refuses what it cannot do with 501', () async {
     await expectLater(
       client.offer(

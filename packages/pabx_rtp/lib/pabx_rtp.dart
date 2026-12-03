@@ -6,4 +6,5 @@ library;
 
 export 'src/port_pool.dart';
 export 'src/relay_leg.dart';
+export 'src/srtp.dart';
 export 'src/udp_send_queue.dart';

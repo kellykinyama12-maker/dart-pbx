@@ -54,6 +54,8 @@ Future<void> main(List<String> args) async {
         advertiseAddress: config.advertiseAddress,
         codecsFor: (callId, {required caller}) =>
             stackRef?.router.activity.codecsFor(callId, caller: caller),
+        srtpFor: (callId, {required caller}) =>
+            stackRef?.router.activity.srtpFor(callId, caller: caller),
       );
     } on FormatException catch (e) {
       _log('error', '$configPath: ${e.message} (${e.source})');

@@ -43,8 +43,8 @@ expectations), **O** optional.
 
 | # | Requirement | Status | Pri |
 |---|---|---|---|
-| 17 | **SRTP** on the Teams leg: `RTP/SAVP`, SDES `AES_CM_128_HMAC_SHA1_80` (`inline:key\|2^31`) | 🟨 the relay passes SRTP **end to end** (phone ↔ Teams media processor) when the phone does SDES-SRTP with that suite; plain-RTP phones need the PBX to terminate SRTP (P4.3), which it can't yet | M |
-| 18 | Codecs: G.711, G.722, G.729, SILK (AMR-WB non-bypass) | ✅ G.711/G.722 common with phones; translation between them works for RTP, not SRTP | — |
+| 17 | **SRTP** on the Teams leg: `RTP/SAVP`, SDES `AES_CM_128_HMAC_SHA1_80` (`inline:key\|2^31`) | ✅ with `media: inprocess` and `srtp: required` on the Teams trunk, the relay converts RTP ⇄ SRTP for plain-RTP phones (P4.3, [D-016](DECISIONS.md#d-016-the-in-process-engine-terminates-sdes-srtp-per-party)); SRTP phones stay end to end | M |
+| 18 | Codecs: G.711, G.722, G.729, SILK (AMR-WB non-bypass) | ✅ G.711/G.722 common with phones; translation between them also on terminated SRTP | — |
 | 19 | RTCP: Teams offers `a=rtcp-mux` | 🟨 relay uses separate RTCP ports; mux is declined in the answer, which is allowed | S |
 | 20 | Non-bypass: media to Microsoft media processors (52.112.0.0/14, 52.120.0.0/14, ports 3478–3481, 49152–53247) | ✅ outbound UDP allowed; relay ports 10000–20000 open | — |
 | 21 | Media bypass (ICE-lite, STUN responses, ICE restart) | ❌ | O (use non-bypass) |
@@ -78,9 +78,9 @@ responsibility either way.
    (#10).
 6. **183 early media** relayed with SDP through the B2BUA and media
    engine (#9).
-7. **SRTP**: require SDES-SRTP (`srtp: required`, `AES_CM_128_HMAC_SHA1_80`)
-   for extensions that call Teams, as a first step; P4.3 (SRTP
-   termination in the relay) for plain-RTP phones (#17).
+7. ✅ **SRTP**: `srtp: required` on the Teams trunk with
+   `media: inprocess`; the relay terminates SRTP toward Teams (P4.3,
+   #17).
 8. **SDP trimming** toward phones: drop `a=candidate`, unused codecs
    (#13).
 9. Firewall: allow 5061/tcp from 52.112.0.0/14 and 52.120.0.0/14 only

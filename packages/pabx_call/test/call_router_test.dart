@@ -72,6 +72,7 @@ void main() {
   late EventBus bus;
   late List<PabxEvent> events;
   late CallRouter router;
+  late MediaMode media;
   final responder = DigestResponder();
 
   void buildRouter([
@@ -81,6 +82,7 @@ void main() {
       config: PabxConfig(
         domain: _domain,
         ringTimeout: const Duration(seconds: 25),
+        media: media,
       ),
       store: store,
       locations: locations,
@@ -196,6 +198,7 @@ void main() {
     bus = EventBus();
     events = [];
     bus.events.listen(events.add);
+    media = MediaMode.direct;
     buildRouter();
   });
 
@@ -413,6 +416,50 @@ void main() {
       expect(await routeAs('101', sdp: optional), isA<B2buaRoute>());
       expect(events.whereType<CallStarted>(), hasLength(2),
           reason: 'refused calls are still reported');
+    });
+
+    test('a required trunk needs an SRTP offer without conversion', () async {
+      buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+      await store.trunks.put(
+        Trunk(
+          id: TrunkId('secure'),
+          host: 'tls.carrier.example',
+          transport: TrunkTransport.tls,
+          srtp: SrtpPolicy.required,
+        ),
+      );
+
+      expect(((await routeAs('9123', sdp: plain))! as B2buaReject).statusCode,
+          488);
+      expect(await routeAs('9123', sdp: optional), isA<B2buaRoute>());
+    });
+
+    test('media inprocess converts instead, recording both policies', () async {
+      media = MediaMode.inprocess;
+      buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+      await policy('101', SrtpPolicy.required);
+      await store.trunks.put(
+        Trunk(
+          id: TrunkId('secure'),
+          host: 'tls.carrier.example',
+          transport: TrunkTransport.tls,
+          srtp: SrtpPolicy.required,
+        ),
+      );
+      await policy('100', SrtpPolicy.off);
+
+      expect(await routeAs('101', sdp: plain), isA<B2buaRoute>());
+      expect(router.activity.srtpFor('call-1', caller: true), SrtpPolicy.off);
+      expect(router.activity.srtpFor('call-1', caller: false),
+          SrtpPolicy.required);
+      expect(await routeAs('9123', sdp: plain, callId: 'call-2'),
+          isA<B2buaRoute>());
+      expect(router.activity.srtpFor('call-2', caller: false),
+          SrtpPolicy.required);
+      await policy('102', SrtpPolicy.off);
+      await bind('carol', 'sip:carol@10.0.0.30:5062');
+      expect(await routeAs('102', sdp: secure, callId: 'call-3'),
+          isA<B2buaRoute>());
     });
   });
 

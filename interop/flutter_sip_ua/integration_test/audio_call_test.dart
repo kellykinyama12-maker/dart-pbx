@@ -12,6 +12,9 @@
 // Each phone's SIP transport (udp, tcp, tls, ws, wss) is chosen with
 // --dart-define=ALICE_TRANSPORT=tls --dart-define=BOB_TRANSPORT=wss, and
 // SDES-SRTP for both with --dart-define=SRTP=required (or optional).
+// --dart-define=ALICE_SRTP=off --dart-define=BOB_SRTP=required (with
+// MEDIA=inprocess) sets each phone and its extension's srtp policy, so the
+// PBX converts between RTP and SRTP (as toward Microsoft Teams).
 // --dart-define=MEDIA=inprocess relays the audio through the PBX's own
 // media engine instead of phone to phone. --dart-define=HOLD=true puts the
 // call on hold and back, then checks audio flows again both ways.
@@ -49,6 +52,21 @@ final _srtp = SrtpMode.values.byName(
   const String.fromEnvironment('SRTP', defaultValue: 'off'),
 );
 
+const _srtpOverride = {
+  'alice': String.fromEnvironment('ALICE_SRTP'),
+  'bob': String.fromEnvironment('BOB_SRTP'),
+};
+
+SrtpMode _srtpOf(String user) => switch (_srtpOverride[user]) {
+  final String name when name.isNotEmpty => SrtpMode.values.byName(name),
+  _ => _srtp,
+};
+
+String _srtpYaml(String user) => switch (_srtpOverride[user]) {
+  final String name when name.isNotEmpty => ', srtp: $name',
+  _ => '',
+};
+
 const _media = String.fromEnvironment('MEDIA', defaultValue: 'direct');
 const _hold = bool.fromEnvironment('HOLD');
 const _transfer = String.fromEnvironment('TRANSFER');
@@ -79,8 +97,8 @@ void main() {
       configBody:
           '''
 extensions:
-  - {number: '100', sipUser: alice, password: pw-alice${_codecsYaml('alice')}}
-  - {number: '101', sipUser: bob, password: pw-bob${_codecsYaml('bob')}, pickupGroup: sales}
+  - {number: '100', sipUser: alice, password: pw-alice${_codecsYaml('alice')}${_srtpYaml('alice')}}
+  - {number: '101', sipUser: bob, password: pw-bob${_codecsYaml('bob')}${_srtpYaml('bob')}, pickupGroup: sales}
   - {number: '102', sipUser: carol, password: pw-carol, pickupGroup: sales}
 dialplan:
   features: {parkSlots: ['701']}
@@ -109,7 +127,7 @@ dialplan:
       await p.start(
         domain: _domain,
         serverUri: pbx.serverUri(_transports[p.username] ?? 'udp'),
-        srtp: _srtp,
+        srtp: _srtpOf(p.username),
       );
       addTearDown(p.stop);
       expect(await p.registered(), RegistrationState.registered);
@@ -172,9 +190,16 @@ dialplan:
     await bob.ua.answer(inc.id);
     await alice.expectState(out, CallState.active);
     await pbx.waitForEvent('answered');
-    final secure = _srtp != SrtpMode.off;
-    expect(alice.calls[out.id]!.secure, secure, reason: 'alice SRTP');
-    expect(bob.calls[inc.id]!.secure, secure, reason: 'bob SRTP');
+    expect(
+      alice.calls[out.id]!.secure,
+      _srtpOf('alice') != SrtpMode.off,
+      reason: 'alice SRTP',
+    );
+    expect(
+      bob.calls[inc.id]!.secure,
+      _srtpOf('bob') != SrtpMode.off,
+      reason: 'bob SRTP',
+    );
 
     await Future<void>.delayed(_talkTime);
 
@@ -233,7 +258,7 @@ dialplan:
 
     // ignore: avoid_print
     print('''
---- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call, ${_transports['alice']} -> ${_transports['bob']}, SRTP ${_srtp.name}, media $_media) ---
+--- flutter_sip_ua audio probe (${_talkTime.inSeconds} s call, ${_transports['alice']} -> ${_transports['bob']}, SRTP ${_srtpOf('alice').name}/${_srtpOf('bob').name}, media $_media) ---
 alice heard: $aliceHears
 bob heard:   $bobHears
 alice RTP tap:

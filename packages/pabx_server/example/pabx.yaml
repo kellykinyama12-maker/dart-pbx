@@ -118,6 +118,10 @@ trunks:
     # this country code; trustPai reads the carrier's P-Asserted-Identity.
     # countryCode: '260'
     # trustPai: true
+    # SDES-SRTP toward the carrier: off | optional (default) | required.
+    # With media: inprocess the PBX converts RTP <-> SRTP when the phone
+    # and the trunk differ (Microsoft Teams Direct Routing needs required).
+    # srtp: required
 
 inboundRoutes:
   - number: '+260211000100'

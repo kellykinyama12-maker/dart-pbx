@@ -16,6 +16,22 @@ typedef CodecPolicy = List<AudioCodec>? Function(
   required bool caller,
 });
 
+/// How a call party's media is carried between it and the PBX.
+enum MediaSecurity {
+  /// Plain RTP (`RTP/AVP`).
+  rtp,
+
+  /// SDES-SRTP (`RTP/SAVP` with `a=crypto`).
+  srtp,
+}
+
+/// The [MediaSecurity] a call party must use; `null` takes what the other
+/// party offers. [caller] is the party whose offer created the call.
+typedef MediaSecurityPolicy = MediaSecurity? Function(
+  String callId, {
+  required bool caller,
+});
+
 /// An rtpengine-compatible media relay running inside the PBX process
 /// (decision D-002): [RtpengineClient] and [MediaAnchor] talk to it
 /// through the [RtpengineTransport] interface instead of HTTP.
@@ -39,8 +55,16 @@ typedef CodecPolicy = List<AudioCodec>? Function(
 /// first. If the callee picks one the caller offered, media is relayed
 /// unchanged as before; otherwise the caller is answered with its own
 /// first codec and an [RtpTranscoder] translates each direction (G.711
-/// µ-law / A-law, G.722; DTMF payload types mapped). SRTP streams
-/// (`a=crypto`) are never transcoded: the keys are end to end.
+/// µ-law / A-law, G.722; DTMF payload types mapped). End-to-end SRTP
+/// streams (`a=crypto`) are never transcoded.
+///
+/// **SRTP termination.** With an [srtpPolicy], a party that must use SRTP
+/// while the other uses plain RTP (or the reverse) gets its own SDES keys
+/// from the engine, and its [RelayLeg] encrypts and decrypts: an RTP
+/// offer goes on as `RTP/SAVP` with an engine `a=crypto`
+/// (`AES_CM_128_HMAC_SHA1_80`), an SRTP offer as `RTP/AVP` and its offerer
+/// is answered with an engine key of the suite it chose. Engine keys stay
+/// the same across re-INVITEs. Terminated streams may be transcoded.
 ///
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
@@ -53,6 +77,7 @@ final class InProcessMediaEngine implements RtpengineTransport {
     Duration checkInterval = const Duration(seconds: 5),
     DateTime Function()? clock,
     this.codecPolicy,
+    this.srtpPolicy,
   }) : _clock = clock ?? DateTime.now {
     _timer = Timer.periodic(checkInterval, (_) => checkTimeouts());
   }
@@ -63,6 +88,7 @@ final class InProcessMediaEngine implements RtpengineTransport {
   final InternetAddress advertisedAddress;
   final Duration mediaTimeout;
   final CodecPolicy? codecPolicy;
+  final MediaSecurityPolicy? srtpPolicy;
   final DateTime Function() _clock;
   late final Timer _timer;
 
@@ -180,6 +206,9 @@ final class InProcessMediaEngine implements RtpengineTransport {
 
     final media = parseSdpMedia(sdp);
     final ports = <(int, int)?>[];
+    final security = <String Function(String)>[];
+    final terminated = <int>{};
+    if (op == 'offer') call.pendingSrtp.clear();
     for (var i = 0; i < media.length; i++) {
       final m = media[i];
       if (m.port == 0) {
@@ -194,6 +223,15 @@ final class InProcessMediaEngine implements RtpengineTransport {
         address == null ? null : MediaTarget(address, m.port, m.rtcpPort),
       );
       ports.add((theirs.rtpPort, theirs.rtcpPort));
+      if (srtpPolicy != null) {
+        final rewrite = op == 'offer'
+            ? _securityOffer(callId, call, sender, peer, sdp, i, mine, theirs)
+            : _securityAnswer(call, sender, sdp, i, mine);
+        if (rewrite != null) {
+          security.add(rewrite);
+          terminated.add(i);
+        }
+      }
     }
     sender
       ..held = media.any((m) => m.port != 0 && m.isHold)
@@ -209,8 +247,11 @@ final class InProcessMediaEngine implements RtpengineTransport {
     if (audio >= 0) {
       negotiated = op == 'offer'
           ? _negotiateOffer(callId, call, sender, peer, sdp, audio,
-              secure: media[audio].hasCrypto)
+              secure: media[audio].hasCrypto && !terminated.contains(audio))
           : _negotiateAnswer(call, sender, peer, sdp, audio);
+    }
+    for (final rewrite in security) {
+      negotiated = rewrite(negotiated);
     }
 
     return _json({
@@ -222,6 +263,136 @@ final class InProcessMediaEngine implements RtpengineTransport {
       ),
     });
   }
+
+  /// SRTP termination for stream [i] of [sender]'s offer to [peer]: the
+  /// rewrite of the offer when one side is secure and the other is not.
+  /// [mine] faces [sender], [theirs] faces [peer].
+  String Function(String)? _securityOffer(
+    String callId,
+    _Call call,
+    _Party sender,
+    _Party peer,
+    String sdp,
+    int i,
+    RelayLeg mine,
+    RelayLeg theirs,
+  ) {
+    final policy = srtpPolicy!;
+    final offered = sdpCryptos(sdp, i);
+    final senderSecure = offered.isNotEmpty;
+    final peerSecure = switch (policy(
+      callId,
+      caller: peer.tag == call.callerTag,
+    )) {
+      MediaSecurity.srtp => true,
+      MediaSecurity.rtp => false,
+      null => peer.secure(i) ?? senderSecure,
+    };
+    if (senderSecure && !peerSecure) {
+      final (crypto, suite, key) = offered
+          .map((c) => (
+                c,
+                SrtpSuite.fromSdpName(c.suite),
+                c.hasMki ? null : SrtpKeyMaterial.fromInline(c.inlineKey),
+              ))
+          .firstWhere(
+            (c) => c.$2 != null && c.$3 != null,
+            orElse: () => (offered.first, null, null),
+          );
+      if (suite == null || key == null) return null;
+      final keys = sender.keys(i);
+      _secure(mine, keys, suite, key);
+      sender.secureAt(i, true);
+      _plain(theirs);
+      peer.secureAt(i, false);
+      call.pendingSrtp[i] = 'a=crypto:${crypto.tag} ${suite.sdpName} '
+          'inline:${keys.local.inline}';
+      return (s) => setSdpSecurity(s, i, secure: false);
+    }
+    if (!senderSecure && peerSecure) {
+      const suite = SrtpSuite.aesCm128HmacSha1_80;
+      final keys = peer.keys(i);
+      _secure(theirs, keys, suite, null);
+      peer.secureAt(i, true);
+      _plain(mine);
+      sender.secureAt(i, false);
+      call.pendingSrtp[i] = null;
+      return (s) => setSdpSecurity(
+            s,
+            i,
+            secure: true,
+            crypto: 'a=crypto:1 ${suite.sdpName} inline:${keys.local.inline}',
+          );
+    }
+    _plain(mine);
+    _plain(theirs);
+    sender.secureAt(i, senderSecure);
+    peer.secureAt(i, null);
+    return null;
+  }
+
+  /// SRTP termination for stream [i] of [sender]'s answer, when the offer
+  /// was converted. [mine] faces [sender].
+  String Function(String)? _securityAnswer(
+    _Call call,
+    _Party sender,
+    String sdp,
+    int i,
+    RelayLeg mine,
+  ) {
+    if (!call.pendingSrtp.containsKey(i)) {
+      if (sender.secure(i) == null) {
+        sender.secureAt(i, sdpCryptos(sdp, i).isNotEmpty);
+      }
+      return null;
+    }
+    final toOfferer = call.pendingSrtp.remove(i);
+    if (toOfferer != null) {
+      // The offerer is secure; the answerer plain.
+      _plain(mine);
+      sender.secureAt(i, false);
+      return (s) => setSdpSecurity(s, i, secure: true, crypto: toOfferer);
+    }
+    // The answerer must be secure: take its key.
+    for (final c in sdpCryptos(sdp, i)) {
+      final suite = SrtpSuite.fromSdpName(c.suite);
+      final key = c.hasMki ? null : SrtpKeyMaterial.fromInline(c.inlineKey);
+      if (suite == null || key == null) continue;
+      _secure(mine, sender.keys(i), suite, key);
+      sender.secureAt(i, true);
+      return (s) => setSdpSecurity(s, i, secure: false);
+    }
+    // It answered plain RTP after all.
+    _plain(mine);
+    sender.secureAt(i, false);
+    return null;
+  }
+
+  /// Points [leg] at SRTP with [keys] toward its party, the party's own
+  /// key [remote] (when known) for what it sends. Contexts are kept when
+  /// keys don't change, so rollover and replay state survive re-INVITEs.
+  static void _secure(
+    RelayLeg leg,
+    _Keys keys,
+    SrtpSuite suite,
+    SrtpKeyMaterial? remote,
+  ) {
+    if (leg.srtpOut == null || keys.outSuite != suite) {
+      leg.srtpOut = SrtpContext(suite, keys.local);
+      keys.outSuite = suite;
+    }
+    if (remote == null) return;
+    if (leg.srtpIn == null || keys.remote != remote || keys.inSuite != suite) {
+      leg.srtpIn = SrtpContext(suite, remote);
+      keys
+        ..remote = remote
+        ..inSuite = suite;
+    }
+  }
+
+  static void _plain(RelayLeg leg) => leg
+    ..srtpIn = null
+    ..srtpOut = null;
 
   /// The offer [sender] makes to [peer], limited to [peer]'s codecs.
   String _negotiateOffer(
@@ -399,6 +570,11 @@ final class _Call {
   /// codecs it may use (its preference order), its telephone-event PT.
   (_Party, List<AudioCodec>, int?)? pendingOffer;
 
+  /// Streams whose offer the engine converted, until answered: the
+  /// `a=crypto` to answer a secure offerer with, `null` when the answerer
+  /// is the secure side.
+  final Map<int, String?> pendingSrtp = {};
+
   /// The parties use different codecs and the engine translates.
   bool transcoding = false;
   bool answered = false;
@@ -473,6 +649,23 @@ final class _Party {
   AudioCodec? codec;
   int? telephoneEvent;
 
+  /// Per stream: whether the party uses SRTP with the engine (`null`
+  /// until known), and the engine's SDES keys toward it.
+  final List<bool?> _secure = [];
+  final Map<int, _Keys> _keys = {};
+
+  bool? secure(int index) => index < _secure.length ? _secure[index] : null;
+
+  void secureAt(int index, bool? secure) {
+    while (_secure.length <= index) {
+      _secure.add(null);
+    }
+    _secure[index] = secure;
+  }
+
+  _Keys keys(int index) =>
+      _keys.putIfAbsent(index, () => _Keys(SrtpKeyMaterial.random()));
+
   Future<RelayLeg> leg(
     int index,
     RtpPortPool pool,
@@ -508,4 +701,14 @@ final class _Party {
       if (codec != null) 'codec': codec!.encodingName,
     };
   }
+}
+
+/// The engine's SDES key toward a party on one stream, and the party's.
+final class _Keys {
+  _Keys(this.local);
+
+  final SrtpKeyMaterial local;
+  SrtpSuite? outSuite;
+  SrtpKeyMaterial? remote;
+  SrtpSuite? inSuite;
 }

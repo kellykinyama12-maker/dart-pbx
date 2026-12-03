@@ -1,3 +1,4 @@
+import 'extension.dart';
 import 'json.dart';
 import 'values.dart';
 
@@ -52,6 +53,7 @@ final class Trunk {
     this.nationalPrefix = '0',
     this.internationalPrefix = '00',
     this.trustPai = false,
+    this.srtp = SrtpPolicy.optional,
   }) {
     if (countryCode != null &&
         !RegExp(r'^[1-9]\d{0,2}$').hasMatch(countryCode!)) {
@@ -96,6 +98,7 @@ final class Trunk {
       internationalPrefix:
           readOptionalString(json, 'internationalPrefix') ?? '00',
       trustPai: readBool(json, 'trustPai', fallback: false),
+      srtp: SrtpPolicy.read(json),
     );
   }
 
@@ -133,6 +136,10 @@ final class Trunk {
   /// The carrier's `P-Asserted-Identity` names the caller (RFC 3325);
   /// otherwise only its `From` is read.
   final bool trustPai;
+
+  /// SDES-SRTP toward the carrier, as for extensions: `required` for
+  /// Microsoft Teams Direct Routing, whose media is always SRTP.
+  final SrtpPolicy srtp;
 
   /// [cli] (a caller ID as the carrier sent it) in E.164 when it can be
   /// read as one, else `null`.
@@ -175,6 +182,7 @@ final class Trunk {
         if (internationalPrefix != '00')
           'internationalPrefix': internationalPrefix,
         if (trustPai) 'trustPai': true,
+        if (srtp != SrtpPolicy.optional) 'srtp': srtp.name,
       };
 
   @override

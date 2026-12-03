@@ -40,11 +40,14 @@ B2buaBodyRewriter anchorBodyRewriter(MediaAnchor anchor) {
 /// address when that is a concrete IP. Throws [FormatException] when
 /// neither is a usable IP address. [codecsFor] gives each call party's
 /// allowed codec names (`ExtensionActivity.codecsFor`); the engine
-/// translates between them when needed.
+/// translates between them when needed. [srtpFor] gives each party's
+/// [SrtpPolicy] (`ExtensionActivity.srtpFor`); the engine converts
+/// between RTP and SRTP for `off` and `required` parties.
 InProcessMediaEngine inProcessMediaEngine(
   PabxConfig pbx, {
   String? advertiseAddress,
   List<String>? Function(String callId, {required bool caller})? codecsFor,
+  SrtpPolicy? Function(String callId, {required bool caller})? srtpFor,
 }) {
   final host = advertiseAddress ?? pbx.bindAddress;
   final address = InternetAddress.tryParse(host);
@@ -69,5 +72,13 @@ InProcessMediaEngine inProcessMediaEngine(
             ?.map(AudioCodec.byName)
             .whereType<AudioCodec>()
             .toList(),
+    srtpPolicy: srtpFor == null
+        ? null
+        : (callId, {required caller}) =>
+            switch (srtpFor(callId, caller: caller)) {
+              SrtpPolicy.required => MediaSecurity.srtp,
+              SrtpPolicy.off => MediaSecurity.rtp,
+              SrtpPolicy.optional || null => null,
+            },
   );
 }

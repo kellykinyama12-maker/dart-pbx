@@ -83,9 +83,12 @@ final class StoreDialplanDirectory implements DialplanDirectory {
 /// WebSocket clients. Bindings without a source fall back to their Contact
 /// URI. Destinations whose transport the PBX does not listen on
 /// ([transports]) are skipped; a trunk on such a transport gets 503.
-/// Each extension's [SrtpPolicy] is checked against the SDP offer: a
-/// `required` caller or callee needs `a=crypto` in it, and an `off`
-/// callee can't take an `RTP/SAVP` offer. Both get 488.
+/// Each extension's and trunk's [SrtpPolicy] is checked against the SDP
+/// offer: a `required` caller needs `a=crypto` in it (else 488). With
+/// `media: inprocess` the engine converts between RTP and SRTP for the
+/// callee ([ExtensionActivity.srtpFor]); otherwise a `required` callee
+/// needs `a=crypto` and an `off` callee can't take an `RTP/SAVP` offer
+/// (488).
 ///
 /// Publishes [CallStarted] for every INVITE that is routed.
 final class CallRouter {
@@ -178,18 +181,26 @@ final class CallRouter {
         },
       ),
     );
-    final offer = _SrtpOffer.of(req);
-    if (callOrigin case FromExtension(:final extension)
-        when extension.srtp == SrtpPolicy.required && !offer.hasCrypto) {
+    final offer = _SrtpOffer.of(
+      req,
+      converted: config.media == MediaMode.inprocess,
+    );
+    final callerSrtp = switch (callOrigin) {
+      FromExtension(:final extension) => extension.srtp,
+      FromTrunk(:final trunk) => trunk.srtp,
+    };
+    if (callerSrtp == SrtpPolicy.required && !offer.hasCrypto) {
       return _notAcceptable;
     }
     final targets = <B2buaRoute, ExtensionNumber>{};
     final result = switch (decision) {
       Reject(:final status, :final reason) => B2buaReject(status, reason),
-      ToExtension(:final extension) => offer.acceptableTo(extension)
+      ToExtension(:final extension) => offer.acceptableTo(extension.srtp)
           ? await _toExtension(extension, identity, targets)
           : _notAcceptable,
-      ToTrunk() => await _toTrunk(decision, callOrigin, privacy: privacy),
+      ToTrunk(:final trunk) => offer.acceptableTo(trunk.srtp)
+          ? await _toTrunk(decision, callOrigin, privacy: privacy)
+          : _notAcceptable,
       ToRingGroup(:final group) => await _toRingGroup(
           group,
           callOrigin,
@@ -216,6 +227,8 @@ final class CallRouter {
         ToExtension(:final extension) => extension.codecs,
         _ => null,
       },
+      callerSrtp: callerSrtp,
+      calleeSrtp: _srtpOf(decision),
     );
     return result;
   }
@@ -286,10 +299,19 @@ final class CallRouter {
           ToExtension(:final extension) => extension.codecs,
           _ => null,
         },
+        srtp: _srtpOf(decision),
       );
     }
     return result;
   }
+
+  /// The SRTP policy of the dialled extension (also for its forward
+  /// targets) or trunk.
+  static SrtpPolicy _srtpOf(RouteDecision decision) => switch (decision) {
+        ToExtension(:final extension) => extension.srtp,
+        ToTrunk(:final trunk) => trunk.srtp,
+        _ => SrtpPolicy.optional,
+      };
 
   /// Group pickup ([target] `null`): the oldest call ringing an
   /// extension in the picker's pickup group. Directed pickup: one ringing
@@ -320,6 +342,7 @@ final class CallRouter {
       number: picker.number,
       identity: _extensionIdentity(picker),
       codecs: picker.codecs,
+      srtp: picker.srtp,
     );
     return B2buaPickup(ringing);
   }
@@ -340,6 +363,7 @@ final class CallRouter {
       number: retriever.number,
       identity: _extensionIdentity(retriever),
       codecs: retriever.codecs,
+      srtp: retriever.srtp,
     );
     return B2buaRetrieve(parked);
   }
@@ -358,7 +382,12 @@ final class CallRouter {
     final targets = <B2buaRoute, ExtensionNumber>{};
     final route = _ring(await _devices(extension, identity, targets));
     if (route == null) return null;
-    activity.referred(callId, targets, codecs: extension.codecs);
+    activity.referred(
+      callId,
+      targets,
+      codecs: extension.codecs,
+      srtp: extension.srtp,
+    );
     return route;
   }
 
@@ -639,7 +668,7 @@ final class CallRouter {
               !m.dnd &&
               m.number != caller &&
               (m.callWaiting || !activity.isInCall(m.number)) &&
-              (offer == null || offer.acceptableTo(m)))
+              (offer == null || offer.acceptableTo(m.srtp)))
             m,
     ];
   }
@@ -783,9 +812,14 @@ final class _Rejected extends _Origin {
 
 /// What an INVITE's SDP offer says about SRTP on its audio stream.
 final class _SrtpOffer {
-  const _SrtpOffer({required this.secureProfile, required this.hasCrypto});
+  const _SrtpOffer({
+    required this.secureProfile,
+    required this.hasCrypto,
+    required this.converted,
+  });
 
-  factory _SrtpOffer.of(SipRequest req) {
+  /// [converted]: the media engine converts between RTP and SRTP.
+  factory _SrtpOffer.of(SipRequest req, {required bool converted}) {
     var inAudio = false;
     var secureProfile = false;
     var hasCrypto = false;
@@ -802,7 +836,11 @@ final class _SrtpOffer {
         hasCrypto = true;
       }
     }
-    return _SrtpOffer(secureProfile: secureProfile, hasCrypto: hasCrypto);
+    return _SrtpOffer(
+      secureProfile: secureProfile,
+      hasCrypto: hasCrypto,
+      converted: converted,
+    );
   }
 
   /// `RTP/SAVP` (or `SAVPF`): the offerer accepts SRTP only.
@@ -811,7 +849,11 @@ final class _SrtpOffer {
   /// SDES keys (`a=crypto`) are offered.
   final bool hasCrypto;
 
-  bool acceptableTo(Extension callee) => switch (callee.srtp) {
+  final bool converted;
+
+  bool acceptableTo(SrtpPolicy callee) =>
+      converted ||
+      switch (callee) {
         SrtpPolicy.off => !secureProfile,
         SrtpPolicy.optional => true,
         SrtpPolicy.required => hasCrypto,

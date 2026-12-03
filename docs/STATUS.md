@@ -1,7 +1,7 @@
 # Status
 
 Snapshot of what dart_pabx does today, how it is verified, and what is
-missing. Updated 2026-11-26. Details live in the [phase logs](phases/),
+missing. Updated 2026-12-03. Details live in the [phase logs](phases/),
 [decisions](DECISIONS.md) and [upstream log](UPSTREAM.md).
 
 ## Phases
@@ -12,7 +12,7 @@ missing. Updated 2026-11-26. Details live in the [phase logs](phases/),
 | [P1](phases/P1.md) Basic calling MVP | 🟨 | Code complete. Interop checks 1–11 are automated with real flutter_sip_ua phones; 12–15 (restart, trunk out/in, emergency) need a real carrier |
 | [P2](phases/P2.md) In-process media engine | 🟨 | Relay, latching, media timeout, codec policy done; latency target (<1 ms added) and RTCP generation open |
 | P3 WebRTC endpoints | ⬜ | Not started |
-| [P4](phases/P4.md) Media processing | 🟨 | P4.1 G.711 µ-law ↔ A-law ↔ G.722 translation done; Opus, SRTP termination, DTMF, tones open |
+| [P4](phases/P4.md) Media processing | 🟨 | P4.1 G.711 µ-law ↔ A-law ↔ G.722 translation and P4.3 RTP ⇄ SRTP termination done; Opus, DTMF, tones open |
 | [P5](phases/P5.md) Call features | 🟨 | P5.1–P5.7 done; P5.8 music on hold waits for PBX media playback (P4) |
 | P6 Applications | ⬜ | IVR, voicemail, conference, queues, recording |
 | P7 Administration | ⬜ | SQL store, REST/WebSocket admin API, provisioning |
@@ -48,9 +48,12 @@ missing. Updated 2026-11-26. Details live in the [phase logs](phases/),
 **Media**
 - `media: direct` (phones talk to each other), `rtpengine` (external),
   or `inprocess` (the PBX relays RTP itself).
-- SDES-SRTP end to end (per-extension `off | optional | required`).
+- SDES-SRTP per extension and trunk (`off | optional | required`): end
+  to end when both sides allow it; with in-process media the relay
+  converts RTP ⇄ SRTP when they differ (Teams Direct Routing needs SRTP)
+  ([D-016](DECISIONS.md#d-016-the-in-process-engine-terminates-sdes-srtp-per-party)).
 - Codec translation PCMU ↔ PCMA ↔ G.722 in the relay when callers share
-  no codec (not for SRTP calls).
+  no codec (also on SRTP the relay terminates).
 - Media timeout hangs up dead calls.
 
 **Running it**
@@ -79,6 +82,8 @@ The audio probe has passed, with ~100 % of frames both ways, in these modes:
 - SRTP required and optional
 - hold/resume
 - PCMU ↔ PCMA translation
+- RTP ⇄ SRTP conversion (`ALICE_SRTP` / `BOB_SRTP`, in-process only),
+  also with translation and hold
 - blind and attended transfer
 - pickup
 - park/retrieve
@@ -98,9 +103,11 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
 
 ## Known gaps
 
-- **Teams Direct Routing:** needs a separate Direct Routing SBC in
-  front of the PBX (see [DEPLOY.md](DEPLOY.md#microsoft-teams-direct-routing));
-  the numbering plan is not decided yet.
+- **Teams Direct Routing:** in progress, see
+  [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md). SRTP conversion is
+  done; the Teams trunk (FQDN Contact, OPTIONS keepalive and failover,
+  TLS client certificate, source subnets) is next. The numbering plan
+  is not decided yet.
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
 - **Hardware phones:** only flutter_sip_ua has been tested. Hold
@@ -108,8 +115,6 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
 - **Media termination:** the PBX relays or translates but doesn't
   originate media: no music on hold, tones, IVR prompts, conferences or
   recording yet. Parked callers hear silence.
-- **SRTP in the relay** is end to end only, so encrypted calls can't be
-  translated; SRTP termination is P4.3.
 - **Latency:** the relay adds ~1.3 ms against a <1 ms target (P2).
 - **BLF** shows every target of a hunt as ringing, including stages not
   rung yet. Any extension may watch any other.
@@ -149,8 +154,8 @@ revert them before committing
 
 1. P1 exit with a real carrier: trunk registration and outbound digest
    (U-020), checks 12–15.
-2. P4 media termination: a player (music on hold, tones), SRTP
-   termination, RFC 4733 DTMF events. Unblocks P5.8 and P6.
+2. P4 media termination: a player (music on hold, tones), RFC 4733
+   DTMF events. Unblocks P5.8 and P6.
 3. P2 latency: relay across isolates or batched socket I/O.
 4. P7 admin API and SQL store.
 5. P3 WebRTC endpoints.

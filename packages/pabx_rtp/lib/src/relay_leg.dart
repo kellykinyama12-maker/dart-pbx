@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'port_pool.dart';
+import 'srtp.dart';
 import 'udp_send_queue.dart';
 
 /// Where a party receives media, from its SDP or learned by latching.
@@ -95,6 +96,17 @@ final class RelayLeg {
   /// transformed.
   Uint8List? Function(Uint8List packet)? rtpTransform;
 
+  /// SRTP termination toward this leg's party: [srtpIn] verifies and
+  /// decrypts what the party sends (its key), [srtpOut] encrypts what is
+  /// sent to it (ours). `null` relays packets as they are, so SRTP between
+  /// two SRTP parties stays end to end.
+  SrtpContext? srtpIn;
+  SrtpContext? srtpOut;
+
+  /// Packets from the party that failed SRTP authentication or were
+  /// replays (also counted in [LegCounters.packetsDropped]).
+  int srtpRejected = 0;
+
   MediaTarget? _target;
   MediaTarget? _signalled;
 
@@ -162,13 +174,25 @@ final class RelayLeg {
       counters.packetsDropped++;
       return;
     }
+    var data = dg.data;
+    final inbound = srtpIn;
+    if (inbound != null) {
+      final clear =
+          rtcp ? inbound.unprotectRtcp(data) : inbound.unprotectRtp(data);
+      if (clear == null) {
+        srtpRejected++;
+        counters.packetsDropped++;
+        return;
+      }
+      data = clear;
+    }
+    // Only authenticated packets may move the leg (with SRTP).
     _latch(dg, rtcp: rtcp);
     final p = peer;
     if (blocked || p == null) {
       counters.packetsDropped++;
       return;
     }
-    var data = dg.data;
     final transform = rtcp ? null : rtpTransform;
     if (transform != null) {
       final out = transform(data);
@@ -204,6 +228,10 @@ final class RelayLeg {
   bool _send(Uint8List data, {required bool rtcp}) {
     final t = _target;
     if (_closed || t == null) return false;
+    final outbound = srtpOut;
+    if (outbound != null) {
+      data = rtcp ? outbound.protectRtcp(data) : outbound.protectRtp(data);
+    }
     if (rtcp) {
       _rtcpOut.send(data, t.address, t.rtcpPort);
     } else {

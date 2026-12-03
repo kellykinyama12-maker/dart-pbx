@@ -1,19 +1,32 @@
 import 'json.dart';
 import 'values.dart';
 
-/// Whether an extension's calls use SDES-SRTP (decision D-010). The PBX
-/// checks the INVITE's SDP offer; with direct media it never rewrites it.
+/// Whether an extension's (or a trunk's) calls use SDES-SRTP (decisions
+/// D-010, D-016). The PBX checks the INVITE's SDP offer. With direct
+/// media or rtpengine it never rewrites it; with `media: inprocess` it
+/// converts between RTP and SRTP instead of refusing callees.
 enum SrtpPolicy {
-  /// The extension's phones don't do SRTP: offers that require it
-  /// (`RTP/SAVP`) are refused with 488.
+  /// The phones don't do SRTP: offers that require it (`RTP/SAVP`) are
+  /// refused with 488, or converted to RTP.
   off,
 
   /// Whatever the phones negotiate (default).
   optional,
 
   /// Calls from and to the extension must offer SRTP (`a=crypto`), else
-  /// 488.
-  required,
+  /// 488; plain RTP offers to it are converted to SRTP with
+  /// `media: inprocess`.
+  required;
+
+  /// The `srtp` field of [json]; [optional] when absent.
+  static SrtpPolicy read(Map<String, Object?> json) {
+    final name = readOptionalString(json, 'srtp');
+    if (name == null) return SrtpPolicy.optional;
+    for (final p in SrtpPolicy.values) {
+      if (p.name == name) return p;
+    }
+    throw FormatException('srtp must be off, optional or required: $name');
+  }
 }
 
 /// Codec names an extension can list in [Extension.codecs].
@@ -119,7 +132,7 @@ final class Extension {
         displayName: readOptionalString(json, 'displayName'),
         maxDevices: readInt(json, 'maxDevices', fallback: 3),
         enabled: readBool(json, 'enabled', fallback: true),
-        srtp: _readSrtp(json),
+        srtp: SrtpPolicy.read(json),
         forward: switch (json['forward']) {
           null => null,
           final Map<String, Object?> m => CallForwarding.fromJson(m),
@@ -192,15 +205,6 @@ final class Extension {
       }
     }
     return codecs;
-  }
-
-  static SrtpPolicy _readSrtp(Map<String, Object?> json) {
-    final name = readOptionalString(json, 'srtp');
-    if (name == null) return SrtpPolicy.optional;
-    for (final p in SrtpPolicy.values) {
-      if (p.name == name) return p;
-    }
-    throw FormatException('srtp must be off, optional or required: $name');
   }
 
   static final _ha1Re = RegExp(r'^[0-9a-f]{32}$');

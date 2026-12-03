@@ -182,7 +182,9 @@ tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
 
 Log: [docs/phases/P4.md](docs/phases/P4.md). Started early (after P5.1):
 ✅ codec translation G.711 µ-law ↔ A-law ↔ G.722 with per-leg negotiation
-([D-012](docs/DECISIONS.md#d-012-codec-translation-per-leg-negotiation)).
+([D-012](docs/DECISIONS.md#d-012-codec-translation-per-leg-negotiation));
+✅ RTP ⇄ SDES-SRTP termination per party, for Teams Direct Routing
+([D-016](docs/DECISIONS.md#d-016-the-in-process-engine-terminates-sdes-srtp-per-party)).
 
 - `pabx_media`:
   - Adaptive playout jitter buffer and packet-loss concealment
@@ -193,9 +195,9 @@ Log: [docs/phases/P4.md](docs/phases/P4.md). Started early (after P5.1):
     Goertzel detector as fallback.
   - Tone generator for dial, ringback, busy and congestion, with locale
     tone plans.
-- `pabx_rtp`: SRTP `AES_CM_128_HMAC_SHA1_80/32` and SDES keying
-  (`a=crypto`, RFC 4568). `dart-webrtc` currently supports only
-  `SRTP_AEAD_AES_128_GCM`.
+- ✅ `pabx_rtp`: SRTP `AES_CM_128_HMAC_SHA1_80/32` and SDES keying
+  (`a=crypto`, RFC 4568), terminated in the relay legs. `dart-webrtc`
+  currently supports only `SRTP_AEAD_AES_128_GCM`.
 - Comfort noise (RFC 3389) and RED (RFC 2198) using `media-codecs`.
 
 **Exit:** a browser on Opus calls a G.711 trunk through the transcoder.

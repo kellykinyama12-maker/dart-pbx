@@ -157,6 +157,43 @@ void main() {
       expect((await atCarol).data, [4]);
     });
 
+    test('converts SRTP from one party to RTP for the other and back',
+        () async {
+      // alice speaks SRTP with the PBX, bob plain RTP.
+      final aliceKey = SrtpKeyMaterial.random();
+      final pbxKey = SrtpKeyMaterial.random();
+      const suite = SrtpSuite.aesCm128HmacSha1_80;
+      final aliceSends = SrtpContext(suite, aliceKey);
+      final aliceReceives = SrtpContext(suite, pbxKey);
+      toAlice
+        ..setTarget(MediaTarget(_lo, alice.port, alice.port + 1))
+        ..srtpIn = SrtpContext(suite, aliceKey)
+        ..srtpOut = SrtpContext(suite, pbxKey);
+      toBob.setTarget(MediaTarget(_lo, bob.port, bob.port + 1));
+      Uint8List rtp(int seq, List<int> payload) => _bytes([
+            0x80, 0x00, 0, seq, 0, 0, 0, seq, 0xca, 0xfe, 0xba, 0xbe, //
+            ...payload,
+          ]);
+
+      final atBob = bob.next();
+      alice.send(aliceSends.protectRtp(rtp(1, [1, 2, 3])), toAlice.rtpPort);
+      expect((await atBob).data, rtp(1, [1, 2, 3]), reason: 'decrypted');
+
+      final atAlice = alice.next();
+      bob.send(rtp(7, [9, 9]), toBob.rtpPort);
+      final secured = (await atAlice).data;
+      expect(secured.length, 12 + 2 + 10, reason: '80-bit auth tag');
+      expect(aliceReceives.unprotectRtp(secured), rtp(7, [9, 9]));
+
+      // A forged packet is dropped, and does not move the leg.
+      final mallory = await _Phone.bind();
+      addTearDown(mallory.close);
+      mallory.send(rtp(2, [6, 6, 6]), toAlice.rtpPort);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(toAlice.srtpRejected, 1);
+      expect(toAlice.target!.rtpPort, alice.port);
+    });
+
     test('latches onto the real source behind NAT', () async {
       // Alice's SDP names a port she doesn't use.
       toAlice.setTarget(MediaTarget(_lo, 9, 10));

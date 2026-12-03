@@ -123,11 +123,13 @@ What that needs:
    - SRTP media.
    - Usually media bypass with ICE-lite.
 
-   dart_pabx is **not** a Direct Routing SBC: it can't terminate SRTP
-   (P4.3), so it can't bridge Teams' SRTP to RTP phones, and it doesn't
-   implement Teams' header requirements. Use a certified SBC (e.g.
-   AudioCodes Mediant VE/SE, Ribbon, Oracle), or an SBC built with
-   Kamailio + rtpengine, on its own host name.
+   dart_pabx is being made into one (see
+   [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md)): it now bridges
+   Teams' SRTP to RTP phones (`srtp: required` on the trunk, P4.3), but
+   the Teams trunk itself (FQDN Contact, OPTIONS, failover) is not done.
+   Until then use a certified SBC (e.g. AudioCodes Mediant VE/SE,
+   Ribbon, Oracle), or an SBC built with Kamailio + rtpengine, on its
+   own host name. Microsoft supports only certified SBCs.
 2. **The SBC as a trunk on this PBX**, over TLS to port 5061:
    ```yaml
    trunks:
