@@ -98,7 +98,9 @@ final class PabxConfig {
     this.rtpPortMin = 10000,
     this.rtpPortMax = 20000,
     this.mediaTimeout = const Duration(seconds: 60),
-  }) : listeners = List.unmodifiable(
+    List<String> tlsTrustedCertificates = const [],
+  })  : tlsTrustedCertificates = List.unmodifiable(tlsTrustedCertificates),
+        listeners = List.unmodifiable(
           listeners ??
               [SipListener(transport: SipTransportKind.udp, port: sipPort)],
         ) {
@@ -166,6 +168,7 @@ final class PabxConfig {
       mediaTimeout: Duration(
         seconds: readInt(json, 'mediaTimeoutSeconds', fallback: 60),
       ),
+      tlsTrustedCertificates: readStringList(json, 'tlsTrustedCertificates'),
     );
   }
 
@@ -204,6 +207,11 @@ final class PabxConfig {
   /// this long (calls on hold excepted).
   final Duration mediaTimeout;
 
+  /// PEM files of extra root CAs outbound TLS trusts besides the
+  /// platform's, e.g. the DigiCert roots Microsoft Teams Direct Routing
+  /// chains to, which current Linux CA bundles may no longer carry.
+  final List<String> tlsTrustedCertificates;
+
   static final _hostRe = RegExp(r'^[A-Za-z0-9]([A-Za-z0-9\-.]*[A-Za-z0-9])?$');
 
   Map<String, Object?> toJson() => {
@@ -216,5 +224,7 @@ final class PabxConfig {
         'listeners': [for (final l in listeners) l.toJson()],
         'rtpPorts': '$rtpPortMin-$rtpPortMax',
         'mediaTimeoutSeconds': mediaTimeout.inSeconds,
+        if (tlsTrustedCertificates.isNotEmpty)
+          'tlsTrustedCertificates': tlsTrustedCertificates,
       };
 }

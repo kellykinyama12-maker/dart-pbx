@@ -37,6 +37,8 @@ chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/pabx
 
 [ -f /tmp/pabx_server ] && install -m 0755 /tmp/pabx_server /opt/pabx/pabx_server
 install -m 0644 "$HERE/pabx.service" /etc/systemd/system/pabx.service
+# Roots of Microsoft Teams' SIP certificates (see pbx.tlsTrustedCertificates).
+install -o root -g pabx -m 0640 "$HERE/teams-roots.pem" /etc/pabx/tls/teams-roots.pem
 
 # SSH, ACME renewals, SIP UDP, SIP TLS, WSS, RTP relay ports.
 ufw default deny incoming >/dev/null

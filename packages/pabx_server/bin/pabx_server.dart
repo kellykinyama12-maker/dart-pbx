@@ -70,6 +70,7 @@ Future<void> main(List<String> args) async {
       pbx,
       advertisedHost: config.advertiseAddress,
       baseDir: File(configPath).absolute.parent.path,
+      trustedCertificates: pbx.tlsTrustedCertificates,
     );
   } on Object catch (e) {
     _log('error', 'cannot open SIP listeners: $e');

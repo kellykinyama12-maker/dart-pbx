@@ -14,6 +14,9 @@ pbx:
   rtpPorts: 10000-20000               # must match the firewall
   ringTimeoutSeconds: 30
   mediaTimeoutSeconds: 60
+  # Extra roots for outbound TLS: Microsoft Teams' DigiCert roots are no
+  # longer in every Linux CA bundle (installed by deploy/setup.sh).
+  tlsTrustedCertificates: [/etc/pabx/tls/teams-roots.pem]
 store:
   snapshot: /var/lib/pabx/pbx.json
 cdr:
