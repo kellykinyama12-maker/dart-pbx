@@ -1,13 +1,13 @@
 # Deployment
 
-How dart_pabx runs on a cloud server, using the production instance as
-the worked example. Files: [`deploy/`](../deploy/).
+How dart_pabx runs on a cloud server, with a reference deployment as the
+worked example (host name and address replaced by placeholders). Files: [`deploy/`](../deploy/).
 
-## Current deployment
+## Reference deployment
 
 | | |
 |---|---|
-| Server | cloud VM, Ubuntu 24.04, 1 vCPU, 512 MB (+1 GB swap), `203.0.113.10` |
+| Server | Cloud VM, Ubuntu 24.04, 1 vCPU, 512 MB (+1 GB swap), public IP `203.0.113.10` |
 | Domain | `sbc.example.com` (DNS A → 203.0.113.10) |
 | Certificate | Let's Encrypt, renewed by certbot; `/etc/letsencrypt/renewal-hooks/deploy/pabx` copies it to `/etc/pabx/tls/` and restarts the PBX |
 | Service | systemd `pabx`, user `pabx`, binary `/opt/pabx/pabx_server` |
@@ -142,10 +142,10 @@ What that needs:
    ```
    The PBX trusts calls whose source IP matches the trunk host, so the
    SBC must send from that address. It answers the SBC's OPTIONS pings.
-3. **Host names.** `sbc.example.com` currently points at this PBX. If
-   the Teams SBC needs that name (it is the FQDN configured in Teams),
-   move the PBX to another name (e.g. `pbx.example.com`) with its own
-   certificate. Teams sending Direct Routing traffic straight to the PBX
+3. **Host names.** If the PBX and a separate Teams SBC are both
+   deployed, give each its own name (e.g. `pbx.example.com` and
+   `sbc.example.com`) and certificate; the SBC's is the FQDN configured
+   in Teams. Teams sending Direct Routing traffic straight to the PBX
    will not work.
 
 The numbering plan (which DIDs map to which extensions, and which dialled

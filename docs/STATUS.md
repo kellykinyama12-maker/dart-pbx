@@ -96,7 +96,7 @@ calls, and 400 translated calls, with 0 loss; the relay adds
 
 ## Deployment
 
-Running on a cloud VM as `sbc.example.com` since
+A reference deployment has run on a small cloud VM since
 2026-12-03 (systemd, Let's Encrypt TLS, UDP/TLS/WSS, in-process media).
 Real-audio calls between NATed clients through it pass on every
 transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).

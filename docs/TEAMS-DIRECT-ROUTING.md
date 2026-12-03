@@ -1,7 +1,7 @@
 # Microsoft Teams Direct Routing: requirements and gaps
 
-What it takes for dart_pabx to act as the Direct Routing SBC for
-`sbc.example.com`, checked against Microsoft's documentation
+What it takes for dart_pabx to act as a Direct Routing SBC (written
+here as `sbc.example.com`), checked against Microsoft's documentation
 (Plan Direct Routing; Direct Routing SIP protocol; Direct Routing media,
 all updated 2026-09/11).
 
@@ -14,8 +14,8 @@ expectations), **O** optional.
 | Requirement | Status | Notes |
 |---|---|---|
 | SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | ❓ | Tenant admin task; a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
-| Public DNS A record for the FQDN | ✅ | `sbc.example.com` → 203.0.113.10 |
-| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | 🟨 | Deployment task; e.g. a Sectigo DV certificate (Sectigo is in the program) |
+| Public DNS A record for the FQDN | ❓ | Deployment task: `sbc.example.com` → the PBX's public IP |
+| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ❓ | Deployment task; e.g. a Sectigo DV certificate (Sectigo is in the program). Let's Encrypt may not be accepted |
 | Users licensed for Teams Phone, `Set-CsOnlinePSTNGateway` and voice routing configured | ❓ | Tenant admin task |
 
 ## SIP signalling
