@@ -101,7 +101,7 @@ final class PabxSipStack {
       transport: _demux.lane(PabxLane.keepalive),
       store: store,
       domain: config.domain,
-      contactFor: (peer) => trunkContact(peer) ?? contact,
+      contactFor: (peer) => contactFor(peer, contact),
       resolveHost: resolveHost,
       scheduler: scheduler,
       onResolved: router.trunkResolved,
@@ -127,7 +127,7 @@ final class PabxSipStack {
       routeInvite: router.route,
       onRefer: router.onRefer,
       onJoin: router.onJoin,
-      contactFor: (peer) => trunkContact(peer) ?? contact,
+      contactFor: (peer) => contactFor(peer, contact),
       allowFor: (peer) => router.trunkAt(peer.address)?.allowRefer == false
           ? _allowWithoutRefer
           : B2bua.defaultAllow,
@@ -160,6 +160,17 @@ final class PabxSipStack {
 
   static final _allowWithoutRefer =
       B2bua.defaultAllow.split(', ').where((m) => m != 'REFER').join(', ');
+
+  /// The Contact for [peer]: over TLS always the PBX's host name, TLS port
+  /// and `transport=tls` (a trunk's [Trunk.contactHost] when it has one),
+  /// so in-dialog requests come back over TLS; otherwise [fallback].
+  NameAddr contactFor(Endpoint peer, NameAddr fallback) {
+    if (peer.protocol != TransportProtocol.tls) return fallback;
+    return trunkContact(peer) ??
+        NameAddr.parse(
+          '<sip:pbx@${config.domain}:$_tlsPort;transport=tls>',
+        );
+  }
 
   /// The Contact for [peer] when it is a trunk host that wants the PBX's
   /// host name ([Trunk.fqdnContact]) over TLS; `null` otherwise.

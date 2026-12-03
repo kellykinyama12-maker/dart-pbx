@@ -210,6 +210,23 @@ void main() {
     expect(pbx.trunks.isUp(trunk, 'localhost'), isTrue);
   });
 
+  test('any TLS peer gets the FQDN Contact with the TLS port', () {
+    Endpoint at(String ip, TransportProtocol p) =>
+        Endpoint(address: InternetAddress(ip), port: 40000, protocol: p);
+    final fallback = NameAddr.parse('<sip:pbx@203.0.113.10:5060>');
+
+    expect(
+      pbx
+          .contactFor(at('198.51.100.7', TransportProtocol.tls), fallback)
+          .toString(),
+      '<sip:pbx@$_domain:$tlsPort;transport=tls>',
+    );
+    expect(
+      pbx.contactFor(at('198.51.100.7', TransportProtocol.udp), fallback),
+      fallback,
+    );
+  });
+
   test('takes calls from Teams and answers with the FQDN, without REFER',
       () async {
     await pbx.start();
