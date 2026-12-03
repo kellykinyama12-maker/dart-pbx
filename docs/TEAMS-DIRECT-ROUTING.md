@@ -96,7 +96,9 @@ with `user=phone` whose 183 SDP reaches the phone before the 200). 8
 A reference deployment is paired with a real tenant: the PBX verifies
 Teams' certificates (with `deploy/teams-roots.pem`), holds TLS
 connections both ways with `sip`, `sip2` and `sip3`, and all three
-answer its OPTIONS. Real calls wait for the numbering plan.
+answer its OPTIONS; the Teams admin center shows TLS connectivity and
+SIP OPTIONS *Active*. First real calls are next, with placeholder test
+numbers until the numbering plan is set.
 
 ## Configuration
 

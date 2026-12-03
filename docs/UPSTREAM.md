@@ -10,6 +10,8 @@ local and have not been pushed.
 | Commit | Item | Change |
 |---|---|---|
 | `e8e10a9` | U-038 | `sip_b2bua`: early media: B-leg 18x bodies relayed to the A-leg (rewritten as `bAnswerToA`), in order and before the 200; a 200 without SDP repeats the early answer |
+| `9b932f0` | fix | `sip_b2bua`: answers out-of-dialog OPTIONS with 200, `Allow` and `Accept`, so SBCs and Teams keep the trunk up (found on the cloud deployment) |
+| `a334c06` | fix | `sip_transaction`: `TransactionManager.timersFor(peer)`; transactions over TCP/TLS/WS/WSS are reliable, so responses (e.g. a 407 over TLS) are no longer retransmitted on a real WAN |
 | `e93ae05` | U-037 | `sip_uac` / `sip_uas` runners: `contactFor(peer)`; `sip_b2bua`: `contactFor` for every leg and in-dialog request, `allowFor(peer)` in B-leg INVITEs, A-leg 2xx and OPTIONS replies, `defaultAllow` (Teams Direct Routing: FQDN Contact, no REFER) |
 | `5e77fb7` | U-035 | `sip_event`: `DialogInfo` / `DialogInfoEntry` (RFC 4235 `dialog-info+xml`, parse and build, `summary`); the XML reader moved to an internal `xml_lite.dart` shared with PIDF |
 | `5bd6958` | U-034 | `sip_b2bua`: `B2buaPickup` (answer a ringing call with another INVITE), `B2buaPark` / `B2buaRetrieve`, `ringBack`, `B2buaCallParked`, `pickupCallId` / `retrieveCallId`, `parkedCallIds`; `sdpAnswerFromOffer` |
@@ -191,6 +193,7 @@ The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-refer
 
 | Commit | Item | Change |
 |---|---|---|
+| `8de79ca` | fix | A retransmitted final response to an INVITE that was already replaced (e.g. a 407 seen twice over a WAN) is only ACKed, not answered with another INVITE |
 | `eaa3e35` | U-036 | Busy lamp fields: `watch` / `unwatch` (SUBSCRIBE `Event: dialog`, digest, refresh), `blfStream` / `blfStatus` with `BlfState` from dialog-info NOTIFYs |
 | `0b8d336` | U-033 | Call transfer: `transfer`, `attendedTransfer` (REFER, Replaces), `SipCall.transferStatus` from refer NOTIFYs; `MediaSession.retarget` when a re-INVITE moves the peer, ignoring the old source's in-flight packets; jitter buffer restarts on a new SSRC; SRTP rejects in the packet tap; call page transfer sheet |
 | `7848dd2` | U-028 | SDES-SRTP for audio: `lib/sip/srtp/` (SRTP/SRTCP, `AES_CM_128_HMAC_SHA1_80/32`), `a=crypto` and `RTP/SAVP` in `sdp.dart`, `SipAccount.srtp` (`SrtpMode`), `SipCall.secure`, `MediaSession.srtp` |

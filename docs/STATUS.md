@@ -65,9 +65,9 @@ missing. Updated 2026-12-03. Details live in the [phase logs](phases/),
 
 | Suite | Tests | Runs with |
 |---|---|---|
-| dart_pabx unit tests (`tool/ci.dart`) | 201 | `dart run tool/ci.dart` (format, analyze `--fatal-infos`, test) |
-| dart_pabx loopback tests (`pabx_rtp`, media engine, server) | tagged `loopback` | `dart run tool/ci.dart --all` |
-| `sip_b2bua` | 67 | `dart test` in dart_sip |
+| dart_pabx unit tests (`tool/ci.dart`) | 224 | `dart run tool/ci.dart` (format, analyze `--fatal-infos`, test) |
+| dart_pabx unit + loopback tests (`pabx_rtp`, media engine, server, simulated Teams) | 262 | `dart run tool/ci.dart --all` |
+| `sip_b2bua` | 71 | `dart test` in dart_sip |
 | `sip_event` | 105 | `dart test` in dart_sip |
 | flutter_sip_ua | 109 | `flutter test` |
 | Real-phone interop ([harness](../interop/flutter_sip_ua/README.md)) | 47 in 9 suites | `flutter test`, and again with `PBX_MEDIA=inprocess` |
@@ -97,9 +97,12 @@ calls, and 400 translated calls, with 0 loss; the relay adds
 ## Deployment
 
 A reference deployment has run on a small cloud VM since
-2026-12-03 (systemd, Let's Encrypt TLS, UDP/TLS/WSS, in-process media).
-Real-audio calls between NATed clients through it pass on every
-transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
+2026-12-03 (systemd, Let's Encrypt RSA 2048 TLS, UDP/TLS/WSS, in-process
+media, fail2ban for SSH). Real-audio calls between NATed clients through
+it pass on every transport pair, with and without SRTP. It is paired
+with a Microsoft Teams tenant as a Direct Routing SBC (TLS and SIP
+OPTIONS *Active*); no Teams calls yet. See [DEPLOY.md](DEPLOY.md) and
+[TEAMS-SETUP.md](TEAMS-SETUP.md).
 
 ## Known gaps
 
@@ -111,6 +114,8 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
   calls wait for the numbering plan. Handling Teams' own REFER and SDP
   trimming are open. Setup guide: [TEAMS-SETUP.md](TEAMS-SETUP.md). See
   [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md).
+- **SIP abuse protection:** no rate limiting or banning of SIP
+  scanners yet (`sip_guard`, P8); long random passwords carry it.
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
 - **Hardware phones:** only flutter_sip_ua has been tested. Hold
@@ -128,49 +133,85 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
 - **One flaky run:** a full in-process harness run had transport-matrix
   timeouts once; they passed alone and in two re-runs.
 
-## Paused here (2026-11-26)
+## Paused here (2026-12-03)
 
-Work is paused after P5.7 and this status update. Every repository is
-committed and clean (nothing pushed). Latest commits:
+Work is paused after connecting the PBX to Microsoft Teams Direct Routing
+and hardening the deployment. Every repository is committed and clean.
+dart_pabx is pushed up to `6c6f24e`; the rest is local.
 
-| Repository | Commit |
+| Repository | Latest commit |
 |---|---|
-| dart_pabx | `8c77f76` docs: status overview and catch-up |
-| dart_sip | `5e77fb7` sip_event: dialog event package bodies (RFC 4235) |
-| flutter_sip_ua | `eaa3e35` Busy lamp fields (RFC 4235) |
+| dart_pabx | `bec74ef` Security: trust TCP/TLS trunks only on their transport; fail2ban for SSH (not pushed) |
+| dart_sip | `e8e10a9` sip_b2bua: relay early media (U-038) (not pushed) |
+| flutter_sip_ua | `8de79ca` ACK retransmitted final responses to replaced INVITEs (not pushed) |
 
-To resume, check everything is green first:
+Since the last pause:
+- P5.3–P5.7: CDR, caller ID, pickup/park, BLF.
+- Cloud deployment ([DEPLOY.md](DEPLOY.md)), with WAN fixes in dart_sip
+  and flutter_sip_ua.
+- P4.3: RTP ⇄ SDES-SRTP conversion in the relay (D-016).
+- Teams Direct Routing ([TEAMS-SETUP.md](TEAMS-SETUP.md)): `type: teams`
+  trunk (source subnets, FQDN Contact, TLS client certificate, OPTIONS
+  pings with failover, no REFER), per-peer Contact/Allow and early media
+  in dart_sip (U-037, U-038), `tlsTrustedCertificates` with
+  `deploy/teams-roots.pem`, RSA 2048 Let's Encrypt certificate.
+- Security: TCP/TLS trunks trusted only on their own transport; fail2ban
+  for SSH in `setup.sh`.
 
-```bash
-cd dart_pabx
-dart pub get && dart run tool/ci.dart        # unit gate
-cd interop/flutter_sip_ua && flutter test    # real phones (47 tests)
-PBX_MEDIA=inprocess flutter test             # same, PBX relays media
-```
+State of the reference deployment:
+- Paired with a Teams tenant. The admin center shows TLS connectivity
+  and SIP OPTIONS *Active*; the overall status stays *Inactive* until
+  calls flow.
+- Placeholder test numbers route Teams to extensions 100–102, which use
+  them as caller IDs.
+- fail2ban guards SSH; root password login is still enabled by choice.
 
-Then pick from the next candidates below. In flutter_sip_ua, `flutter`
-commands rewrite `analysis_options.yaml` and the generated plugin files;
-revert them before committing
-(`git checkout -- analysis_options.yaml linux macos windows`).
+To resume:
+1. Check everything is green:
+   ```bash
+   cd dart_pabx
+   dart pub get && dart run tool/ci.dart --all  # unit + loopback gate
+   cd interop/flutter_sip_ua && flutter test    # real phones (47 tests)
+   PBX_MEDIA=inprocess flutter test             # same, PBX relays media
+   ```
+2. First real Teams calls ([TEAMS-SETUP.md §7](TEAMS-SETUP.md#7-verify)).
+   The tenant side needs:
+   - a Direct Routing number for the test user
+     (`Set-CsPhoneNumberAssignment … -PhoneNumberType DirectRouting`);
+   - a voice route pattern that covers the extensions' numbers.
+
+   Then: Teams → extension 100, extension 100 → the Teams user. Check
+   audio, hold, and hang-up from both sides. Replace the placeholder
+   numbers with the real numbering plan.
+
+In flutter_sip_ua, `flutter` commands rewrite `analysis_options.yaml` and
+the generated plugin files; revert them before committing
+(`git checkout -- analysis_options.yaml linux macos windows`). Keep
+company names, host names and addresses out of the public repository:
+docs use `sbc.example.com` and `203.0.113.10`.
 
 ## Next candidates
 
-1. P1 exit with a real carrier: trunk registration and outbound digest
+1. Teams: first real calls, then handling Teams' REFER and SDP trimming
+   ([TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md)).
+2. P1 exit with a real carrier: trunk registration and outbound digest
    (U-020), checks 12–15.
-2. P4 media termination: a player (music on hold, tones), RFC 4733
+3. P4 media termination: a player (music on hold, tones), RFC 4733
    DTMF events. Unblocks P5.8 and P6.
-3. P2 latency: relay across isolates or batched socket I/O.
-4. P7 admin API and SQL store.
-5. P3 WebRTC endpoints.
+4. P8 `sip_guard`: rate limiting and banning of SIP scanners.
+5. P2 latency: relay across isolates or batched socket I/O.
+6. P7 admin API and SQL store.
+7. P3 WebRTC endpoints.
 
 ## Repositories touched
 
-All commits are local and not pushed. See [UPSTREAM.md](UPSTREAM.md)
-for every commit with its `U-NNN` item.
+dart_pabx is pushed to `origin/main` up to `6c6f24e`; the other
+repositories' commits are local. See [UPSTREAM.md](UPSTREAM.md) for every
+upstream commit with its `U-NNN` item.
 
 | Repository | Role |
 |---|---|
 | dart_pabx | The PBX |
-| dart_sip | SIP stack: B2BUA (hunts, transfer, pickup, park, identity headers), transport, registrar, `sip_event` dialog-info |
+| dart_sip | SIP stack: B2BUA (hunts, transfer, pickup, park, identity headers, per-peer Contact/Allow, early media), transport, registrar, `sip_event` dialog-info |
 | flutter_sip_ua | Reference client: SRTP, transfer, BLF, media fixes |
 | dart-webrtc | Module consolidation (P0); WebRTC work starts in P3 |
