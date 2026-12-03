@@ -15,7 +15,7 @@ expectations), **O** optional.
 |---|---|---|
 | SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | ❓ | Tenant admin task; a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
 | Public DNS A record for the FQDN | ❓ | Deployment task: `sbc.example.com` → the PBX's public IP |
-| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ❓ | Deployment task; e.g. a Sectigo DV certificate (Sectigo is in the program). Let's Encrypt may not be accepted |
+| Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ✅ | Let's Encrypt works: its root (ISRG Root X1) is in the Microsoft Trusted Root Program, and its certificates name the FQDN with the Server Authentication EKU. `deploy/setup.sh` gets one and renews it. Commercial CAs (e.g. Sectigo) work too. GCC High / DoD accept DigiCert roots only |
 | Users licensed for Teams Phone, `Set-CsOnlinePSTNGateway` and voice routing configured | ❓ | Tenant admin task |
 
 ## SIP signalling
@@ -30,7 +30,7 @@ expectations), **O** optional.
 | 6 | Request-URI to Teams: `sip:+E164@sip.pstnhub.microsoft.com:5061;user=phone`; **From** user is `+E164`, host the SBC FQDN | ✅ `userPhone` adds `user=phone` to `+` numbers; From host is the FQDN; the dial plan must produce `+E164` (e.g. a `_+.` rule) | M |
 | 7 | Inbound from Teams: Request-URI `sip:+E164@sbc…` matched to a DID; From `+E164` | ✅ DID lookup with/without `+`; CLI normalisation | — |
 | 8 | No delayed offer (INVITE without SDP) | ✅ phones always offer | — |
-| 9 | Teams forks: several 180s with different To-tags, a **183 with SDP** (media processor), then 200 | 🟨 provisionals are relayed without their body, so 183 early media (announcements, voicemail greeting, ringback from Teams) is lost | S |
+| 9 | Teams forks: several 180s with different To-tags, a **183 with SDP** (media processor), then 200 | ✅ 18x with SDP are relayed with their (media-anchored) body; the 200 repeats it when it has no SDP; SRTP conversion applies to both (U-038) | S |
 | 10 | Transfers: if the SBC's `Allow` lists REFER, Teams sends REFER and expects the SBC to make the new call (RFC 5589 §6, Refer-To up to 400 chars, `x-m`/`x-t` params); otherwise Teams transfers itself | 🟨 REFER left out of `Allow` toward Teams (`allowRefer: false`), so Teams transfers itself; handling Teams' REFER is open | M ✅ / S |
 | 11 | Don't send `Replaces` headers to Teams | ✅ the PBX terminates transfers | — |
 | 12 | 603 Decline must not be retried | ✅ 6xx ends a hunt | — |
@@ -72,7 +72,7 @@ responsibility either way.
    to hosts that answer first and fail over on 5xx/timeout (#1, #5).
 5. ✅ **REFER toward Teams** left out of `Allow` (#10); handling Teams'
    own REFER is later.
-6. **183 early media** relayed with SDP through the B2BUA and media
+6. ✅ **183 early media** relayed with SDP through the B2BUA and media
    engine (#9).
 7. ✅ **SRTP**: `srtp: required` on the Teams trunk with
    `media: inprocess`; the relay terminates SRTP toward Teams (P4.3,
@@ -82,11 +82,13 @@ responsibility either way.
 9. Firewall: allow 5061/tcp from 52.112.0.0/14 and 52.120.0.0/14 only
    (or keep it open for TLS clients too).
 
-Steps 1–5 and 7, the minimum for two-way calls, are done and tested
+Steps 1–7, the minimum for two-way calls plus early media, are done and tested
 against a simulated Teams proxy (`pabx_server/test/teams_trunk_test.dart`:
 TLS with client certificate, FQDN Contact, OPTIONS, inbound from a source
-subnet without a digest challenge, no REFER in `Allow`). 6 and 8 make it
-reliable. Next: a real tenant and certificate.
+subnet without a digest challenge, no REFER in `Allow`, an outbound call
+with `user=phone` whose 183 SDP reaches the phone before the 200). 8
+(SDP trimming) and handling Teams' own REFER remain. Next: pairing with a
+real tenant.
 
 ## Configuration
 

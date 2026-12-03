@@ -594,6 +594,40 @@ void main() {
       );
     });
 
+    test('converts an early answer (183) and the 200 alike', () async {
+      security[false] = MediaSecurity.rtp;
+      final aliceKey = SrtpKeyMaterial.random();
+      final toBob = await offer(sdp('alice', alice.port, key: aliceKey));
+      final early = await answer(sdp('bob', bob.port));
+      final ok = await answer(sdp('bob', bob.port));
+
+      for (final toAlice in [early, ok]) {
+        expect(toAlice, contains('RTP/SAVP 0'));
+        expect(engineKey(toAlice), engineKey(early));
+      }
+
+      final atAlice = alice.next();
+      bob.send(rtp(3, [8]), _audioPort(toBob));
+      expect(
+        SrtpContext(suite, engineKey(ok)).unprotectRtp((await atAlice).data),
+        rtp(3, [8]),
+      );
+    });
+
+    test('an SRTP callee answering twice keeps one key', () async {
+      security[false] = MediaSecurity.srtp;
+      final bobKey = SrtpKeyMaterial.random();
+      final toBob = await offer(sdp('alice', alice.port));
+      for (var i = 0; i < 2; i++) {
+        final toAlice = await answer(sdp('bob', bob.port, key: bobKey));
+        expect(toAlice, isNot(contains('a=crypto')));
+      }
+      final atAlice = alice.next();
+      bob.send(SrtpContext(suite, bobKey).protectRtp(rtp(9, [1])),
+          _audioPort(toBob));
+      expect((await atAlice).data, rtp(9, [1]));
+    });
+
     test('keeps its keys through a re-INVITE', () async {
       security[false] = MediaSecurity.srtp;
       final bobKey = SrtpKeyMaterial.random();

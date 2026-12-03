@@ -10,6 +10,7 @@ import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_auth/sip_auth.dart';
 import 'package:sip_core/sip_core.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 import 'package:sip_transport/sip_transport.dart';
@@ -106,13 +107,18 @@ void main() {
 
   setUp(() async {
     teams = await _FakeTeams.bind();
-    phone = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    phone = await RawDatagramSocket.bind(InternetAddress('127.0.0.2'), 0);
     final store = InMemoryPabxStore();
     await store.extensions.put(
       Extension(
         number: ExtensionNumber('100'),
         sipUser: SipUser('alice'),
-        ha1: '0' * 32,
+        ha1: computeHa1(
+          algorithm: DigestAlgorithm.md5,
+          username: 'alice',
+          realm: _domain,
+          password: 'pw',
+        ),
       ),
     );
     await store.inboundRoutes.put(
@@ -128,7 +134,8 @@ void main() {
         'host': 'localhost',
         'failoverHosts': <String>[],
         'port': teams.port,
-        'sourceSubnets': ['127.0.0.0/8'],
+        // Teams connects from 127.0.0.1; the phone lives on 127.0.0.2.
+        'sourceSubnets': ['127.0.0.1/32'],
         'contactHost': _fqdn,
       }),
     );
@@ -158,7 +165,11 @@ void main() {
     );
     pbx = PabxSipStack(
       config: config,
-      dialplanConfig: DialplanConfig(),
+      dialplanConfig: DialplanConfig(
+        outboundRules: [
+          OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('teams')),
+        ],
+      ),
       store: store,
       transport: transport,
       // Keeps the name, so TLS checks the certificate against it.
@@ -211,13 +222,13 @@ void main() {
     await pbx.locations.upsert(
       Binding(
         aor: 'sip:alice@$_domain',
-        contactUriKey: 'sip:alice@127.0.0.1:${phone.port}',
-        contact: NameAddr.parse('<sip:alice@127.0.0.1:${phone.port}>'),
+        contactUriKey: 'sip:alice@127.0.0.2:${phone.port}',
+        contact: NameAddr.parse('<sip:alice@127.0.0.2:${phone.port}>'),
         callId: 'reg-1',
         cseq: 1,
         expiresAt: DateTime.now().add(const Duration(minutes: 5)),
         source: Endpoint(
-          address: InternetAddress.loopbackIPv4,
+          address: InternetAddress('127.0.0.2'),
           port: phone.port,
           protocol: TransportProtocol.udp,
         ),
@@ -232,7 +243,7 @@ void main() {
         req,
         200,
         'OK',
-        extra: 'Contact: <sip:alice@127.0.0.1:${phone.port}>\r\n'
+        extra: 'Contact: <sip:alice@127.0.0.2:${phone.port}>\r\n'
             'Content-Type: application/sdp\r\n',
         body: _offer,
       ).replaceFirst('to: $to', 'to: $to;tag=phone');
@@ -291,5 +302,99 @@ void main() {
     expect(allow, contains('INVITE'));
     expect(allow, isNot(contains('REFER')));
     expect('$rx', isNot(contains('407')), reason: 'Teams is trusted');
+  });
+
+  test('calls Teams over TLS; its 183 early media reaches the phone', () async {
+    SipRequest? toTeams;
+    teams.messages.listen((m) {
+      final (socket, msg) = m;
+      if (msg is! SipRequest) return;
+      switch (msg.method) {
+        case 'OPTIONS':
+          socket.write(_reply(msg, 200, 'OK'));
+        case 'INVITE':
+          toTeams = msg;
+          final to = msg.firstHeader('to')!.value();
+          String withTag(String r) =>
+              r.replaceFirst('to: $to', 'to: $to;tag=teams');
+          const contact = 'Contact: <sip:sip.pstnhub.microsoft.com;'
+              'transport=tls>\r\nContent-Type: application/sdp\r\n';
+          final early = _offer.replaceAll('50000', '50002');
+          socket.write(withTag(_reply(msg, 183, 'Session Progress',
+              extra: contact, body: early)));
+          Future<void>.delayed(const Duration(milliseconds: 300), () {
+            socket.write(
+                withTag(_reply(msg, 200, 'OK', extra: contact, body: early)));
+          });
+      }
+    });
+    await pbx.start();
+
+    final responses = StreamController<SipResponse>.broadcast();
+    phone.listen((e) {
+      final dg = e == RawSocketEvent.read ? phone.receive() : null;
+      if (dg == null) return;
+      final msg = const SipParser().parse(dg.data);
+      if (msg is SipResponse) responses.add(msg);
+    });
+    final pbxUdp = transport.localEndpoint.port;
+    String invite(int cseq, {String auth = ''}) =>
+        'INVITE sip:+15550100@$_domain SIP/2.0\r\n'
+        'Via: SIP/2.0/UDP 127.0.0.2:${phone.port};branch=z9hG4bK-out-$cseq\r\n'
+        'Max-Forwards: 70\r\n'
+        'From: <sip:alice@$_domain>;tag=alice\r\n'
+        'To: <sip:+15550100@$_domain>\r\n'
+        'Call-ID: out-1\r\n'
+        'CSeq: $cseq INVITE\r\n'
+        'Contact: <sip:alice@127.0.0.2:${phone.port}>\r\n'
+        '$auth'
+        'Content-Type: application/sdp\r\n'
+        'Content-Length: ${utf8.encode(_offer).length}\r\n\r\n$_offer';
+    void send(String wire) =>
+        phone.send(utf8.encode(wire), InternetAddress.loopbackIPv4, pbxUdp);
+
+    final challenged = responses.stream.firstWhere((r) => r.statusCode == 407);
+    send(invite(1));
+    final challenge = AuthHeader.parse(
+      (await challenged.timeout(const Duration(seconds: 5)))
+          .firstHeader('proxy-authenticate')!
+          .value(),
+    );
+    final credentials = DigestResponder().answer(
+      challenge: challenge,
+      method: 'INVITE',
+      digestUri: 'sip:+15550100@$_domain',
+      username: 'alice',
+      password: 'pw',
+    );
+    final got = <SipResponse>[];
+    final answered = responses.stream
+        .where((r) => r.parseCSeq().sequence == 2)
+        .map((r) => got..add(r))
+        .firstWhere((_) => got.last.statusCode == 200);
+    send(invite(2, auth: 'Proxy-Authorization: $credentials\r\n'));
+    await answered.timeout(const Duration(seconds: 10));
+
+    final atTeams = (await teams.messages
+            .map((m) => m.$2)
+            .firstWhere((m) => m is SipRequest && m.method == 'ACK')
+            .timeout(const Duration(seconds: 5)))
+        .callId;
+    expect(atTeams, isNotNull, reason: 'the PBX ACKed Teams\' 200');
+    final early = got.firstWhere((r) => r.statusCode == 183);
+    expect(utf8.decode(early.bodyBytes()), contains('m=audio 50002'),
+        reason: 'early media SDP relayed (direct media)');
+    expect(got.map((r) => r.statusCode), containsAllInOrder([183, 200]));
+    expect(teams.clientCertificates, isNotEmpty);
+
+    final req = toTeams!;
+    expect(
+        req.requestUri,
+        'sip:+15550100@localhost:${teams.port};'
+        'transport=tls;user=phone');
+    expect(req.parseContacts().single.toString(),
+        '<sip:pbx@$_fqdn:$tlsPort;transport=tls>');
+    expect(req.parseFrom().uri.host, _fqdn);
+    expect(req.firstHeader('allow')!.value(), isNot(contains('REFER')));
   });
 }

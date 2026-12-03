@@ -116,9 +116,10 @@ What that needs:
 
 1. **A Direct Routing SBC.** Teams only talks to an SBC that meets its
    requirements:
-   - SIP over TLS on a public FQDN, and a certificate from a CA in
-     Microsoft's trusted list. Let's Encrypt may not be accepted; check
-     Microsoft's current list.
+   - SIP over TLS on a public FQDN, and a certificate from a CA in the
+     Microsoft Trusted Root Program. The Let's Encrypt certificate this
+     guide sets up qualifies (not in GCC High / DoD, which want
+     DigiCert).
    - Answering Teams' OPTIONS, and Teams-specific headers.
    - SRTP media.
    - Usually media bypass with ICE-lite.

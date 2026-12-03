@@ -346,7 +346,9 @@ final class InProcessMediaEngine implements RtpengineTransport {
       }
       return null;
     }
-    final toOfferer = call.pendingSrtp.remove(i);
+    // Kept until the next offer: an early answer (183) and the 200 are
+    // converted alike.
+    final toOfferer = call.pendingSrtp[i];
     if (toOfferer != null) {
       // The offerer is secure; the answerer plain.
       _plain(mine);
@@ -570,7 +572,7 @@ final class _Call {
   /// codecs it may use (its preference order), its telephone-event PT.
   (_Party, List<AudioCodec>, int?)? pendingOffer;
 
-  /// Streams whose offer the engine converted, until answered: the
+  /// Streams whose offer the engine converted, until the next offer: the
   /// `a=crypto` to answer a secure offerer with, `null` when the answerer
   /// is the secure side.
   final Map<int, String?> pendingSrtp = {};
