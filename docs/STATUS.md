@@ -103,11 +103,12 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
 
 ## Known gaps
 
-- **Teams Direct Routing:** in progress, see
-  [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md). SRTP conversion is
-  done; the Teams trunk (FQDN Contact, OPTIONS keepalive and failover,
-  TLS client certificate, source subnets) is next. The numbering plan
-  is not decided yet.
+- **Teams Direct Routing:** the Teams trunk (`type: teams`: source
+  subnets, FQDN Contact, TLS client certificate, OPTIONS pings and
+  failover, no REFER) and SRTP conversion are done and tested against a
+  simulated Teams proxy; not yet against a real tenant. 183 early media
+  and handling Teams' REFER are open. See
+  [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md).
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
 - **Hardware phones:** only flutter_sip_ua has been tested. Hold

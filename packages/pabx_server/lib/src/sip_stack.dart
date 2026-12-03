@@ -19,9 +19,16 @@ import 'transports.dart';
 ///
 /// ```text
 /// transport ─ SipTransportDemux ─┬─ registrar lane → RegistrarRunner
+///                                ├─ presence lane ─→ BlfServer
+///                                ├─ keepalive lane → TrunkMonitor (OPTIONS)
 ///                                └─ calls lane ────→ B2bua (A and B legs)
 ///                                                     └ CallRouter.route
 /// ```
+///
+/// Toward trunks with [Trunk.fqdnContact] (Microsoft Teams Direct
+/// Routing) the PBX's Contact is `<sip:pbx@host:tlsPort;transport=tls>`
+/// on calls and pings; trunks without [Trunk.allowRefer] see no REFER in
+/// `Allow`.
 ///
 /// The caller owns [transport]: start it before [start] and close it
 /// after [stop].
@@ -54,7 +61,10 @@ final class PabxSipStack {
     );
     _demux = SipTransportDemux<PabxLane>(
       inner: transport,
-      router: pabxLaneRouter(isSubscription: (id) => blf.ownsCallId(id)),
+      router: pabxLaneRouter(
+        isSubscription: (id) => blf.ownsCallId(id),
+        isKeepalive: (id) => trunks.ownsCallId(id),
+      ),
       onError: onError,
     );
     registrar = RegistrarRunner(
@@ -76,10 +86,26 @@ final class PabxSipStack {
       events: this.events,
       resolveHost: resolveHost,
       transports: listenerProtocols(config),
+      hostUp: (trunk, host) => trunks.isUp(trunk, host),
     );
     final ep = transport.localEndpoint;
     final contact = NameAddr.parse(
       '<sip:pbx@${contactHost ?? ep.address.address}:${ep.port}>',
+    );
+    _tlsPort = config.listeners
+            .where((l) => l.transport == SipTransportKind.tls)
+            .firstOrNull
+            ?.port ??
+        5061;
+    trunks = TrunkMonitor(
+      transport: _demux.lane(PabxLane.keepalive),
+      store: store,
+      domain: config.domain,
+      contactFor: (peer) => trunkContact(peer) ?? contact,
+      resolveHost: resolveHost,
+      scheduler: scheduler,
+      onResolved: router.trunkResolved,
+      onError: onError,
     );
     blf = BlfServer(
       transport: _demux.lane(PabxLane.presence),
@@ -101,6 +127,10 @@ final class PabxSipStack {
       routeInvite: router.route,
       onRefer: router.onRefer,
       onJoin: router.onJoin,
+      contactFor: (peer) => trunkContact(peer) ?? contact,
+      allowFor: (peer) => router.trunkAt(peer.address)?.allowRefer == false
+          ? _allowWithoutRefer
+          : B2bua.defaultAllow,
       scheduler: scheduler,
       ringTimeout: config.ringTimeout,
       bodyRewriter: bodyRewriter,
@@ -122,16 +152,39 @@ final class PabxSipStack {
 
   /// Busy lamp fields (SUBSCRIBE `Event: dialog`).
   late final BlfServer blf;
+
+  /// OPTIONS pings to trunk hosts; [TrunkMonitor.changes] reports hosts
+  /// going up and down.
+  late final TrunkMonitor trunks;
+  late final int _tlsPort;
+
+  static final _allowWithoutRefer =
+      B2bua.defaultAllow.split(', ').where((m) => m != 'REFER').join(', ');
+
+  /// The Contact for [peer] when it is a trunk host that wants the PBX's
+  /// host name ([Trunk.fqdnContact]) over TLS; `null` otherwise.
+  NameAddr? trunkContact(Endpoint peer) {
+    if (peer.protocol != TransportProtocol.tls) return null;
+    final trunk = router.trunkAt(peer.address);
+    if (trunk == null || !trunk.fqdnContact) return null;
+    return NameAddr.parse(
+      '<sip:pbx@${trunk.contactHost ?? config.domain}:$_tlsPort;'
+      'transport=tls>',
+    );
+  }
+
   late final SipTransportDemux<PabxLane> _demux;
 
   Future<void> start() async {
     _callEventsSub = b2bua.callEvents.listen(_onCallEvent);
     _startedSub =
         events.on<CallStarted>().listen((e) => _started.add(e.callId));
+    await router.refreshTrunks();
     await registrar.start();
     await blf.start();
     await b2bua.start();
     _demux.start();
+    await trunks.start();
   }
 
   Future<void> stop() async {
@@ -139,6 +192,7 @@ final class PabxSipStack {
       t.cancel();
     }
     _parkTimers.clear();
+    await trunks.stop();
     await b2bua.stop();
     await blf.stop();
     await registrar.stop();

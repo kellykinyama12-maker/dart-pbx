@@ -103,6 +103,7 @@ final class CallRouter {
     DateTime Function()? clock,
     this.transports = const {TransportProtocol.udp},
     ExtensionActivity? activity,
+    this.hostUp,
   })  : activity = activity ?? ExtensionActivity(),
         _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
@@ -124,6 +125,41 @@ final class CallRouter {
 
   /// Who is in a call; the router records every routed call here.
   final ExtensionActivity activity;
+
+  /// Whether a trunk host answers its OPTIONS pings (`TrunkMonitor`);
+  /// hosts that don't are tried last. `null`: all are tried in order.
+  final bool Function(Trunk trunk, String host)? hostUp;
+
+  /// Trunks as last loaded ([refreshTrunks]), for synchronous lookups.
+  List<Trunk> _trunks = const [];
+
+  /// Addresses trunk hosts resolved to.
+  final Map<InternetAddress, Trunk> _trunkAddresses = {};
+
+  /// Reloads the trunks [trunkAt] knows; done on every call too.
+  Future<void> refreshTrunks() async {
+    _trunks = await store.trunks.all();
+    _trunkAddresses.removeWhere(
+      (_, t) => !_trunks.any((n) => n.id == t.id),
+    );
+  }
+
+  /// The enabled trunk [address] belongs to (its host's address, or one
+  /// of its source subnets); `null` for anything else. Synchronous, for
+  /// per-peer Contact and Allow headers.
+  Trunk? trunkAt(InternetAddress address) {
+    final resolved = _trunkAddresses[address];
+    if (resolved != null && resolved.enabled) return resolved;
+    for (final t in _trunks) {
+      if (!t.enabled) continue;
+      if (t.host == address.address || t.isSource(address)) return t;
+    }
+    return null;
+  }
+
+  /// Remembers that [trunk]'s host resolved to [address].
+  void trunkResolved(Trunk trunk, InternetAddress address) =>
+      _trunkAddresses[address] = trunk;
 
   /// Longest chain of `always` forwards followed.
   static const maxForwardHops = 5;
@@ -410,10 +446,13 @@ final class CallRouter {
     SipRequest req,
     NameAddr from,
   ) async {
-    final trunks = await store.trunks.byHost(inbound.source.address.address);
+    final source = inbound.source.address;
+    final trunks = await store.trunks.byHost(source.address);
     for (final trunk in trunks) {
       if (trunk.enabled) return _Identified(FromTrunk(trunk));
     }
+    await refreshTrunks();
+    if (trunkAt(source) case final trunk?) return _Identified(FromTrunk(trunk));
 
     final verdict = await authenticator.verifyRequest(
       req,
@@ -573,8 +612,11 @@ final class CallRouter {
         final devices = await _devices(extension, caller, targets);
         return devices.isEmpty ? null : devices;
       case ToTrunk():
-        final route = await _toTrunk(decision, dialler);
-        return route is B2buaRoute ? [route] : null;
+        return switch (await _toTrunk(decision, dialler)) {
+          final B2buaRoute route => [route],
+          B2buaHunt(:final stages) => stages.first.targets,
+          _ => null,
+        };
       case ToRingGroup(:final group):
         if (!visited.add(group.number)) return null;
         final members = await _groupMembers(group, dialler, null);
@@ -712,6 +754,12 @@ final class CallRouter {
   /// extension's [Extension.callerId], else the trunk's; with [privacy]
   /// `From` is anonymous and `Privacy: id` asks the carrier to withhold
   /// the asserted number (never for emergency calls).
+  ///
+  /// A trunk with [Trunk.failoverHosts] gets a [B2buaHunt] over its
+  /// hosts (those [hostUp] reports down last) that moves on when a host
+  /// fails (5xx, timeout, unreachable) but not on busy, no answer or
+  /// 6xx. [Trunk.fqdnContact] puts the PBX's host name in `From`;
+  /// [Trunk.userPhone] adds `user=phone` to `+` numbers.
   Future<B2buaRouteResult> _toTrunk(
     ToTrunk decision,
     CallOrigin origin, {
@@ -726,8 +774,6 @@ final class CallRouter {
     if (!transports.contains(protocol)) {
       return const B2buaReject(503, 'Service Unavailable');
     }
-    final address = await _resolve(trunk.host);
-    if (address == null) return const B2buaReject(503, 'Service Unavailable');
     final dial = decision.dialString;
     final fromUser = switch (origin) {
       FromExtension(:final extension) =>
@@ -735,26 +781,61 @@ final class CallRouter {
             extension.number.value,
       FromTrunk() => decision.callerId?.value ?? 'anonymous',
     };
-    final fromDomain = trunk.fromDomain ?? trunk.host;
+    final fromDomain = trunk.fromDomain ??
+        (trunk.fqdnContact ? trunk.contactHost ?? config.domain : trunk.host);
+    String phone(String user) =>
+        trunk.userPhone && user.startsWith('+') ? ';user=phone' : '';
     final withhold = privacy && !decision.emergency;
-    final asserted = '<sip:$fromUser@$fromDomain>';
-    return B2buaRoute(
-      destination: Endpoint(
-        address: address,
-        port: trunk.port,
-        protocol: protocol,
-      ),
-      requestUri: SipUri.parse(
-        'sip:$dial@${trunk.host}:${trunk.port}'
-        '${protocol == TransportProtocol.udp ? '' : ';transport=${protocol.token.toLowerCase()}'}',
-      ),
-      to: NameAddr.parse('<sip:$dial@${trunk.host}>'),
-      from: withhold
-          ? NameAddr.parse('<sip:anonymous@anonymous.invalid>')
-          : NameAddr.parse(asserted),
-      headers: [
-        MapEntry('P-Asserted-Identity', asserted),
-        if (withhold) const MapEntry('Privacy', 'id'),
+    final asserted = '<sip:$fromUser@$fromDomain${phone(fromUser)}>';
+    final transportParam = protocol == TransportProtocol.udp
+        ? ''
+        : ';transport=${protocol.token.toLowerCase()}';
+
+    final hosts = [...trunk.hosts];
+    final up = hostUp;
+    if (up != null) {
+      // Stable: up hosts first, each group in configured order.
+      final live = hosts.where((h) => up(trunk, h)).toList();
+      hosts
+        ..removeWhere(live.contains)
+        ..insertAll(0, live);
+    }
+    final routes = <B2buaRoute>[];
+    for (final host in hosts) {
+      final address = await _resolve(host);
+      if (address == null) continue;
+      trunkResolved(trunk, address);
+      routes.add(
+        B2buaRoute(
+          destination: Endpoint(
+            address: address,
+            port: trunk.port,
+            protocol: protocol,
+          ),
+          requestUri: SipUri.parse(
+            'sip:$dial@$host:${trunk.port}$transportParam${phone(dial)}',
+          ),
+          to: NameAddr.parse('<sip:$dial@$host${phone(dial)}>'),
+          from: withhold
+              ? NameAddr.parse('<sip:anonymous@anonymous.invalid>')
+              : NameAddr.parse(asserted),
+          headers: [
+            MapEntry('P-Asserted-Identity', asserted),
+            if (withhold) const MapEntry('Privacy', 'id'),
+          ],
+        ),
+      );
+    }
+    if (routes.isEmpty) return const B2buaReject(503, 'Service Unavailable');
+    if (routes.length == 1) return routes.single;
+    return B2buaHunt(
+      stages: [
+        for (final r in routes)
+          B2buaHuntStage(
+            targets: [r],
+            ringTimeout: r.ringTimeout,
+            when: const {B2buaHuntOutcome.failure},
+          ),
       ],
     );
   }

@@ -1,0 +1,295 @@
+@Tags(['loopback'])
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_dialplan/pabx_dialplan.dart';
+import 'package:pabx_server/pabx_server.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_core/sip_core.dart';
+import 'package:sip_registrar/sip_registrar.dart';
+import 'package:sip_transport/sip_transport.dart';
+import 'package:test/test.dart';
+
+const _domain = 'pbx.test';
+const _fqdn = 'sbc.example.com';
+const _fixtures = 'test/fixtures';
+const _offer = 'v=0\r\no=teams 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+    'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+    'm=audio 50000 RTP/SAVP 0\r\na=rtpmap:0 PCMU/8000\r\n'
+    'a=crypto:1 AES_CM_128_HMAC_SHA1_80 '
+    'inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz|2^31\r\n';
+
+/// Microsoft Teams' SIP proxy, simulated: a TLS server that asks for the
+/// SBC's certificate and records what arrives on each connection.
+final class _FakeTeams {
+  _FakeTeams._(this._server) {
+    _server.listen(_accept);
+  }
+
+  static Future<_FakeTeams> bind() async => _FakeTeams._(
+        await SecureServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+          SecurityContext()
+            ..useCertificateChain('$_fixtures/server_cert.pem')
+            ..usePrivateKey('$_fixtures/server_key.pem')
+            ..setTrustedCertificates('$_fixtures/server_cert.pem'),
+          requestClientCertificate: true,
+        ),
+      );
+
+  final SecureServerSocket _server;
+  final _rx = StreamController<(SecureSocket, SipMessage)>.broadcast();
+  final clientCertificates = <X509Certificate?>[];
+
+  int get port => _server.port;
+  Stream<(SecureSocket, SipMessage)> get messages => _rx.stream;
+
+  void _accept(SecureSocket socket) {
+    clientCertificates.add(socket.peerCertificate);
+    var buffer = <int>[];
+    socket.listen((data) {
+      buffer = [...buffer, ...data];
+      while (true) {
+        final text = latin1.decode(buffer);
+        final end = text.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        final length = int.parse(
+          RegExp(r'content-length:\s*(\d+)', caseSensitive: false)
+                  .firstMatch(text.substring(0, end))
+                  ?.group(1) ??
+              '0',
+        );
+        final total = end + 4 + length;
+        if (buffer.length < total) return;
+        final msg = const SipParser().parse(
+          Uint8List.fromList(buffer.sublist(0, total)),
+        );
+        buffer = buffer.sublist(total);
+        _rx.add((socket, msg));
+      }
+    });
+  }
+
+  Future<void> close() async {
+    await _server.close();
+    await _rx.close();
+  }
+}
+
+/// A response to [req] with [extra] header lines.
+String _reply(SipRequest req, int code, String reason,
+    {String extra = '', String body = ''}) {
+  final wire = StringBuffer('SIP/2.0 $code $reason\r\n');
+  for (final h in ['via', 'from', 'to', 'call-id', 'cseq']) {
+    for (final v in req.headersOf(h)) {
+      wire.write('$h: ${v.value()}\r\n');
+    }
+  }
+  wire
+    ..write(extra)
+    ..write('Content-Length: ${utf8.encode(body).length}\r\n\r\n$body');
+  return '$wire';
+}
+
+void main() {
+  late _FakeTeams teams;
+  late MultiSipTransport transport;
+  late PabxSipStack pbx;
+  late RawDatagramSocket phone;
+  late int tlsPort;
+
+  setUp(() async {
+    teams = await _FakeTeams.bind();
+    phone = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final store = InMemoryPabxStore();
+    await store.extensions.put(
+      Extension(
+        number: ExtensionNumber('100'),
+        sipUser: SipUser('alice'),
+        ha1: '0' * 32,
+      ),
+    );
+    await store.inboundRoutes.put(
+      InboundRoute(
+        number: E164Number('+260211000100'),
+        target: ExtensionNumber('100'),
+      ),
+    );
+    await store.trunks.put(
+      Trunk.fromJson({
+        'id': 'teams',
+        'type': 'teams',
+        'host': 'localhost',
+        'failoverHosts': <String>[],
+        'port': teams.port,
+        'sourceSubnets': ['127.0.0.0/8'],
+        'contactHost': _fqdn,
+      }),
+    );
+    final udp = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final udpPort = udp.port;
+    udp.close();
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    tlsPort = probe.port;
+    await probe.close();
+    final config = PabxConfig(
+      domain: _domain,
+      bindAddress: '127.0.0.1',
+      listeners: [
+        SipListener(transport: SipTransportKind.udp, port: udpPort),
+        SipListener(
+          transport: SipTransportKind.tls,
+          port: tlsPort,
+          certificate: 'server_cert.pem',
+          privateKey: 'server_key.pem',
+        ),
+      ],
+    );
+    transport = await openSipTransports(
+      config,
+      baseDir: _fixtures,
+      trustedCertificates: ['server_cert.pem'],
+    );
+    pbx = PabxSipStack(
+      config: config,
+      dialplanConfig: DialplanConfig(),
+      store: store,
+      transport: transport,
+      // Keeps the name, so TLS checks the certificate against it.
+      resolveHost: (host) async => host == 'localhost'
+          ? (await InternetAddress.lookup(
+              'localhost',
+              type: InternetAddressType.IPv4,
+            ))
+              .first
+          : InternetAddress.tryParse(host),
+    );
+  });
+
+  tearDown(() async {
+    await pbx.stop();
+    await transport.close();
+    await teams.close();
+    phone.close();
+  });
+
+  test('pings Teams over TLS with its certificate and FQDN Contact', () async {
+    final options = teams.messages
+        .firstWhere((m) => m.$2 is SipRequest)
+        .timeout(const Duration(seconds: 10));
+    await pbx.start();
+
+    final (socket, msg) = await options;
+    final req = msg as SipRequest;
+    expect(req.method, 'OPTIONS');
+    expect(teams.clientCertificates.single?.subject, contains('localhost'),
+        reason: 'the SBC presents its certificate');
+    expect(req.parseContacts().single.toString(),
+        '<sip:pbx@$_fqdn:$tlsPort;transport=tls>');
+    expect(req.parseFrom().uri.host, _fqdn);
+    socket.write(_reply(req, 200, 'OK'));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final trunk = (await pbx.store.trunks.byId(TrunkId('teams')))!;
+    expect(pbx.trunks.isUp(trunk, 'localhost'), isTrue);
+  });
+
+  test('takes calls from Teams and answers with the FQDN, without REFER',
+      () async {
+    await pbx.start();
+    final phoneRx = StreamController<SipMessage>.broadcast();
+    phone.listen((e) {
+      final dg = e == RawSocketEvent.read ? phone.receive() : null;
+      if (dg != null) phoneRx.add(const SipParser().parse(dg.data));
+    });
+    final udp = transport.localEndpoint;
+    await pbx.locations.upsert(
+      Binding(
+        aor: 'sip:alice@$_domain',
+        contactUriKey: 'sip:alice@127.0.0.1:${phone.port}',
+        contact: NameAddr.parse('<sip:alice@127.0.0.1:${phone.port}>'),
+        callId: 'reg-1',
+        cseq: 1,
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+        source: Endpoint(
+          address: InternetAddress.loopbackIPv4,
+          port: phone.port,
+          protocol: TransportProtocol.udp,
+        ),
+      ),
+    );
+    // The phone answers whatever rings it.
+    phoneRx.stream.where((m) => m is SipRequest).listen((m) {
+      final req = m as SipRequest;
+      if (req.method != 'INVITE') return;
+      final to = req.firstHeader('to')!.value();
+      final answer = _reply(
+        req,
+        200,
+        'OK',
+        extra: 'Contact: <sip:alice@127.0.0.1:${phone.port}>\r\n'
+            'Content-Type: application/sdp\r\n',
+        body: _offer,
+      ).replaceFirst('to: $to', 'to: $to;tag=phone');
+      phone.send(utf8.encode(answer), InternetAddress.loopbackIPv4, udp.port);
+    });
+
+    final socket = await SecureSocket.connect(
+      'localhost',
+      tlsPort,
+      context: SecurityContext()
+        ..setTrustedCertificates('$_fixtures/server_cert.pem'),
+    );
+    addTearDown(socket.close);
+    final rx = StringBuffer();
+    final ok = Completer<SipResponse>();
+    socket.listen((data) {
+      rx.write(utf8.decode(data));
+      final text = '$rx';
+      final at = text.indexOf('SIP/2.0 200');
+      final end = at < 0 ? -1 : text.indexOf('\r\n\r\n', at);
+      if (end < 0 || ok.isCompleted) return;
+      final length = int.parse(
+        RegExp(r'content-length:\s*(\d+)', caseSensitive: false)
+                .firstMatch(text.substring(at, end))
+                ?.group(1) ??
+            '0',
+      );
+      if (text.length < end + 4 + length) return;
+      ok.complete(
+        const SipParser().parse(
+          Uint8List.fromList(
+            utf8.encode(text.substring(at, end + 4 + length)),
+          ),
+        ) as SipResponse,
+      );
+    });
+    final local = socket.port;
+    socket.write(
+      'INVITE sip:+260211000100@$_fqdn:$tlsPort;user=phone;transport=tls '
+      'SIP/2.0\r\n'
+      'Via: SIP/2.0/TLS 127.0.0.1:$local;branch=z9hG4bK-teams-1\r\n'
+      'Max-Forwards: 70\r\n'
+      'From: <sip:+15550100@sip.pstnhub.microsoft.com;user=phone>;tag=ms\r\n'
+      'To: <sip:+260211000100@$_fqdn;user=phone>\r\n'
+      'Call-ID: teams-call-1\r\n'
+      'CSeq: 1 INVITE\r\n'
+      'Contact: <sip:sip.pstnhub.microsoft.com:$local;transport=tls>\r\n'
+      'Content-Type: application/sdp\r\n'
+      'Content-Length: ${utf8.encode(_offer).length}\r\n\r\n$_offer',
+    );
+
+    final answer = await ok.future.timeout(const Duration(seconds: 10));
+    expect(answer.parseContacts().single.uri.host, _fqdn);
+    expect(answer.parseContacts().single.uri.transport, 'tls');
+    final allow = answer.firstHeader('allow')!.value();
+    expect(allow, contains('INVITE'));
+    expect(allow, isNot(contains('REFER')));
+    expect('$rx', isNot(contains('407')), reason: 'Teams is trusted');
+  });
+}

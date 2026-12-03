@@ -9,14 +9,21 @@ import 'package:sip_transport/sip_transport.dart';
 ///
 /// Relative certificate and key paths resolve against [baseDir]. Already
 /// opened listeners are closed again if a later one fails.
+///
+/// Outbound TLS connections (to trunks such as Microsoft Teams Direct
+/// Routing, which requires it) present the TLS listener's certificate
+/// and verify the peer against the platform's trusted roots, plus
+/// [trustedCertificates] (PEM files, e.g. a test CA).
 Future<MultiSipTransport> openSipTransports(
   PabxConfig config, {
   String? advertisedHost,
   String baseDir = '.',
+  List<String> trustedCertificates = const [],
 }) async {
   final bind = InternetAddress(config.bindAddress);
   final transports = [
-    for (final l in config.listeners) _transport(l, bind, baseDir),
+    for (final l in config.listeners)
+      _transport(l, bind, baseDir, trustedCertificates),
   ];
   final multi = MultiSipTransport(transports, advertisedHost: advertisedHost);
   try {
@@ -41,7 +48,12 @@ TransportProtocol protocolOf(SipTransportKind kind) => switch (kind) {
       SipTransportKind.wss => TransportProtocol.wss,
     };
 
-SipTransport _transport(SipListener l, InternetAddress bind, String baseDir) {
+SipTransport _transport(
+  SipListener l,
+  InternetAddress bind,
+  String baseDir,
+  List<String> trusted,
+) {
   switch (l.transport) {
     case SipTransportKind.udp:
       return UdpSipTransport(bindAddress: bind, bindPort: l.port);
@@ -54,6 +66,7 @@ SipTransport _transport(SipListener l, InternetAddress bind, String baseDir) {
         bindAddress: bind,
         bindPort: l.port,
         serverContext: _context(l, baseDir),
+        clientContext: _context(l, baseDir, client: true, trusted: trusted),
       );
     case SipTransportKind.wss:
       return WssSipTransport(
@@ -64,10 +77,21 @@ SipTransport _transport(SipListener l, InternetAddress bind, String baseDir) {
   }
 }
 
-SecurityContext _context(SipListener l, String baseDir) {
+/// [l]'s certificate and key; as a [client] context it also trusts the
+/// platform roots and [trusted].
+SecurityContext _context(
+  SipListener l,
+  String baseDir, {
+  bool client = false,
+  List<String> trusted = const [],
+}) {
   String path(String file) =>
       p.isAbsolute(file) ? file : p.normalize(p.join(baseDir, file));
-  return SecurityContext()
+  final context = SecurityContext(withTrustedRoots: client)
     ..useCertificateChain(path(l.certificate!))
     ..usePrivateKey(path(l.privateKey!));
+  for (final pem in trusted) {
+    context.setTrustedCertificates(path(pem));
+  }
+  return context;
 }

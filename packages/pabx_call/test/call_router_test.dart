@@ -73,6 +73,8 @@ void main() {
   late List<PabxEvent> events;
   late CallRouter router;
   late MediaMode media;
+  final dns = <String, String>{};
+  bool Function(Trunk trunk, String host)? hostUp;
   final responder = DigestResponder();
 
   void buildRouter([
@@ -98,6 +100,7 @@ void main() {
             ),
             OutboundRule(
                 pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
+            OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('secure')),
           ],
           ringGroups: [
             RingGroup(
@@ -135,7 +138,10 @@ void main() {
       transports: transports,
       resolveHost: (host) async => host == 'tls.carrier.example'
           ? InternetAddress('198.51.100.9')
-          : InternetAddress.tryParse(host),
+          : dns[host] != null
+              ? InternetAddress(dns[host]!)
+              : InternetAddress.tryParse(host),
+      hostUp: hostUp,
     );
   }
 
@@ -199,6 +205,8 @@ void main() {
     events = [];
     bus.events.listen(events.add);
     media = MediaMode.direct;
+    dns.clear();
+    hostUp = null;
     buildRouter();
   });
 
@@ -874,6 +882,86 @@ void main() {
         (await callerSeen(['Privacy: id'], '0977000001')).uri.toString(),
         'sip:anonymous@anonymous.invalid',
       );
+    });
+
+    group('Microsoft Teams Direct Routing trunk', () {
+      setUp(() async {
+        dns.addAll({
+          'sip.pstnhub.microsoft.com': '52.114.0.1',
+          'sip2.pstnhub.microsoft.com': '52.114.0.2',
+          'sip3.pstnhub.microsoft.com': '52.114.0.3',
+        });
+        await store.trunks.put(
+          Trunk.fromJson({
+            'id': 'secure',
+            'type': 'teams',
+            'contactHost': 'sbc.example.com',
+            'callerId': '+260211000000',
+          }),
+        );
+        // SRTP is required toward Teams; the engine converts.
+        media = MediaMode.inprocess;
+        buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+      });
+
+      test('calls from its source networks are the trunk', () async {
+        await bind('alice', 'sip:alice@10.0.0.10:5062');
+        final route = await router.route(
+          _invite(
+            to: '+260211000100',
+            fromUser: '+15550100',
+            fromHost: 'sip.pstnhub.microsoft.com',
+            source: _ep('52.113.20.5', 5061),
+            sdp: 'v=0\r\no=- 1 1 IN IP4 52.113.20.6\r\ns=-\r\n'
+                'c=IN IP4 52.113.20.6\r\nt=0 0\r\n'
+                'm=audio 50000 RTP/SAVP 0\r\n'
+                'a=crypto:1 AES_CM_128_HMAC_SHA1_80 '
+                'inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz|2^31\r\n',
+          ),
+        );
+
+        expect(route, isA<B2buaRoute>(), reason: 'no 407 challenge');
+        expect(
+            router.trunkAt(InternetAddress('52.121.0.9'))?.id.value, 'secure');
+        expect(router.trunkAt(InternetAddress('52.130.0.9')), isNull);
+      });
+
+      test('outbound hunts its hosts in order, user=phone, FQDN From',
+          () async {
+        final hunt = (await routeAs('+15550100'))! as B2buaHunt;
+        final routes = [for (final s in hunt.stages) s.targets.single];
+
+        expect([for (final r in routes) r.destination.address.address],
+            ['52.114.0.1', '52.114.0.2', '52.114.0.3']);
+        expect(routes.first.destination.port, 5061);
+        expect(
+          routes.first.requestUri.toString(),
+          'sip:+15550100@sip.pstnhub.microsoft.com:5061;transport=tls;user=phone',
+        );
+        expect(
+          hunt.stages.skip(1).map((s) => s.when),
+          everyElement({B2buaHuntOutcome.failure}),
+        );
+        expect(routes.first.from.toString(),
+            '<sip:+260211000000@sbc.example.com;user=phone>');
+        expect(
+            router.trunkAt(InternetAddress('52.114.0.2'))?.id.value, 'secure');
+      });
+
+      test('hosts that miss their pings are tried last', () async {
+        hostUp = (_, host) => host != 'sip.pstnhub.microsoft.com';
+        buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+
+        final hunt = (await routeAs('+15550100'))! as B2buaHunt;
+        expect(
+          [for (final s in hunt.stages) s.targets.single.requestUri.host],
+          [
+            'sip2.pstnhub.microsoft.com',
+            'sip3.pstnhub.microsoft.com',
+            'sip.pstnhub.microsoft.com',
+          ],
+        );
+      });
     });
 
     test('Trunk.normalise reads national and international forms', () {

@@ -120,6 +120,9 @@ Future<void> main(List<String> args) async {
     }
   });
   stackRef = stack;
+  stack.trunks.changes.listen(
+    (c) => _log(c.up ? 'info' : 'warn', '$c'),
+  );
   await stack.start();
   engine?.mediaTimeouts.listen((callId) {
     _log('warn',

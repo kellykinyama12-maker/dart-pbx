@@ -9,6 +9,7 @@ local and have not been pushed.
 
 | Commit | Item | Change |
 |---|---|---|
+| `e93ae05` | U-037 | `sip_uac` / `sip_uas` runners: `contactFor(peer)`; `sip_b2bua`: `contactFor` for every leg and in-dialog request, `allowFor(peer)` in B-leg INVITEs, A-leg 2xx and OPTIONS replies, `defaultAllow` (Teams Direct Routing: FQDN Contact, no REFER) |
 | `5e77fb7` | U-035 | `sip_event`: `DialogInfo` / `DialogInfoEntry` (RFC 4235 `dialog-info+xml`, parse and build, `summary`); the XML reader moved to an internal `xml_lite.dart` shared with PIDF |
 | `5bd6958` | U-034 | `sip_b2bua`: `B2buaPickup` (answer a ringing call with another INVITE), `B2buaPark` / `B2buaRetrieve`, `ringBack`, `B2buaCallParked`, `pickupCallId` / `retrieveCallId`, `parkedCallIds`; `sdpAnswerFromOffer` |
 | `e7ddf3b` | U-034 | `sip_b2bua`: `B2buaRoute.headers` for the B-leg INVITE (P-Asserted-Identity, Privacy) |

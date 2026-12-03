@@ -26,11 +26,17 @@ dependencies:
     path: ../../../dart_sip/packages/sip_media
   sip_registrar:
     path: ../../../dart_sip/packages/sip_registrar
+  sip_transaction:
+    path: ../../../dart_sip/packages/sip_transaction
   sip_transport:
     path: ../../../dart_sip/packages/sip_transport
+  sip_uac:
+    path: ../../../dart_sip/packages/sip_uac
 
 dev_dependencies:
   lints: ^5.0.0
   pabx_testkit:
     path: ../pabx_testkit
+  sip_testnet:
+    path: ../../../dart_sip/packages/sip_testnet
   test: ^1.25.0

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:pabx_core/pabx_core.dart';
 import 'package:test/test.dart';
 
@@ -207,6 +209,52 @@ void main() {
         () => Trunk.fromJson({'id': 't', 'host': 'h', 'transport': 'sctp'}),
         throwsFormatException,
       );
+    });
+
+    test('type teams fills in Direct Routing defaults', () {
+      final teams = Trunk.fromJson({
+        'id': 'teams',
+        'type': 'teams',
+        'contactHost': 'sbc.example.com',
+      });
+
+      expect(teams.hosts, TeamsDirectRouting.hosts);
+      expect((teams.port, teams.transport), (5061, TrunkTransport.tls));
+      expect(teams.srtp, SrtpPolicy.required);
+      expect(teams.isSource(InternetAddress('52.113.4.5')), isTrue);
+      expect(teams.isSource(InternetAddress('52.123.255.1')), isTrue);
+      expect(teams.isSource(InternetAddress('52.116.0.1')), isFalse);
+      expect(
+        (teams.fqdnContact, teams.userPhone, teams.allowRefer),
+        (true, true, false),
+      );
+      expect(teams.optionsInterval, const Duration(seconds: 60));
+      expect(Trunk.fromJson(teams.toJson()).toJson(), teams.toJson());
+
+      final quiet = Trunk.fromJson({
+        'id': 'teams',
+        'type': 'teams',
+        'optionsIntervalSeconds': 0,
+        'failoverHosts': <String>[],
+      });
+      expect((quiet.optionsInterval, quiet.hosts.length), (null, 1));
+      expect(
+        () => Trunk.fromJson({'id': 't', 'type': 'pbx', 'host': 'h'}),
+        throwsFormatException,
+      );
+    });
+
+    test('IpSubnet matches by prefix', () {
+      final v6 = IpSubnet.parse('2001:db8::/32');
+      expect(v6.contains(InternetAddress('2001:db8:1::5')), isTrue);
+      expect(v6.contains(InternetAddress('2001:db9::5')), isFalse);
+      expect(v6.contains(InternetAddress('52.112.0.1')), isFalse);
+      expect(
+        IpSubnet.parse('192.0.2.7').contains(InternetAddress('192.0.2.7')),
+        isTrue,
+      );
+      expect(() => IpSubnet.parse('192.0.2.0/33'), throwsFormatException);
+      expect(() => IpSubnet.parse('host/24'), throwsFormatException);
     });
   });
 

@@ -318,6 +318,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-034 | `dart_sip` | `sip_b2bua`: call pickup (`B2buaPickup`, offer-to-offer SDP answers), park / retrieve / ring-back, B-leg identity headers | P5 | ✅ `e7ddf3b`, `5bd6958` |
 | U-035 | `dart_sip` | `sip_event`: RFC 4235 `dialog-info` bodies for BLF | P5 | ✅ `5e77fb7` |
 | U-036 | `flutter_sip_ua` | BLF subscriptions (SUBSCRIBE `Event: dialog`) in the reference client | P5 | ✅ `eaa3e35` |
+| U-037 | `dart_sip` | Per-peer Contact (`contactFor` in `sip_b2bua`, `sip_uac`, `sip_uas` runners) and `Allow` (`allowFor`) for Teams Direct Routing | Teams | ✅ `e93ae05` |
 
 ---
 

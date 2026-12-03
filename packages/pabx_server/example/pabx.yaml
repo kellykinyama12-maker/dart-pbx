@@ -122,6 +122,10 @@ trunks:
     # With media: inprocess the PBX converts RTP <-> SRTP when the phone
     # and the trunk differ (Microsoft Teams Direct Routing needs required).
     # srtp: required
+  # Microsoft Teams Direct Routing: TLS to Microsoft's three SIP proxies
+  # with failover and OPTIONS pings, FQDN Contact, SRTP required, no
+  # REFER. See docs/TEAMS-DIRECT-ROUTING.md.
+  # - {id: teams, type: teams}
 
 inboundRoutes:
   - number: '+260211000100'

@@ -26,5 +26,7 @@ extensions:
   - {number: '100', sipUser: ext100, ha1: 0123456789abcdef0123456789abcdef}
 # trunks:
 #   - {id: sbc, host: sbc.example.com, port: 5061, transport: tls}
+#   # Microsoft Teams Direct Routing (see docs/TEAMS-DIRECT-ROUTING.md):
+#   - {id: teams, type: teams}
 # inboundRoutes:
 #   - {number: '+260211000100', target: '100'}
