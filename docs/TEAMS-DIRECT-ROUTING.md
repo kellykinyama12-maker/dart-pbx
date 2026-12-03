@@ -5,6 +5,9 @@ here as `sbc.example.com`), checked against Microsoft's documentation
 (Plan Direct Routing; Direct Routing SIP protocol; Direct Routing media,
 all updated 2026-09/11).
 
+**To set it up, follow [TEAMS-SETUP.md](TEAMS-SETUP.md).** This page is
+the requirements checklist and what is still missing.
+
 Status: ✅ already works · 🟨 partly · ❌ missing. Priority: **M** must
 have for calls to work, **S** should have (reliability, Microsoft
 expectations), **O** optional.
@@ -13,10 +16,10 @@ expectations), **O** optional.
 
 | Requirement | Status | Notes |
 |---|---|---|
-| SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | ❓ | Tenant admin task; a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
-| Public DNS A record for the FQDN | ❓ | Deployment task: `sbc.example.com` → the PBX's public IP |
+| SBC FQDN's domain (`example.com`) is a verified domain in the Microsoft 365 tenant, not `*.onmicrosoft.com` | — | Tenant admin task ([setup §1](TEAMS-SETUP.md#1-prerequisites)); a Teams-licensed user on that domain may be needed for provisioning (up to 24 h) |
+| Public DNS A record for the FQDN | — | Deployment task: `sbc.example.com` → the PBX's public IP |
 | Certificate for the FQDN from a CA in the Microsoft Trusted Root Program, Server Authentication EKU, ≥ 2048-bit key | ✅ | Let's Encrypt works: its root (ISRG Root X1) is in the Microsoft Trusted Root Program, and its certificates name the FQDN with the Server Authentication EKU. `deploy/setup.sh` gets an RSA 2048 one (chaining to ISRG Root X1; the ECDSA default chains to ISRG Root X2) and renews it. Commercial CAs (e.g. Sectigo) work too. GCC High / DoD accept DigiCert roots only |
-| Users licensed for Teams Phone, `Set-CsOnlinePSTNGateway` and voice routing configured | ❓ | Tenant admin task |
+| Users licensed for Teams Phone, the SBC paired (`New-CsOnlinePSTNGateway`) and voice routing configured | — | Tenant admin task ([setup §6](TEAMS-SETUP.md#6-teams-configuration)) |
 
 ## SIP signalling
 
@@ -79,36 +82,23 @@ responsibility either way.
    #17).
 8. **SDP trimming** toward phones: drop `a=candidate`, unused codecs
    (#13).
-9. Firewall: allow 5061/tcp from 52.112.0.0/14 and 52.120.0.0/14 only
-   (or keep it open for TLS clients too).
+9. ✅ Firewall: 5061/tcp and the RTP range open (see
+   [setup §4](TEAMS-SETUP.md#4-firewall)); restricting 5061 to
+   Microsoft's ranges is optional.
 
 Steps 1–7, the minimum for two-way calls plus early media, are done and tested
 against a simulated Teams proxy (`pabx_server/test/teams_trunk_test.dart`:
 TLS with client certificate, FQDN Contact, OPTIONS, inbound from a source
 subnet without a digest challenge, no REFER in `Allow`, an outbound call
 with `user=phone` whose 183 SDP reaches the phone before the 200). 8
-(SDP trimming) and handling Teams' own REFER remain. Next: pairing with a
-real tenant.
+(SDP trimming) and handling Teams' own REFER remain.
+
+A reference deployment is paired with a real tenant: the PBX verifies
+Teams' certificates (with `deploy/teams-roots.pem`), holds TLS
+connections both ways with `sip`, `sip2` and `sip3`, and all three
+answer its OPTIONS. Real calls wait for the numbering plan.
 
 ## Configuration
 
-```yaml
-pbx:
-  domain: sbc.example.com            # the SBC FQDN in Teams, = certificate name
-  listeners:
-    - {transport: tls, port: 5061, certificate: …, privateKey: …}
-  media: inprocess                   # converts RTP phones <-> Teams SRTP
-trunks:
-  - {id: teams, type: teams}         # contactHost defaults to pbx.domain
-dialplan:
-  outboundRules:
-    - {name: teams, pattern: '_+.', trunk: teams}
-inboundRoutes:
-  - {number: '+15550100', target: '100'}
-```
-
-`type: teams` sets: host `sip.pstnhub.microsoft.com`, `failoverHosts`
-`sip2`/`sip3`, port 5061, TLS, `sourceSubnets` 52.112.0.0/14 and
-52.120.0.0/14, `srtp: required`, `fqdnContact`, `userPhone`,
-`allowRefer: false`, `optionsIntervalSeconds: 60`. Each can be
-overridden.
+See [TEAMS-SETUP.md §5](TEAMS-SETUP.md#5-pbx-configuration) for the PBX
+configuration and what `type: teams` sets.

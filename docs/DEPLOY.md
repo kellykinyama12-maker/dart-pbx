@@ -124,7 +124,8 @@ What that needs:
    - SRTP media.
    - Usually media bypass with ICE-lite.
 
-   dart_pabx can act as one with a `type: teams` trunk (see
+   dart_pabx can act as one with a `type: teams` trunk: follow
+   [TEAMS-SETUP.md](TEAMS-SETUP.md) (requirements in
    [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md)): FQDN Contact,
    TLS client certificate, OPTIONS pings with failover, SRTP ⇄ RTP. It
    is not yet proven against a real tenant, and Microsoft supports only

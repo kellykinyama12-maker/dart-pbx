@@ -106,8 +106,10 @@ transport pair, with and without SRTP. See [DEPLOY.md](DEPLOY.md).
 - **Teams Direct Routing:** the Teams trunk (`type: teams`: source
   subnets, FQDN Contact, TLS client certificate, OPTIONS pings and
   failover, no REFER), SRTP conversion and 183 early media are done and
-  tested against a simulated Teams proxy; not yet against a real tenant.
-  Handling Teams' own REFER and SDP trimming are open. See
+  tested against a simulated Teams proxy. A reference deployment is
+  paired with a real tenant (TLS both ways, OPTIONS answered); real
+  calls wait for the numbering plan. Handling Teams' own REFER and SDP
+  trimming are open. Setup guide: [TEAMS-SETUP.md](TEAMS-SETUP.md). See
   [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md).
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
