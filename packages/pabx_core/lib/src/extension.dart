@@ -115,6 +115,7 @@ final class Extension {
     List<String>? codecs,
     this.callerId,
     this.privacy = false,
+    this.trunk = false,
     this.pickupGroup,
   })  : forward = forward ?? CallForwarding.none,
         codecs =
@@ -152,6 +153,7 @@ final class Extension {
           final id => E164Number(id),
         },
         privacy: readBool(json, 'privacy', fallback: false),
+        trunk: readBool(json, 'trunk', fallback: false),
         pickupGroup: readOptionalString(json, 'pickupGroup'),
       );
 
@@ -193,6 +195,13 @@ final class Extension {
   /// RFC 3323); dialling the withhold prefix does it for one call.
   final bool privacy;
 
+  /// Another PBX or IVR that registers as this extension (a registered
+  /// trunk). Calls to it carry the dialled number in the Request-URI and
+  /// `To`; its own calls may come from any `From` user (the digest user
+  /// must still be [sipUser]), and the caller number in its
+  /// `P-Asserted-Identity` or `From` is passed on as the caller ID.
+  final bool trunk;
+
   /// Extensions in the same group can pick up each other's ringing calls.
   final String? pickupGroup;
 
@@ -229,6 +238,7 @@ final class Extension {
     List<String>? codecs,
     E164Number? callerId,
     bool? privacy,
+    bool? trunk,
     String? pickupGroup,
   }) =>
       Extension(
@@ -245,6 +255,7 @@ final class Extension {
         codecs: codecs ?? this.codecs,
         callerId: callerId ?? this.callerId,
         privacy: privacy ?? this.privacy,
+        trunk: trunk ?? this.trunk,
         pickupGroup: pickupGroup ?? this.pickupGroup,
       );
 
@@ -262,6 +273,7 @@ final class Extension {
         if (codecs != null) 'codecs': codecs,
         if (callerId != null) 'callerId': callerId!.value,
         if (privacy) 'privacy': true,
+        if (trunk) 'trunk': true,
         if (pickupGroup != null) 'pickupGroup': pickupGroup,
       };
 

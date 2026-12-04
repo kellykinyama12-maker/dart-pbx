@@ -205,6 +205,43 @@ void main() {
           'trunk broken 112 (emergency)');
     });
 
+    test('pbx routes: by origin, rewritten, never back to the PBX', () async {
+      final ivr = _ext('103');
+      final plan = Dialplan(
+        DialplanConfig.fromJson({
+          'pbxRoutes': [
+            {'pattern': '_XXXX', 'target': '103', 'from': 'carrier'},
+            {'pattern': '_6XXXX', 'target': '103', 'strip': 1},
+          ],
+          'outboundRules': [
+            {'pattern': '_XXXX', 'trunk': 'carrier'},
+          ],
+        }),
+        _Directory([
+          ivr,
+          ...[_ext('100')]
+        ], [
+          _carrier
+        ], []),
+      );
+      Future<String> route(CallOrigin o, String d) async =>
+          switch (await plan.route(o, d)) {
+            ToExtension(:final extension, :final dialString) =>
+              'ext ${extension.number} $dialString',
+            final other => _describe(other),
+          };
+
+      expect(await route(fromCarrier, '4321'), 'ext 103 4321');
+      expect(
+          await route(fromAlice, '4321'), 'trunk carrier 4321 as +260211000000',
+          reason: 'the first route is for the carrier only');
+      expect(await route(fromAlice, '61234'), 'ext 103 1234');
+      expect(await route(FromExtension(ivr), '61234'), 'reject 404',
+          reason: 'not back to the PBX itself');
+      expect(await route(fromCarrier, '+260211000100'), 'reject 404');
+      expect(plan.config.toJson()['pbxRoutes'], hasLength(2));
+    });
+
     group('ring groups', () {
       final plan = Dialplan(
         DialplanConfig(

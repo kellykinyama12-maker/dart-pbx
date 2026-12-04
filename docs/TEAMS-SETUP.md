@@ -285,7 +285,117 @@ health dashboard shows the same.
 REFER). An extension transfers with its phone's transfer button; the PBX
 carries it out and keeps the Teams leg's media where it was.
 
-## 9. Troubleshooting
+## 9. Another PBX or IVR behind the SBC
+
+```text
+Teams ⇄ sbc.example.com (dart_pabx) ⇄ TLS, registered ⇄ Asterisk IVR (private network)
+```
+
+A PBX or IVR that can't be reached from the internet (e.g. an Asterisk
+on `10.x.x.x`) registers to dart_pabx over TLS, like a phone, as an
+extension marked `trunk: true`. dart_pabx sends its calls back over that
+connection, so no inbound port is needed on the IVR side.
+
+What `trunk: true` changes for that extension:
+- **Calls to it** carry the dialled number in the Request-URI and `To`
+  (`sip:4321@…`), so the other PBX's dial plan sees `${EXTEN}` = `4321`.
+- **Calls from it** may use any `From` user (the digest user must still
+  be the extension's `sipUser`). The caller's number in
+  `P-Asserted-Identity` (or else `From`) is passed on as the caller ID,
+  also toward Teams.
+
+Numbers served by the other PBX are listed in `dialplan.pbxRoutes`:
+
+```yaml
+extensions:
+  - {number: '200', sipUser: ivr-trunk, ha1: <md5(ivr-trunk:sbc.example.com:password)>, trunk: true, displayName: IVR}
+dialplan:
+  pbxRoutes:
+    # 4- and 5-digit numbers (dialled in Teams or on an extension) go to the IVR.
+    - {name: ivr4, pattern: '_XXXX', target: '200'}
+    - {name: ivr5, pattern: '_XXXXX', target: '200'}
+    # Only from Teams: {pattern: ..., target: '200', from: teams}
+  outboundRules:
+    - {name: teams, pattern: '_+.', trunk: teams}   # the IVR reaches Teams users by +E164
+```
+
+Routes are tried after extensions and DIDs, in order, with optional
+`strip` / `prepend` as for outbound rules; a PBX's own numbers never
+route back to it. In Teams, the voice route's `-NumberPattern` must
+include these numbers (e.g. `'^\d{4,5}$'`) so Teams sends them to the
+SBC.
+
+**Asterisk (PJSIP) side.** Use the SBC's FQDN everywhere (the bare
+domain may be a different server), and the PBX domain in the
+registration's `client_uri` (the registrar serves only that domain):
+
+```ini
+[transport-tls-out]
+type = transport
+protocol = tls
+bind = 0.0.0.0
+method = tlsv1_2
+verify_server = yes                  ; the SBC has a public certificate
+
+[sbc-trunk]
+type = registration
+transport = transport-tls-out
+outbound_auth = sbc-trunk-auth
+server_uri = sip:sbc.example.com:5061;transport=tls
+client_uri = sip:ivr-trunk@sbc.example.com
+contact_user = ivr-trunk
+retry_interval = 60
+forbidden_retry_interval = 600
+expiration = 3600
+
+[sbc-trunk-auth]
+type = auth
+auth_type = userpass
+username = ivr-trunk
+password = <password>
+
+[sbc-trunk]
+type = endpoint
+transport = transport-tls-out
+context = from-sbc
+disallow = all
+allow = ulaw,alaw,g722              ; dart_pabx relays/translates these
+outbound_auth = sbc-trunk-auth
+aors = sbc-trunk
+from_domain = sbc.example.com        ; no from_user: From carries the caller's number
+send_pai = yes
+trust_id_outbound = yes
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+media_encryption = sdes
+
+[sbc-trunk]
+type = aor
+contact = sip:sbc.example.com:5061;transport=tls
+qualify_frequency = 60
+
+[sbc-trunk]
+type = identify
+endpoint = sbc-trunk
+match = sbc.example.com
+```
+
+```ini
+[from-sbc]
+exten => _X.,1,NoOp(From SBC: ${CALLERID(num)} -> ${EXTEN})
+ same => n,Goto(internal,${EXTEN},1)
+
+; Calls to Teams users, by their Direct Routing number:
+exten => _+X.,1,Dial(PJSIP/${EXTEN}@sbc-trunk)
+```
+
+Check on the SBC: `journalctl -u pabx | grep 'registered 200'`; on
+Asterisk: `pjsip show registrations` (Registered) and
+`pjsip show contacts` (Avail).
+
+## 10. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
@@ -299,4 +409,8 @@ carries it out and keeps the Teams leg's media where it was.
 | An extension's call to Teams gets 488 | `media` isn't `inprocess`, so the PBX can't convert the phone's RTP to SRTP |
 | Calls connect but there is no audio | RTP ports (`rtpPorts`) blocked inbound, or `advertiseAddress` isn't the public IP |
 | Calls from Teams are challenged (407) | The source address isn't in the trunk's `sourceSubnets`, or the INVITE didn't come over TLS (a TLS trunk is trusted only on TLS, since UDP sources can be forged) |
+| The IVR's registration gets 403 | `client_uri` host isn't the PBX domain, or the digest user isn't the extension's `sipUser` |
+| The IVR's registration never arrives | `server_uri` points at the bare domain (a different server) instead of the SBC FQDN |
+| The IVR sees every call as `ivr-trunk` | The extension lacks `trunk: true` |
+| A Teams call to an IVR number gets 404 | No `pbxRoutes` entry matches it |
 | The certificate was renewed but the PBX still serves the old one | The certbot deploy hook is missing: it copies to `/etc/pabx/tls/` and restarts the PBX |

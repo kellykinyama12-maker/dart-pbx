@@ -102,6 +102,13 @@ void main() {
                 pattern: DialPattern('_9X.'), trunk: TrunkId('secure')),
             OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('secure')),
           ],
+          pbxRoutes: [
+            PbxRoute(
+              pattern: DialPattern('_XXXX'),
+              target: ExtensionNumber('200'),
+              from: {TrunkId('secure')},
+            ),
+          ],
           ringGroups: [
             RingGroup(
               number: ExtensionNumber('300'),
@@ -220,6 +227,7 @@ void main() {
     String? authUser,
     String sdp = '',
     String callId = 'call-1',
+    List<String> headers = const [],
   }) async {
     final first =
         await router.route(_invite(to: to, fromUser: user, callId: callId));
@@ -241,6 +249,7 @@ void main() {
         proxyAuthorization: '$credentials',
         sdp: sdp,
         callId: callId,
+        headers: headers,
       ),
     );
   }
@@ -902,6 +911,71 @@ void main() {
         // SRTP is required toward Teams; the engine converts.
         media = MediaMode.inprocess;
         buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+      });
+
+      group('with an IVR registered as a trunk extension', () {
+        const teamsSdp = 'v=0\r\no=- 1 1 IN IP4 52.113.20.6\r\ns=-\r\n'
+            'c=IN IP4 52.113.20.6\r\nt=0 0\r\n'
+            'm=audio 50000 RTP/SAVP 0\r\n'
+            'a=crypto:1 AES_CM_128_HMAC_SHA1_80 '
+            'inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz|2^31\r\n';
+
+        setUp(() async {
+          await store.extensions.put(
+            Extension(
+              number: ExtensionNumber('200'),
+              sipUser: SipUser('ivr'),
+              ha1: _ha1('ivr', 'pw-ivr'),
+              trunk: true,
+            ),
+          );
+          await bind('ivr', 'sip:ivr@10.1.101.155:5061;transport=tls');
+        });
+
+        test('Teams numbers matching a pbx route reach it as dialled',
+            () async {
+          final route = (await router.route(
+            _invite(
+              to: '4321',
+              fromUser: '+15550100',
+              fromHost: 'sip.pstnhub.microsoft.com',
+              source: Endpoint(
+                address: InternetAddress('52.113.20.5'),
+                port: 5061,
+                protocol: TransportProtocol.tls,
+              ),
+              sdp: teamsSdp,
+            ),
+          ))! as B2buaRoute;
+
+          expect(route.requestUri.toString(),
+              'sip:4321@10.1.101.155:5061;transport=tls');
+          expect(route.to.uri.user, '4321');
+          expect(route.from!.uri.user, '+15550100');
+        });
+
+        test('its callers keep their number toward Teams', () async {
+          Future<B2buaRouteResult?> fromIvr(List<String> headers) => routeAs(
+                '+15550199',
+                user: '1234',
+                authUser: 'ivr',
+                headers: headers,
+              );
+
+          final viaFrom = (await fromIvr([]))! as B2buaHunt;
+          expect(viaFrom.stages.first.targets.single.from!.uri.user, '1234',
+              reason: 'From user, though the digest user is ivr');
+          final viaPai = (await fromIvr(
+                  ['P-Asserted-Identity: <sip:+260977000001@ivr.example>']))!
+              as B2buaHunt;
+          expect(viaPai.stages.first.targets.single.from!.uri.user,
+              '+260977000001');
+        });
+
+        test('only the trunk extension may send another From user', () async {
+          final r = await routeAs('+15550199', user: '1234', authUser: 'alice');
+          expect((r! as B2buaReject).statusCode, 403);
+        });
       });
 
       test('calls from its source networks over TLS are the trunk', () async {

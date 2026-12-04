@@ -109,6 +109,11 @@ extensions:
     displayName: Bob
     maxDevices: 2
 
+  # Another PBX or IVR registering as an extension (see
+  # docs/TEAMS-SETUP.md §9): calls to it carry the dialled number, calls
+  # from it keep their caller number. Route its numbers with pbxRoutes.
+  # - {number: '200', sipUser: ivr-trunk, password: change-me-200, trunk: true}
+
 trunks:
   - id: carrier
     host: 203.0.113.5     # carrier SBC; inbound traffic from this IP is trusted

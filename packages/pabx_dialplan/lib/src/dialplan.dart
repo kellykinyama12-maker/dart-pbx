@@ -63,6 +63,84 @@ final class OutboundRule {
       };
 }
 
+/// Sends matching numbers to an extension that is another PBX or IVR
+/// ([Extension.trunk]), with the number (rewritten like an
+/// [OutboundRule]) in the Request-URI. [from] limits the rule to calls
+/// from those trunks; without it the rule applies to calls from
+/// extensions and trunks alike.
+///
+/// `PbxRoute(pattern: DialPattern('_XXXX'), target: ExtensionNumber('200'),
+/// from: {TrunkId('teams')})` sends 4-digit numbers dialled in Teams to
+/// the IVR registered as extension 200.
+final class PbxRoute {
+  PbxRoute({
+    required this.pattern,
+    required this.target,
+    Set<TrunkId> from = const {},
+    this.strip = 0,
+    this.prepend = '',
+    this.name,
+  }) : from = Set.unmodifiable(from) {
+    if (strip < 0) throw ArgumentError.value(strip, 'strip', 'must be >= 0');
+    if (!RegExp(r'^[0-9*#+]*$').hasMatch(prepend)) {
+      throw FormatException('invalid prepend', prepend);
+    }
+  }
+
+  factory PbxRoute.fromJson(Map<String, Object?> json) {
+    final pattern = json['pattern'];
+    final target = json['target'];
+    if (pattern is! String || target is! String) {
+      throw const FormatException('pbx route needs "pattern" and "target"');
+    }
+    final from = switch (json['from']) {
+      null => const <String>[],
+      final String s => [s],
+      final List<Object?> l when l.every((e) => e is String) =>
+        l.cast<String>(),
+      _ => throw const FormatException('"from": trunk id or list of ids'),
+    };
+    final strip = json['strip'] ?? 0;
+    final prepend = json['prepend'] ?? '';
+    final name = json['name'];
+    if (strip is! int ||
+        prepend is! String ||
+        (name != null && name is! String)) {
+      throw const FormatException('pbx route: wrong type');
+    }
+    return PbxRoute(
+      pattern: DialPattern(pattern),
+      target: ExtensionNumber(target),
+      from: {for (final f in from) TrunkId(f)},
+      strip: strip,
+      prepend: prepend,
+      name: name as String?,
+    );
+  }
+
+  final DialPattern pattern;
+  final ExtensionNumber target;
+  final Set<TrunkId> from;
+  final int strip;
+  final String prepend;
+  final String? name;
+
+  bool appliesTo(CallOrigin origin) =>
+      from.isEmpty || (origin is FromTrunk && from.contains(origin.trunk.id));
+
+  String rewrite(String dialled) =>
+      prepend + dialled.substring(min(strip, dialled.length));
+
+  Map<String, Object?> toJson() => {
+        'pattern': pattern.source,
+        'target': target.value,
+        if (from.isNotEmpty) 'from': [for (final f in from) f.value],
+        if (strip != 0) 'strip': strip,
+        if (prepend.isNotEmpty) 'prepend': prepend,
+        if (name != null) 'name': name,
+      };
+}
+
 /// How a [RingGroup] rings its members.
 enum RingStrategy {
   /// Every member at once; the first to answer wins.
@@ -257,7 +335,9 @@ final class DialplanConfig {
     List<OutboundRule> outboundRules = const [],
     List<RingGroup> ringGroups = const [],
     FeatureCodes? features,
+    List<PbxRoute> pbxRoutes = const [],
   })  : features = features ?? FeatureCodes(),
+        pbxRoutes = List.unmodifiable(pbxRoutes),
         emergencyNumbers = Set.unmodifiable(emergencyNumbers),
         outboundRules = List.unmodifiable(outboundRules),
         ringGroups = {for (final g in ringGroups) g.number: g} {
@@ -272,6 +352,11 @@ final class DialplanConfig {
     final trunk = json['emergencyTrunk'];
     final groups = json['ringGroups'] ?? const <Object?>[];
     final features = json['features'] ?? const <String, Object?>{};
+    final pbxRoutes = json['pbxRoutes'] ?? const <Object?>[];
+    if (pbxRoutes is! List<Object?> ||
+        pbxRoutes.any((r) => r is! Map<String, Object?>)) {
+      throw const FormatException('"pbxRoutes" must be objects');
+    }
     if (features is! Map<String, Object?>) {
       throw const FormatException('"features" must be a mapping');
     }
@@ -301,6 +386,10 @@ final class DialplanConfig {
           RingGroup.fromJson(g),
       ],
       features: FeatureCodes.fromJson(features),
+      pbxRoutes: [
+        for (final r in pbxRoutes.cast<Map<String, Object?>>())
+          PbxRoute.fromJson(r),
+      ],
     );
   }
 
@@ -316,6 +405,10 @@ final class DialplanConfig {
   final Map<ExtensionNumber, RingGroup> ringGroups;
   final FeatureCodes features;
 
+  /// Numbers served by another PBX or IVR, tried in order after
+  /// extensions and DIDs and before [outboundRules].
+  final List<PbxRoute> pbxRoutes;
+
   Map<String, Object?> toJson() => {
         'emergencyNumbers': emergencyNumbers.toList(),
         if (emergencyTrunk != null) 'emergencyTrunk': emergencyTrunk!.value,
@@ -323,6 +416,8 @@ final class DialplanConfig {
         if (ringGroups.isNotEmpty)
           'ringGroups': [for (final g in ringGroups.values) g.toJson()],
         'features': features.toJson(),
+        if (pbxRoutes.isNotEmpty)
+          'pbxRoutes': [for (final r in pbxRoutes) r.toJson()],
       };
 }
 
@@ -347,8 +442,13 @@ sealed class RouteDecision {
 }
 
 final class ToExtension extends RouteDecision {
-  const ToExtension(this.extension);
+  const ToExtension(this.extension, {this.dialString});
   final Extension extension;
+
+  /// The number to put in the Request-URI and `To` for an
+  /// [Extension.trunk] (another PBX that routes on it); `null` uses the
+  /// extension's own.
+  final String? dialString;
 
   @override
   String toString() => 'ToExtension(${extension.number})';
@@ -430,15 +530,17 @@ abstract interface class DialplanDirectory {
 ///      slots;
 ///   4. a ring group number rings the group; an existing extension
 ///      number rings that extension (480 if it is disabled);
-///   5. the first outbound rule whose pattern matches and whose trunk
+///   5. the first [PbxRoute] for any origin whose pattern matches;
+///   6. the first outbound rule whose pattern matches and whose trunk
 ///      exists and is enabled (503 if rules matched but no trunk was
 ///      usable);
-///   6. otherwise 404.
+///   7. otherwise 404.
 ///
 /// Calls from trunks are looked up as DIDs, first exactly and then with
 /// a `+` prefix (carriers often omit it). The target ring group or
-/// extension rings, or 480 if the extension is disabled, or 404 if the
-/// DID is unknown.
+/// extension rings, or 480 if the extension is disabled. Unknown DIDs go
+/// to the first [PbxRoute] for that trunk whose pattern matches, else
+/// 404.
 final class Dialplan {
   Dialplan(this.config, this.directory);
 
@@ -453,7 +555,7 @@ final class Dialplan {
     }
     return switch (origin) {
       FromExtension(:final extension) => _fromExtension(extension, dialled),
-      FromTrunk() => _fromTrunk(dialled),
+      FromTrunk() => _fromTrunk(origin, dialled),
     };
   }
 
@@ -483,7 +585,29 @@ final class Dialplan {
             : const Reject(480, 'Temporarily Unavailable');
       }
     }
-    return _outbound(dialled);
+    return await _pbxRoute(origin: FromExtension(caller), dialled) ??
+        await _outbound(dialled);
+  }
+
+  Future<RouteDecision?> _pbxRoute(
+    String dialled, {
+    required CallOrigin origin,
+  }) async {
+    for (final route in config.pbxRoutes) {
+      if (!route.appliesTo(origin) || !route.pattern.matches(dialled)) {
+        continue;
+      }
+      // A PBX's own numbers never route back to it.
+      if (origin is FromExtension && origin.extension.number == route.target) {
+        continue;
+      }
+      final target = await directory.extension(route.target);
+      if (target == null) return const Reject(404, 'Not Found');
+      return target.enabled
+          ? ToExtension(target, dialString: route.rewrite(dialled))
+          : const Reject(480, 'Temporarily Unavailable');
+    }
+    return null;
   }
 
   Future<RouteDecision> _emergency(String dialled) async {
@@ -507,7 +631,7 @@ final class Dialplan {
         : const Reject(404, 'Not Found');
   }
 
-  Future<RouteDecision> _fromTrunk(String dialled) async {
+  Future<RouteDecision> _fromTrunk(FromTrunk origin, String dialled) async {
     final candidates = <E164Number>{
       if (E164Number.tryParse(dialled) case final n?) n,
       if (E164Number.tryParse('+$dialled') case final n?) n,
@@ -520,9 +644,10 @@ final class Dialplan {
       final target = await directory.extension(route.target);
       if (target == null) return const Reject(404, 'Not Found');
       return target.enabled
-          ? ToExtension(target)
+          ? ToExtension(target, dialString: dialled)
           : const Reject(480, 'Temporarily Unavailable');
     }
-    return const Reject(404, 'Not Found');
+    return await _pbxRoute(dialled, origin: origin) ??
+        const Reject(404, 'Not Found');
   }
 }

@@ -233,11 +233,26 @@ final class CallRouter {
     final targets = <B2buaRoute, ExtensionNumber>{};
     final result = switch (decision) {
       Reject(:final status, :final reason) => B2buaReject(status, reason),
-      ToExtension(:final extension) => offer.acceptableTo(extension.srtp)
-          ? await _toExtension(extension, identity, targets)
-          : _notAcceptable,
+      ToExtension(:final extension, :final dialString) =>
+        offer.acceptableTo(extension.srtp)
+            ? await _toExtension(
+                extension,
+                identity,
+                targets,
+                dialString: dialString,
+              )
+            : _notAcceptable,
       ToTrunk(:final trunk) => offer.acceptableTo(trunk.srtp)
-          ? await _toTrunk(decision, callOrigin, privacy: privacy)
+          ? await _toTrunk(
+              decision,
+              callOrigin,
+              privacy: privacy,
+              callerNumber: switch (callOrigin) {
+                FromExtension(:final extension) when extension.trunk =>
+                  identity.uri.user,
+                _ => null,
+              },
+            )
           : _notAcceptable,
       ToRingGroup(:final group) => await _toRingGroup(
           group,
@@ -487,7 +502,8 @@ final class CallRouter {
     final username = verdict.username!;
     final user = SipUser.tryParse(username);
     final caller = user == null ? null : await store.extensions.bySipUser(user);
-    if (caller == null || from.uri.user != username) {
+    // A registered trunk (another PBX) sends its callers' numbers in From.
+    if (caller == null || (!caller.trunk && from.uri.user != username)) {
       return const _Rejected(B2buaReject(403, 'Forbidden'));
     }
     return _Identified(FromExtension(caller));
@@ -506,6 +522,28 @@ final class CallRouter {
   }) {
     if (privacy) return _anonymous;
     switch (origin) {
+      case FromExtension(:final extension) when extension.trunk:
+        // Another PBX: its caller, from P-Asserted-Identity or From.
+        NameAddr? asserted;
+        final pai = req.firstHeader('p-asserted-identity');
+        if (pai != null) {
+          try {
+            asserted = NameAddr.parse(pai.value().split(',').first.trim());
+          } on Object {
+            asserted = null;
+          }
+        }
+        final who = asserted ?? from;
+        final user = who.uri.user;
+        if (user == null ||
+            user == extension.sipUser.value ||
+            !RegExp(r'^\+?[0-9]{2,20}$').hasMatch(user)) {
+          return _extensionIdentity(extension);
+        }
+        return _nameAddr(
+          who.displayName ?? from.displayName,
+          'sip:$user@${config.domain}',
+        );
       case FromExtension(:final extension):
         return _extensionIdentity(extension);
       case FromTrunk(:final trunk):
@@ -534,8 +572,9 @@ final class CallRouter {
   Future<B2buaRouteResult> _toExtension(
     Extension callee,
     NameAddr caller,
-    Map<B2buaRoute, ExtensionNumber> targets,
-  ) async {
+    Map<B2buaRoute, ExtensionNumber> targets, {
+    String? dialString,
+  }) async {
     final fwd = callee.forward;
     final visited = {callee.number};
     Future<List<B2buaRoute>?> forwardTo(String? dial) async => dial == null
@@ -558,7 +597,8 @@ final class CallRouter {
       return _ring(await forwardTo(fwd.busy)) ??
           const B2buaReject(486, 'Busy Here');
     }
-    final devices = await _devices(callee, caller, targets);
+    final devices =
+        await _devices(callee, caller, targets, dialString: dialString);
     if (devices.isEmpty) {
       return _ring(await forwardTo(fwd.unreachable)) ??
           const B2buaReject(480, 'Temporarily Unavailable');
@@ -730,11 +770,14 @@ final class CallRouter {
   }
 
   /// Every live registered device of [callee] the PBX can reach.
+  /// For an [Extension.trunk], [dialString] replaces the user part of the
+  /// Request-URI and `To`, so the other PBX routes on the dialled number.
   Future<List<B2buaRoute>> _devices(
     Extension callee,
     NameAddr caller,
-    Map<B2buaRoute, ExtensionNumber> targets,
-  ) async {
+    Map<B2buaRoute, ExtensionNumber> targets, {
+    String? dialString,
+  }) async {
     final aor = canonicalAor(
       SipUri.parse('sip:${callee.sipUser.value}@${config.domain}'),
     );
@@ -743,16 +786,26 @@ final class CallRouter {
         .where((b) => b.expiresAt.isAfter(now))
         .toList()
       ..sort((a, b) => (b.q ?? 1.0).compareTo(a.q ?? 1.0));
+    final dial = callee.trunk ? dialString : null;
     final to = _nameAddr(
-      callee.displayName,
-      'sip:${callee.number}@${config.domain}',
+      dial == null ? callee.displayName : null,
+      'sip:${dial ?? callee.number}@${config.domain}',
     );
+    SipUri requestUri(SipUri contact) => dial == null
+        ? contact
+        : SipUri(
+            scheme: contact.scheme,
+            user: dial,
+            host: contact.host,
+            port: contact.port,
+            params: contact.params,
+          );
     final routes = <B2buaRoute>[
       for (final binding in live)
         if (_deviceEndpoint(binding) case final destination?)
           B2buaRoute(
             destination: destination,
-            requestUri: binding.contact.uri,
+            requestUri: requestUri(binding.contact.uri),
             to: to,
             from: caller,
             ringTimeout: config.ringTimeout,
@@ -767,7 +820,8 @@ final class CallRouter {
   /// Outbound to a carrier: `From` and `P-Asserted-Identity` carry the
   /// extension's [Extension.callerId], else the trunk's; with [privacy]
   /// `From` is anonymous and `Privacy: id` asks the carrier to withhold
-  /// the asserted number (never for emergency calls).
+  /// the asserted number (never for emergency calls). Calls from an
+  /// [Extension.trunk] keep their own caller number ([callerNumber]).
   ///
   /// A trunk with [Trunk.failoverHosts] gets a [B2buaHunt] over its
   /// hosts (those [hostUp] reports down last) that moves on when a host
@@ -778,6 +832,7 @@ final class CallRouter {
     ToTrunk decision,
     CallOrigin origin, {
     bool privacy = false,
+    String? callerNumber,
   }) async {
     final trunk = decision.trunk;
     final protocol = switch (trunk.transport) {
@@ -790,6 +845,10 @@ final class CallRouter {
     }
     final dial = decision.dialString;
     final fromUser = switch (origin) {
+      // A registered trunk's caller, when it sent a number.
+      FromExtension(:final extension)
+          when extension.trunk && callerNumber != null =>
+        callerNumber,
       FromExtension(:final extension) =>
         (extension.callerId ?? decision.callerId)?.value ??
             extension.number.value,
