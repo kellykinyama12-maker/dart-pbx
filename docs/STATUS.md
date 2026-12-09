@@ -58,6 +58,8 @@ missing. Updated 2026-12-03. Details live in the [phase logs](phases/),
 
 **Running it**
 - YAML config, JSON snapshot store, `dart run pabx_server:pabx_server`.
+- Live SIP trace over an authenticated WebSocket (`sipTrace:`, token
+  hashes, secrets redacted) and the `pabx_admin:sip_trace` client.
 - Linux x64 AOT binary cross-compiled from any host
   (`dart run tool/ci.dart --linux`).
 

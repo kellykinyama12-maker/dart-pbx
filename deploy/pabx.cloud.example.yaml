@@ -21,6 +21,12 @@ store:
   snapshot: /var/lib/pabx/pbx.json
 cdr:
   csv: /var/lib/pabx/cdr.csv
+# Live SIP trace over an authenticated WebSocket (docs/DEPLOY.md). Make a
+# token with `openssl rand -hex 24`, store its sha256 here, and open the
+# port: `ufw allow 8089/tcp`.
+# sipTrace:
+#   port: 8089
+#   tokenSha256: [<sha256 of the token, 64 hex>]
 dialplan:
   features: {parkSlots: '701-705'}
   # outboundRules:

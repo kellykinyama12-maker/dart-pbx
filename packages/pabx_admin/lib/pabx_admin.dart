@@ -1,5 +1,5 @@
-/// Admin and provisioning API (REST + WebSocket events) for dart_pabx.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// Admin and monitoring for dart_pabx: an authenticated WebSocket stream
+/// of the SIP messages passing through the PBX ([SipTraceServer]).
 library;
+
+export 'src/sip_trace.dart';

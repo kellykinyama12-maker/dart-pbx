@@ -1,5 +1,5 @@
 name: pabx_admin
-description: 'Admin and provisioning API (REST + WebSocket events) for dart_pabx.'
+description: 'Admin and monitoring for dart_pabx: authenticated live SIP trace over WebSocket.'
 version: 0.0.1
 publish_to: none
 resolution: workspace
@@ -8,11 +8,19 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
+  crypto: ^3.0.3
   pabx_core:
     path: ../pabx_core
   pabx_store:
     path: ../pabx_store
+  sip_transport:
+    path: ../../../dart_sip/packages/sip_transport
+
+executables:
+  sip_trace:
 
 dev_dependencies:
   lints: ^5.0.0
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
   test: ^1.25.0

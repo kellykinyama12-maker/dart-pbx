@@ -1,3 +1,4 @@
+import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
 import 'package:pabx_store/pabx_store.dart';
@@ -24,6 +25,9 @@ import 'package:yaml/yaml.dart';
 ///   csv: data/cdr.csv              # relative to the config file
 ///   webhook: https://billing.example.com/cdr   # JSON POST per call
 ///   webhookHeaders: {Authorization: Bearer <token>}
+/// sipTrace:                        # live SIP messages over WebSocket
+///   port: 8089                     # wss://host:8089/sip-trace
+///   tokenSha256: [<64 hex>]        # sha256 of each accepted token
 /// dialplan:
 ///   emergencyNumbers: ['112']
 ///   emergencyTrunk: carrier
@@ -48,6 +52,7 @@ final class PabxServerConfig {
     this.advertiseAddress,
     this.snapshotPath,
     this.cdr = const CdrConfig(),
+    this.sipTrace,
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
@@ -79,6 +84,9 @@ final class PabxServerConfig {
     final cdr = CdrConfig.fromJson(_section(doc, 'cdr') ?? const {});
 
     final warnings = <String>[];
+    final traceJson = _section(doc, 'sipTrace');
+    final sipTrace =
+        traceJson == null ? null : SipTraceConfig.fromJson(traceJson, warnings);
     final extensions = [
       for (final (i, json) in _list(doc, 'extensions').indexed)
         _extension(json, pbx.domain, 'extensions[$i]', warnings),
@@ -89,6 +97,7 @@ final class PabxServerConfig {
       advertiseAddress: advertise as String?,
       snapshotPath: snapshot as String?,
       cdr: cdr,
+      sipTrace: sipTrace,
       extensions: extensions,
       trunks: [for (final t in _list(doc, 'trunks')) Trunk.fromJson(t)],
       inboundRoutes: [
@@ -106,6 +115,9 @@ final class PabxServerConfig {
   final String? advertiseAddress;
   final String? snapshotPath;
   final CdrConfig cdr;
+
+  /// The authenticated SIP trace WebSocket; off when null.
+  final SipTraceConfig? sipTrace;
   final List<Extension> extensions;
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
@@ -239,4 +251,86 @@ final class CdrConfig {
   final Map<String, String> webhookHeaders;
 
   bool get enabled => csvPath != null || webhook != null;
+}
+
+/// The `sipTrace:` section: streams every SIP message the PBX sends or
+/// receives to WebSocket clients holding a token ([SipTraceServer]).
+///
+/// ```yaml
+/// sipTrace:
+///   port: 8089
+///   tokenSha256: [<64 hex>]   # or token: <plaintext>, which warns
+///   tls: true                 # default; uses the tls/wss listener's cert
+///   redact: true              # default; hides SRTP keys, digest responses
+///   maxClients: 4
+/// ```
+final class SipTraceConfig {
+  const SipTraceConfig({
+    required this.port,
+    required this.tokenHashes,
+    this.tls = true,
+    this.redact = true,
+    this.maxClients = 4,
+  });
+
+  factory SipTraceConfig.fromJson(
+    Map<String, Object?> json,
+    List<String> warnings,
+  ) {
+    final port = json['port'];
+    if (port is! int || port < 1 || port > 65535) {
+      throw const FormatException('sipTrace.port must be a port number');
+    }
+    final hashes = <String>{};
+    final listed = json['tokenSha256'] ?? const <Object?>[];
+    for (final h in listed is List<Object?> ? listed : [listed]) {
+      if (h is! String || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(h)) {
+        throw const FormatException(
+          'sipTrace.tokenSha256 must list 64-hex-digit SHA-256 hashes',
+        );
+      }
+      hashes.add(h.toLowerCase());
+    }
+    final token = json['token'];
+    if (token != null) {
+      if (token is! String || token.length < 16) {
+        throw const FormatException(
+          'sipTrace.token must be at least 16 characters',
+        );
+      }
+      final hash = hashTraceToken(token);
+      hashes.add(hash);
+      warnings.add(
+        'sipTrace: plaintext token in config; '
+        'replace it with "tokenSha256: [$hash]"',
+      );
+    }
+    if (hashes.isEmpty) {
+      throw const FormatException('sipTrace needs tokenSha256 or token');
+    }
+    final tls = json['tls'] ?? true;
+    final redact = json['redact'] ?? true;
+    final maxClients = json['maxClients'] ?? 4;
+    if (tls is! bool || redact is! bool) {
+      throw const FormatException('sipTrace.tls and redact must be true/false');
+    }
+    if (maxClients is! int || maxClients < 1) {
+      throw const FormatException('sipTrace.maxClients must be at least 1');
+    }
+    return SipTraceConfig(
+      port: port,
+      tokenHashes: hashes,
+      tls: tls,
+      redact: redact,
+      maxClients: maxClients,
+    );
+  }
+
+  final int port;
+
+  /// SHA-256 hex of each accepted token.
+  final Set<String> tokenHashes;
+  final bool tls;
+  final bool redact;
+  final int maxClients;
 }

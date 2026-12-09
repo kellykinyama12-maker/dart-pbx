@@ -397,6 +397,10 @@ Asterisk: `pjsip show registrations` (Registered) and
 
 ## 10. Troubleshooting
 
+To see the SIP exchanged with Teams as it happens, enable the live SIP
+trace ([DEPLOY.md](DEPLOY.md#live-sip-trace)) and watch with
+`--match sip.pstnhub.microsoft.com`.
+
 | Symptom | Cause and fix |
 |---|---|
 | `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate` in the PBX log | The server doesn't trust Teams' root: install `teams-roots.pem` and set `tlsTrustedCertificates` (step 3) |

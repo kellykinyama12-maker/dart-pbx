@@ -29,6 +29,8 @@ A pure-Dart PABX built on:
   withholding, E.164 normalisation of carrier caller IDs.
 - Busy lamp fields (RFC 4235) for extensions and park slots.
 - Call detail records to CSV and a JSON webhook.
+- Live SIP trace over an authenticated WebSocket
+  ([docs/DEPLOY.md](docs/DEPLOY.md#live-sip-trace)).
 - Media direct between phones, through an external rtpengine, or
   relayed by the PBX itself (`media: inprocess`), with end-to-end
   SDES-SRTP and G.711/G.722 translation.
@@ -87,7 +89,7 @@ dart_pabx/
     pabx_presence/        BLF, presence, MWI
     pabx_apps/            IVR, voicemail, MoH, conference, queues, park
     pabx_cdr/             call detail records
-    pabx_admin/           REST / WebSocket admin API
+    pabx_admin/           SIP trace WebSocket; admin API to come
     pabx_server/          deployable process
     pabx_testkit/         virtual phones and media probes for tests
 ```

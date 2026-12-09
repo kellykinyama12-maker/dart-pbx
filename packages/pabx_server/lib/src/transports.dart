@@ -14,17 +14,26 @@ import 'package:sip_transport/sip_transport.dart';
 /// Routing, which requires it) present the TLS listener's certificate
 /// and verify the peer against the platform's trusted roots, plus
 /// [trustedCertificates] (PEM files, e.g. a test CA).
+///
+/// [wrap], when given, wraps each listener before merging, e.g.
+/// `SipTrace.tap` to see messages exactly as they go on the wire.
 Future<MultiSipTransport> openSipTransports(
   PabxConfig config, {
   String? advertisedHost,
   String baseDir = '.',
   List<String> trustedCertificates = const [],
+  SipTransport Function(SipTransport listener)? wrap,
 }) async {
   final bind = InternetAddress(config.bindAddress);
   final transports = [
     for (final l in config.listeners)
       _transport(l, bind, baseDir, trustedCertificates),
   ];
+  if (wrap != null) {
+    for (var i = 0; i < transports.length; i++) {
+      transports[i] = wrap(transports[i]);
+    }
+  }
   final multi = MultiSipTransport(transports, advertisedHost: advertisedHost);
   try {
     await multi.start();
@@ -33,6 +42,18 @@ Future<MultiSipTransport> openSipTransports(
     rethrow;
   }
   return multi;
+}
+
+/// Server TLS context from the first tls or wss listener, for other
+/// HTTPS/WSS services such as the SIP trace; null when there is none.
+SecurityContext? listenerTlsContext(PabxConfig config, {String baseDir = '.'}) {
+  for (final l in config.listeners) {
+    if (l.transport == SipTransportKind.tls ||
+        l.transport == SipTransportKind.wss) {
+      return _context(l, baseDir);
+    }
+  }
+  return null;
 }
 
 /// Protocols served by [config]'s listeners, for `CallRouter.transports`.

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
@@ -55,6 +56,44 @@ cdr:
         'cdr: {webhook: ftp://x/cdr}',
         'cdr: {csv: 5}',
         'cdr: {webhook: http://x, webhookHeaders: {a: 1}}',
+      ]) {
+        expect(
+          () => PabxServerConfig.parseYaml('pbx: {domain: pbx.test}\n$bad'),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+    });
+
+    test('reads the sipTrace section, hashing a plaintext token', () {
+      final hash = 'AB' * 32;
+      final config = PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+sipTrace:
+  port: 8089
+  tokenSha256: [$hash]
+  token: a-long-enough-token
+  redact: false
+''');
+      final t = config.sipTrace!;
+      expect(t.port, 8089);
+      expect(t.tokenHashes, {
+        hash.toLowerCase(),
+        hashTraceToken('a-long-enough-token'),
+      });
+      expect(t.tls, isTrue);
+      expect(t.redact, isFalse);
+      expect(config.warnings.single, contains('plaintext token'));
+      expect(
+        PabxServerConfig.parseYaml('pbx: {domain: pbx.test}').sipTrace,
+        isNull,
+      );
+      for (final bad in [
+        'sipTrace: {port: 8089}',
+        'sipTrace: {port: 0, token: a-long-enough-token}',
+        'sipTrace: {port: 8089, token: short}',
+        'sipTrace: {port: 8089, tokenSha256: [abc]}',
+        'sipTrace: {port: 8089, token: a-long-enough-token, tls: yes-please}',
       ]) {
         expect(
           () => PabxServerConfig.parseYaml('pbx: {domain: pbx.test}\n$bad'),

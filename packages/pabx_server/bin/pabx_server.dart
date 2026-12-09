@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
@@ -64,6 +65,8 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // Traced per listener, so messages appear exactly as on the wire.
+  final trace = config.sipTrace == null ? null : SipTrace();
   final MultiSipTransport transport;
   try {
     transport = await openSipTransports(
@@ -71,11 +74,50 @@ Future<void> main(List<String> args) async {
       advertisedHost: config.advertiseAddress,
       baseDir: File(configPath).absolute.parent.path,
       trustedCertificates: pbx.tlsTrustedCertificates,
+      wrap: trace?.tap,
     );
   } on Object catch (e) {
     _log('error', 'cannot open SIP listeners: $e');
     exitCode = 1;
     return;
+  }
+
+  SipTraceServer? traceServer;
+  if (config.sipTrace case final t?) {
+    final context = t.tls
+        ? listenerTlsContext(pbx,
+            baseDir: File(configPath).absolute.parent.path)
+        : null;
+    if (t.tls && context == null) {
+      _log('error', '$configPath: sipTrace.tls needs a tls or wss listener');
+      await transport.close();
+      exitCode = 2;
+      return;
+    }
+    traceServer = SipTraceServer(
+      trace: trace!.events,
+      tokenHashes: t.tokenHashes,
+      redact: t.redact,
+      maxClients: t.maxClients,
+      onLog: _log,
+    );
+    try {
+      await traceServer.start(
+        address: InternetAddress(pbx.bindAddress),
+        port: t.port,
+        context: context,
+      );
+    } on Object catch (e) {
+      _log('error', 'cannot open SIP trace port ${t.port}: $e');
+      await transport.close();
+      exitCode = 1;
+      return;
+    }
+    _log(
+      'info',
+      'SIP trace on ${t.tls ? 'wss' : 'ws'}://${pbx.bindAddress}:${t.port}'
+          '/sip-trace${t.redact ? '' : ' (unredacted)'}',
+    );
   }
 
   final RtpengineTransport? engineTransport = switch (pbx.media) {
@@ -169,7 +211,9 @@ Future<void> main(List<String> args) async {
   }
   await stack.stop();
   await engine?.close();
+  await traceServer?.close();
   await transport.close();
+  await trace?.close();
   await snapshot?.save(store);
   await recorder.close();
   await events.close();

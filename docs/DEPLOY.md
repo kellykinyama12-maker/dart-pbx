@@ -84,6 +84,48 @@ ssh root@SERVER 'bash /tmp/deploy/setup.sh pbx.example.com'
 ssh root@SERVER 'systemctl restart pabx'
 ```
 
+### Live SIP trace
+
+The PBX can stream every SIP message it sends and receives over an
+authenticated WebSocket, for watching calls and Teams OPTIONS as they
+happen. It is off unless `pabx.yaml` has a `sipTrace:` section.
+
+```bash
+token=$(openssl rand -hex 24)                 # keep this; it is the password
+echo -n "$token" | sha256sum                  # goes in the config
+```
+
+```yaml
+sipTrace:
+  port: 8089
+  tokenSha256: [<the sha256 above>]
+  # tls: true        default: wss with the tls/wss listener's certificate
+  # redact: true     default: hide SRTP keys and digest responses
+  # maxClients: 4
+```
+
+Then `ufw allow 8089/tcp` and `systemctl restart pabx`. Watch it:
+
+```bash
+SIP_TRACE_TOKEN=$token dart run pabx_admin:sip_trace wss://sbc.example.com:8089
+SIP_TRACE_TOKEN=$token dart run pabx_admin:sip_trace wss://sbc.example.com:8089 --match 0977123456
+```
+
+Any WebSocket client works: connect to `wss://host:8089/sip-trace` with
+`Authorization: Bearer <token>`, or add `?token=<token>` where headers
+can't be set (browsers). `?match=TEXT` keeps only messages containing
+TEXT (a Call-ID, number or IP address). Each message is one JSON frame:
+`time`, `direction` (`in`/`out`), `transport`, `local`, `remote`,
+`size`, `firstLine`, `callId`, `message`.
+
+Security: tokens are stored only as SHA-256 hashes and compared in
+constant time; an address with 5 wrong tokens in 10 minutes is refused
+for 10 minutes; only `maxClients` watchers at once. Messages reveal phone
+numbers, IP addresses and call patterns even when redacted, so give the
+token only to people who may see that, and prefer `?token=` only over
+`wss` (it can end up in proxy logs). Turn `redact` off only briefly, as
+SRTP keys let anyone holding a capture decrypt the call's audio.
+
 ### Smoke test against the deployment
 
 ```bash
