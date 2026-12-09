@@ -3,3 +3,6 @@ build/
 coverage/
 *.log
 interop/*/build/
+
+# Server config, passwords and tokens copied from the SBC: never commit.
+secrets/
