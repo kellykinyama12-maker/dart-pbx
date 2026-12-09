@@ -7,7 +7,7 @@
 # The domain's DNS A record must point at the server. Installs: a 1 GB
 # swap file (small droplets), the `pabx` user, a Let's Encrypt
 # certificate (renewed by certbot, copied for the PBX by a deploy hook),
-# the systemd unit, and a ufw firewall. Then copy your pabx.yaml to
+# the systemd unit, a ufw firewall, and fail2ban jails for SSH and SIP. Then copy your pabx.yaml to
 # /etc/pabx/pabx.yaml and `systemctl restart pabx`.
 set -euo pipefail
 DOMAIN=${1:?usage: setup.sh <domain>}
@@ -38,6 +38,10 @@ bantime = 1h
 bantime.increment = true
 bantime.maxtime = 1w
 EOF
+# SIP: the PBX logs scanners and rejected passwords ("guard" lines); ban
+# scanners on the first probe and guessers after 5 failures, all ports.
+install -m 0644 "$HERE/fail2ban/pabx-scan.conf" "$HERE/fail2ban/pabx-auth.conf" /etc/fail2ban/filter.d/
+install -m 0644 "$HERE/fail2ban/pabx.local" /etc/fail2ban/jail.d/pabx.local
 systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban
 # RSA 2048: Microsoft's Direct Routing guidance assumes an RSA key of at
 # least 2048 bits, and Let's Encrypt's RSA certificates chain to ISRG Root

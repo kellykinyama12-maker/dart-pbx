@@ -67,6 +67,16 @@ Future<void> main(List<String> args) async {
 
   // Traced per listener, so messages appear exactly as on the wire.
   final trace = config.sipTrace == null ? null : SipTrace();
+  // Scanners and password guessing, logged for fail2ban; trunks exempt.
+  final guard = SipGuard(
+    domains: {pbx.domain},
+    addresses: {
+      if (config.advertiseAddress case final a?) a,
+      pbx.bindAddress,
+    },
+    isTrusted: (address) => stackRef?.router.trunkAt(address) != null,
+  );
+  guard.events.listen((e) => _log('guard', '$e'));
   final MultiSipTransport transport;
   try {
     transport = await openSipTransports(
@@ -74,7 +84,7 @@ Future<void> main(List<String> args) async {
       advertisedHost: config.advertiseAddress,
       baseDir: File(configPath).absolute.parent.path,
       trustedCertificates: pbx.tlsTrustedCertificates,
-      wrap: trace?.tap,
+      wrap: (listener) => guard.watch(trace?.tap(listener) ?? listener),
     );
   } on Object catch (e) {
     _log('error', 'cannot open SIP listeners: $e');
@@ -214,6 +224,7 @@ Future<void> main(List<String> args) async {
   await traceServer?.close();
   await transport.close();
   await trace?.close();
+  await guard.close();
   await snapshot?.save(store);
   await recorder.close();
   await events.close();

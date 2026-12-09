@@ -139,9 +139,10 @@ flutter test integration_test/remote_call_test.dart -d windows \
 
 ## Security notes
 
-- Port 5060 on the internet is scanned constantly. Every call and
-  registration needs digest authentication, but SIP has no rate
-  limiting or automatic banning yet (`sip_guard`, P8). Use long random
+- Port 5060 on the internet is scanned constantly (on the reference
+  server, a probe every couple of seconds). Every call and registration
+  needs digest authentication, and fail2ban bans scanners and password
+  guessers (see [Banning SIP scanners](#banning-sip-scanners)). Use long random
   extension passwords (`openssl rand -base64 18`; the reference
   deployment's are 16 random characters). The config holds only HA1 hashes;
   `/etc/pabx/credentials.txt` is root-only.
@@ -157,6 +158,59 @@ flutter test integration_test/remote_call_test.dart -d windows \
   for an hour, longer for repeat offenders (`fail2ban-client status
   sshd`). Use a strong root password, change it if it was ever shared,
   and prefer key-only login (`PasswordAuthentication no`) when you can.
+
+## Banning SIP scanners
+
+The PBX recognises two kinds of abuse and logs a `guard` line for each.
+fail2ban reads those lines from the journal and blocks the address
+with iptables, on every port and protocol (UDP included).
+
+| Log line | Meaning | Jail | Ban |
+|---|---|---|---|
+| `guard sip scan from IP port N UDP: OPTIONS sip:1@1` | An out-of-dialog request for a host that isn't the PBX (not its domain or addresses), or from a scanner tool (`friendly-scanner`, `sipvicious`, `pplsip`, ...) | `pabx-scan` | First probe; 1 day, doubling for repeat visits up to 4 weeks |
+| `guard sip auth-failure from IP port N UDP: REGISTER user "100" -> 401` | Credentials were sent and rejected (wrong password, unknown user). A first challenge or an expired nonce doesn't count. | `pabx-auth` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
+
+Configured trunks (Microsoft Teams) are never reported. The PBX only
+observes and logs; fail2ban does the blocking.
+
+`deploy/setup.sh` installs this on a new server. On an existing one:
+
+1. Copy the filters and jails:
+   ```bash
+   scp deploy/fail2ban/* root@SERVER:/tmp/
+   ssh root@SERVER
+   install -m 0644 /tmp/pabx-scan.conf /tmp/pabx-auth.conf /etc/fail2ban/filter.d/
+   install -m 0644 /tmp/pabx.local /etc/fail2ban/jail.d/
+   ```
+2. Add your offices' public addresses to `ignoreip` in
+   `/etc/fail2ban/jail.d/pabx.local`, so a phone with a mistyped password
+   can't lock the office out (bans cover SSH too).
+3. Check that the filters match the PBX's log, then load the jails:
+   ```bash
+   fail2ban-regex --journalmatch=_SYSTEMD_UNIT=pabx.service systemd-journal \
+     /etc/fail2ban/filter.d/pabx-scan.conf        # "Failregex: N total"
+   systemctl restart fail2ban
+   ```
+4. Verify:
+   ```bash
+   fail2ban-client status pabx-scan               # banned addresses
+   fail2ban-client status pabx-auth
+   iptables -L INPUT -n --line-numbers | head -4  # f2b-pabx-scan first, protocol all
+   iptables -L f2b-pabx-scan -n -v | head         # packets dropped per address
+   journalctl -u pabx -f | grep guard             # detections as they happen
+   ```
+
+Unban an address: `fail2ban-client set pabx-auth unbanip 192.0.2.7` (or
+`pabx-scan`). `fail2ban-client unban --all` clears every jail.
+
+The jails set `protocol = all`. A `banaction` parameter such as
+`iptables-allports[protocol=all]` is overridden by the jail's default
+`protocol = tcp`, which would leave UDP 5060 open to banned scanners.
+
+A UDP source address can be forged, so someone could get an address
+banned by sending a probe "from" it. Trunks are exempt, and `ignoreip`
+protects your offices; a banned phone recovers when its ban expires or
+when you unban it.
 
 ## Microsoft Teams Direct Routing
 

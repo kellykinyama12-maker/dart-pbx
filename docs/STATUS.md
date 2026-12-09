@@ -58,6 +58,8 @@ missing. Updated 2026-12-03. Details live in the [phase logs](phases/),
 
 **Running it**
 - YAML config, JSON snapshot store, `dart run pabx_server:pabx_server`.
+- SIP scanners and password guessing logged as `guard` lines and banned
+  by fail2ban on all ports (`deploy/fail2ban/`).
 - Live SIP trace over an authenticated WebSocket (`sipTrace:`, token
   hashes, secrets redacted) and the `pabx_admin:sip_trace` client.
 - Linux x64 AOT binary cross-compiled from any host
@@ -116,8 +118,9 @@ OPTIONS *Active*); no Teams calls yet. See [DEPLOY.md](DEPLOY.md) and
   calls wait for the numbering plan. Handling Teams' own REFER and SDP
   trimming are open. Setup guide: [TEAMS-SETUP.md](TEAMS-SETUP.md). See
   [TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md).
-- **SIP abuse protection:** no rate limiting or banning of SIP
-  scanners yet (`sip_guard`, P8); long random passwords carry it.
+- **SIP abuse protection:** scanners and password guessers are banned
+  by fail2ban from the PBX's `guard` log lines; there is no in-process
+  rate limiting yet (`sip_guard`, P8).
 - **Trunks:** trunk REGISTER and answering a carrier's 401/407 (U-020)
   are not implemented; no real carrier tested yet (P1 checks 13–15).
 - **Hardware phones:** only flutter_sip_ua has been tested. Hold
@@ -200,7 +203,7 @@ docs use `sbc.example.com` and `203.0.113.10`.
    (U-020), checks 12–15.
 3. P4 media termination: a player (music on hold, tones), RFC 4733
    DTMF events. Unblocks P5.8 and P6.
-4. P8 `sip_guard`: rate limiting and banning of SIP scanners.
+4. P8 `sip_guard`: in-process rate limiting (banning is done by fail2ban).
 5. P2 latency: relay across isolates or batched socket I/O.
 6. P7 admin API and SQL store.
 7. P3 WebRTC endpoints.

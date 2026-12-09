@@ -127,6 +127,10 @@ With ufw's default outbound policy (allow), `deploy/setup.sh`'s rules
 To admit only Teams on 5061, replace the 5061 rule with one per Microsoft
 range, but then TLS phones need another port.
 
+fail2ban bans SIP scanners and password guessers on every port
+([DEPLOY.md](DEPLOY.md#banning-sip-scanners)). Teams' addresses are
+configured trunks, so the PBX never reports them.
+
 ## 5. PBX configuration
 
 In `/etc/pabx/pabx.yaml` (full example:

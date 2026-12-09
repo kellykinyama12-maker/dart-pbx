@@ -29,6 +29,8 @@ A pure-Dart PABX built on:
   withholding, E.164 normalisation of carrier caller IDs.
 - Busy lamp fields (RFC 4235) for extensions and park slots.
 - Call detail records to CSV and a JSON webhook.
+- SIP scanners and password guessers banned by fail2ban
+  ([docs/DEPLOY.md](docs/DEPLOY.md#banning-sip-scanners)).
 - Live SIP trace over an authenticated WebSocket
   ([docs/DEPLOY.md](docs/DEPLOY.md#live-sip-trace)).
 - Media direct between phones, through an external rtpengine, or

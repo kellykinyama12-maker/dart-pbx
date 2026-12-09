@@ -1,0 +1,36 @@
+# dart_pabx jails (docs/DEPLOY.md, "Banning SIP scanners").
+# Bans drop every port and protocol (UDP included) from the address.
+# Trunks (Microsoft Teams) are never reported by the PBX. Add your own
+# offices' public addresses to ignoreip so a mistyped password can't lock
+# them out.
+
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
+
+[pabx-scan]
+# One probe is enough: no phone sends requests for someone else's host.
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=pabx.service
+filter = pabx-scan
+banaction = iptables-allports
+protocol = all
+maxretry = 1
+findtime = 1h
+bantime = 1d
+bantime.increment = true
+bantime.maxtime = 4w
+
+[pabx-auth]
+# Password guessing; a phone with an old password retries a few times.
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=pabx.service
+filter = pabx-auth
+banaction = iptables-allports
+protocol = all
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
