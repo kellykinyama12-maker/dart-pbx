@@ -118,7 +118,13 @@ sipTrace:
   # maxClients: 4
 ```
 
-Then `ufw allow 8089/tcp` and `systemctl restart pabx`. Watch it:
+Give each person their own token: list one hash per person in
+`tokenSha256`, and revoke someone by deleting theirs and restarting the
+PBX. The port can be open to any address (`ufw allow 8089/tcp`), since
+only token holders get in and guessers are banned. To limit it to known
+addresses instead, use `ufw allow from 192.0.2.7 to any port 8089 proto tcp`.
+
+Then `systemctl restart pabx`. Watch it:
 
 ```bash
 SIP_TRACE_TOKEN=$token dart run pabx_admin:sip_trace wss://sbc.example.com:8089
@@ -128,13 +134,14 @@ SIP_TRACE_TOKEN=$token dart run pabx_admin:sip_trace wss://sbc.example.com:8089 
 Any WebSocket client works: connect to `wss://host:8089/sip-trace` with
 `Authorization: Bearer <token>`, or add `?token=<token>` where headers
 can't be set (browsers). `?match=TEXT` keeps only messages containing
-TEXT (a Call-ID, number or IP address). Each message is one JSON frame:
+TEXT (a Call-ID, number or IP address); with `redact` on it searches the
+redacted text, so a filter can't reveal a hidden key. Each message is one JSON frame:
 `time`, `direction` (`in`/`out`), `transport`, `local`, `remote`,
 `size`, `firstLine`, `callId`, `message`.
 
 Security: tokens are stored only as SHA-256 hashes and compared in
 constant time; an address with 5 wrong tokens in 10 minutes is refused
-for 10 minutes; only `maxClients` watchers at once. Messages reveal phone
+for 10 minutes and banned by fail2ban (`pabx-trace`) for an hour or more; only `maxClients` watchers at once. Messages reveal phone
 numbers, IP addresses and call patterns even when redacted, so give the
 token only to people who may see that, and prefer `?token=` only over
 `wss` (it can end up in proxy logs). Turn `redact` off only briefly, as
@@ -183,6 +190,7 @@ with iptables, on every port and protocol (UDP included).
 |---|---|---|---|
 | `guard sip scan from IP port N UDP: OPTIONS sip:1@1` | An out-of-dialog request for a host that isn't the PBX (not its domain or addresses), or from a scanner tool (`friendly-scanner`, `sipvicious`, `pplsip`, ...) | `pabx-scan` | First probe; 1 day, doubling for repeat visits up to 4 weeks |
 | `guard sip auth-failure from IP port N UDP: REGISTER user "100" -> 401` | Credentials were sent and rejected (wrong password, unknown user). A first challenge or an expired nonce doesn't count. | `pabx-auth` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
+| `sip-trace: rejected IP (bad or missing token)` | A wrong or missing token at the [SIP trace](#live-sip-trace) | `pabx-trace` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
 
 Configured trunks (Microsoft Teams) are never reported. The PBX only
 observes and logs; fail2ban does the blocking.
@@ -193,7 +201,7 @@ observes and logs; fail2ban does the blocking.
    ```bash
    scp deploy/fail2ban/* root@SERVER:/tmp/
    ssh root@SERVER
-   install -m 0644 /tmp/pabx-scan.conf /tmp/pabx-auth.conf /etc/fail2ban/filter.d/
+   install -m 0644 /tmp/pabx-scan.conf /tmp/pabx-auth.conf /tmp/pabx-trace.conf /etc/fail2ban/filter.d/
    install -m 0644 /tmp/pabx.local /etc/fail2ban/jail.d/
    ```
 2. Add your offices' public addresses to `ignoreip` in

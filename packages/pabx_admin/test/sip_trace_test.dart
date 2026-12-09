@@ -226,6 +226,23 @@ void main() {
     await sub.cancel();
   });
 
+  test('?match= cannot find text hidden by redaction', () async {
+    final ws = await WebSocket.connect(url('?token=s3cret&match=inline:c2Vj'));
+    final frames = StreamIterator<dynamic>(ws);
+    await _until(() => server.clientCount == 1);
+
+    inner.receive(_invite);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      await frames.moveNext().timeout(
+            const Duration(milliseconds: 200),
+            onTimeout: () => false,
+          ),
+      isFalse,
+    );
+    await ws.close();
+  });
+
   test('redactSip keeps the rest of the crypto line', () {
     expect(
       redactSip('a=crypto:2 AES_CM_128_HMAC_SHA1_32 inline:KEY|2^31|1:1\r\n'

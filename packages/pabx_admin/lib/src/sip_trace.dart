@@ -148,7 +148,8 @@ String hashTraceToken(String token) =>
 /// `Authorization: Bearer TOKEN`, or `?token=TOKEN` for browsers (which can't set headers on
 /// WebSockets). Each SIP message arrives as one JSON text frame
 /// ([SipTraceEvent.toJson]). `?match=TEXT` keeps only messages that
-/// contain it (case-insensitive), e.g. a Call-ID or a number.
+/// contain it (case-insensitive), e.g. a Call-ID or a number; with
+/// [redact] on it searches the redacted text.
 ///
 /// Tokens are compared by SHA-256 hash in constant time. An address that
 /// fails [maxFailures] times within [lockout] is refused for [lockout].
@@ -242,7 +243,14 @@ final class SipTraceServer {
       'sip-trace: $peer connected${match == null ? '' : ' (match "$match")'}',
     );
     final sub = trace.listen((e) {
-      if (match != null && !e.text.toLowerCase().contains(match)) return;
+      // Match what the client may see: with redaction on, a filter must
+      // not reveal hidden keys a character at a time.
+      if (match != null &&
+          !(redact ? redactSip(e.text) : e.text)
+              .toLowerCase()
+              .contains(match)) {
+        return;
+      }
       ws.add(jsonEncode(e.toJson(redact: redact)));
     });
     // Clients only listen; anything they send is discarded.
