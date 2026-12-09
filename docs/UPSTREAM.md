@@ -3,12 +3,13 @@
 Changes made in sibling repositories for dart_pabx, newest first. Each
 row links back to an upstream item (`U-NNN`) in
 [ROADMAP.md §5](../ROADMAP.md#5-upstream-work-required). Commits are
-local and have not been pushed.
+made locally and pushed by the owner.
 
 ## dart_sip (branch `main`)
 
 | Commit | Item | Change |
 |---|---|---|
+| `fe79512` | U-039 | `sip_transport`: `bindGuardedHttpServer` / `GuardedServerSocket`; WS and WSS listeners drop sockets the client closed during accept instead of crashing the process on `HttpServer`'s uncaught `setOption` error (scanners on the public WSS port crashed the cloud PBX many times a day) |
 | `e8e10a9` | U-038 | `sip_b2bua`: early media: B-leg 18x bodies relayed to the A-leg (rewritten as `bAnswerToA`), in order and before the 200; a 200 without SDP repeats the early answer |
 | `9b932f0` | fix | `sip_b2bua`: answers out-of-dialog OPTIONS with 200, `Allow` and `Accept`, so SBCs and Teams keep the trunk up (found on the cloud deployment) |
 | `a334c06` | fix | `sip_transaction`: `TransactionManager.timersFor(peer)`; transactions over TCP/TLS/WS/WSS are reliable, so responses (e.g. a 407 over TLS) are no longer retransmitted on a real WAN |

@@ -193,9 +193,8 @@ final class SipTraceServer {
     required int port,
     SecurityContext? context,
   }) async {
-    final server = context == null
-        ? await HttpServer.bind(address, port)
-        : await HttpServer.bindSecure(address, port, context);
+    // Guarded: scanners that hang up mid-accept must not crash the PBX.
+    final server = await bindGuardedHttpServer(address, port, context: context);
     _server = server;
     server.listen(
       (req) => unawaited(
