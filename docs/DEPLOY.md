@@ -61,6 +61,20 @@ tail /var/lib/pabx/cdr.csv           # call records
 certbot renew --dry-run              # check renewal (the hook restarts the PBX)
 ```
 
+Check that the PBX is stable: when it last started, how often systemd
+has restarted it, and whether anything crashed it today (`0` is good).
+A crash logs `Unhandled exception` with a stack trace, and systemd
+restarts the service.
+
+```bash
+systemctl show pabx -p NRestarts -p ActiveEnterTimestamp
+journalctl -u pabx --since today | grep -c 'Unhandled exception'
+journalctl -u pabx --since today | grep -A 12 'Unhandled exception' | head -40   # the stack trace
+```
+
+`NRestarts` counts automatic restarts since the service was last started
+by hand (`systemctl restart pabx` resets it).
+
 Upgrade from a development machine (builds the Linux binary, copies it,
 restarts):
 
