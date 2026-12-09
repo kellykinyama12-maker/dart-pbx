@@ -110,3 +110,7 @@ dart run tool/ci.dart --linux     # also cross-compile Linux AOT binaries
 
 The reference SIP client is [`flutter_sip_ua`](../flutter_sip_ua). See
 [interop/flutter_sip_ua](interop/flutter_sip_ua/README.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). dart_pabx is and will remain open source.
