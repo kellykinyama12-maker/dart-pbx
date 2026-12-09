@@ -16,6 +16,13 @@ A pure-Dart PABX built on:
 > [ROADMAP.md](ROADMAP.md) for phases, and [docs/](docs/README.md) for
 > phase logs, decisions and upstream changes.
 
+## Training manual
+
+New to dart_pabx? The [training manual](docs/manual/README.md) takes you
+from concepts to a tested Microsoft Teams SBC in nine chapters:
+configuration, deployment, Teams Direct Routing, security, testing, and
+monitoring and troubleshooting.
+
 ## Features
 
 - SIP over UDP, TCP, TLS, WS and WSS on one PBX; digest registration;
