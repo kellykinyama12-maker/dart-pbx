@@ -4,6 +4,9 @@ Plan: [docs/plans/CONCURRENCY.md](../plans/CONCURRENCY.md). Branch: `dev`.
 
 ## Regression protocol
 
+`dev` is what runs on the reference server: deploy only a commit that
+passed the full protocol below.
+
 Every concurrency change must pass, before it is committed:
 
 ```bash
@@ -77,8 +80,14 @@ Findings:
   fixed (the cause of a consistent pickup failure, see below);
   `pabx_server --sip-log`.
 - ⬜ GC pause measurement; `/metrics` endpoint (with REST R1).
-- ⬜ Baseline from the reference server's `stats` lines (needs a deploy
-  from `dev`).
+- 🟨 Reference server baseline. From 2026-12-10 the reference server
+  runs `dev` (deployed only after `ci.dart --full` passes; the previous
+  binary is kept as `/opt/pabx/pabx_server.prev` for rollback). First
+  `stats` line, idle (1 vCPU, Teams OPTIONS pings and scanners only):
+  `loop lag p50 1.0 p90 1.0 p99 1.1 max 26.3 ms, rss 16 MB`. The ~1 ms
+  floor is timer granularity, not load; the 26 ms max is worth watching
+  (a GC or a burst of scanner traffic). Collect a day of lines before
+  C1.
 
 ### Found on the way: interop test isolation
 
