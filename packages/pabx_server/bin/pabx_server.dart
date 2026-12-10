@@ -198,12 +198,29 @@ Future<void> main(List<String> args) async {
   });
 
   // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
-  final loopLag = LoopLagMonitor()..start();
+  // Stalls (ticks > 20 ms late) are logged with what the process was
+  // doing, at most 10 a minute; on Linux from /proc scheduler stats.
+  final sampler = SchedSampler.forThisProcess();
+  var stalls = 0;
+  final loopLag = LoopLagMonitor(
+    sched: sampler?.sample,
+    onStall: (s) {
+      if (++stalls <= 10) _log('stall', '$s');
+    },
+  )..start();
+  var lastSched = sampler?.sample();
   final statsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    final now = sampler?.sample();
+    final sched = now == null || lastSched == null ? null : now - lastSched!;
+    lastSched = now;
+    final minuteStalls = stalls;
+    stalls = 0;
     _log(
       'stats',
       formatStats(
         loopLag: loopLag.snapshot(reset: true),
+        stalls: minuteStalls,
+        sched: sched,
         activeCalls: stack.b2bua.activeCallIds.length,
         ringingCalls: stack.b2bua.pendingCallIds.length,
         relayedCalls: engine?.callIds.length,
