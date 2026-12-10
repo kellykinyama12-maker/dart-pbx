@@ -1,6 +1,9 @@
 // dart_pabx server.
 //
-//   dart run pabx_server:pabx_server --config pabx.yaml
+//   dart run pabx_server:pabx_server --config pabx.yaml [--sip-log]
+//
+// --sip-log logs every SIP message sent and received (unredacted), for
+// tests and debugging.
 //
 // Loads the YAML config, seeds the store (and its JSON snapshot when
 // configured), opens every SIP listener (UDP, TCP, TLS, WS, WSS), and runs
@@ -66,7 +69,17 @@ Future<void> main(List<String> args) async {
   }
 
   // Traced per listener, so messages appear exactly as on the wire.
-  final trace = config.sipTrace == null ? null : SipTrace();
+  final sipLog = args.contains('--sip-log');
+  final trace = config.sipTrace == null && !sipLog ? null : SipTrace();
+  if (sipLog) {
+    trace!.events.listen((e) {
+      final j = e.toJson(redact: false);
+      _log(
+          'sip',
+          '${j['direction'] == 'out' ? '-->' : '<--'} ${j['transport']} '
+              '${j['remote']}\n${(j['message']! as String).trimRight()}');
+    });
+  }
   // Scanners and password guessing, logged for fail2ban; trunks exempt.
   final guard = SipGuard(
     domains: {pbx.domain},

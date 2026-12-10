@@ -118,7 +118,14 @@ $configBody
 ''');
     final process = await Process.start(
       'dart',
-      ['run', 'pabx_server:pabx_server', '--config', config.path],
+      [
+        'run',
+        'pabx_server:pabx_server',
+        '--config',
+        config.path,
+        // Every SIP message in the output (printed when a test fails).
+        if (Platform.environment['PBX_SIP_LOG'] == '1') '--sip-log',
+      ],
       workingDirectory: workspace,
       runInShell: true,
     );
@@ -177,6 +184,40 @@ $configBody
           'no event "$text"; events so far:\n${events.join('\n')}',
         ),
       );
+
+  static final _callEvent = RegExp(r' event call (\S+) (started|ended):');
+
+  /// Ids of calls logged as started at or after [since] that have not
+  /// ended.
+  Set<String> openCalls({int since = 0}) {
+    final open = <String>{};
+    for (final line in output.skip(since)) {
+      final m = _callEvent.firstMatch(line);
+      if (m == null) continue;
+      m[2] == 'started' ? open.add(m[1]!) : open.remove(m[1]);
+    }
+    return open;
+  }
+
+  /// Waits until every call started at or after [since] has ended in the
+  /// PBX, so the next test starts with nothing ringing (a call left
+  /// ringing would be picked up by the next test's `*8`). Throws if
+  /// calls are still open after [timeout].
+  Future<void> expectNoOpenCalls({
+    int since = 0,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (openCalls(since: since).isNotEmpty) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw StateError(
+          'calls still open in the PBX after the test: '
+          '${openCalls(since: since).join(', ')}',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
 
   Future<void> stop() async {
     _process.kill(ProcessSignal.sigint);
