@@ -187,6 +187,11 @@ Future<void> main(List<String> args) async {
   final events = EventBus();
   final configDir = File(configPath).absolute.parent.path;
   final cdr = config.cdr;
+  // Before the CDR recorder, so ARI clients get a call's CallEnded
+  // before its CallRecord.
+  if (ariLog != null) {
+    events.events.listen((event) => ariLog.add(AriEvent.of(event)));
+  }
   final recorder = CdrRecorder(
     events,
     sinks: [
@@ -212,7 +217,6 @@ Future<void> main(List<String> args) async {
   );
   events.events.listen((event) {
     _log('event', _describe(event));
-    ariLog?.add(AriEvent.of(event));
     if (event is CallEnded && anchor != null) {
       unawaited(_endMedia(mediaClient!, anchor, event.callId));
     }
