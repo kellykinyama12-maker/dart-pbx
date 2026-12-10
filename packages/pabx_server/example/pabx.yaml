@@ -26,6 +26,8 @@ pbx:
   # rtpPorts: 10000-20000
   # mediaWorkers: auto   # inprocess media on worker isolates (cores - 1,
   #                      # 1..8); 0 = on the main isolate
+  # sipWorkers: 0        # calls (routing + B2BUA) on worker isolates;
+  #                      # auto = cores - 1 (1..8); 0 = main isolate
   # mediaTimeoutSeconds: 60   # hang up answered calls whose media stopped
   # media: rtpengine
   # rtpengineUrl: http://127.0.0.1:2223

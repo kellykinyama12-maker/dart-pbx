@@ -318,6 +318,21 @@ void main() {
       expect(() => parse(65), throwsArgumentError);
     });
 
+    test('SIP workers: off by default, auto, a count', () {
+      PabxConfig parse(Object? workers) => PabxConfig.fromJson({
+            'domain': 'pbx.test',
+            if (workers != null) 'sipWorkers': workers,
+          });
+      expect(parse(null).sipWorkers, 0);
+      expect(parse('auto').sipWorkers, isNull);
+      expect(parse(2).sipWorkers, 2);
+      expect(parse(null).toJson()['sipWorkers'], 0);
+      expect(PabxConfig.fromJson(parse('auto').toJson()).sipWorkers, isNull);
+      expect(PabxConfig.fromJson(parse(3).toJson()).sipWorkers, 3);
+      expect(() => parse('many'), throwsFormatException);
+      expect(() => parse(-1), throwsArgumentError);
+    });
+
     test('rtpengine media requires a URL', () {
       expect(
         () => PabxConfig(domain: 'pbx.example', media: MediaMode.rtpengine),
