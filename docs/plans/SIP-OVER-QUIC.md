@@ -30,23 +30,42 @@ The case is **mobile softphones**:
 | A TCP + TLS handshake costs two or more round trips per (re)connection | 1 round trip, 0-RTT on resumption |
 | Signalling (TLS) and media (UDP/SRTP) take different paths through firewalls | Both can share one QUIC connection on UDP 443 (with RoQ) |
 
-## 3. The Dart problem
+## 3. The QUIC stack: dart-quiche
 
-`dart:io` has no QUIC. The options:
+`dart:io` has no QUIC, but
+[dart-quiche](https://github.com/KellyKinyama/dart-quiche) is a
+**pure-Dart port of Cloudflare's quiche** (BSD-2-Clause, like quiche),
+with no FFI and no BoringSSL. That keeps dart_pabx pure Dart, one binary,
+on every platform Dart runs on. All 521 of its tests pass on Dart 3.13.
 
-| Option | Pros | Cons |
-|---|---|---|
-| **FFI to msquic** (Microsoft, MIT licence) | Mature, cross-platform (Windows, Linux, macOS, Android, iOS), production-grade, datagrams supported | A native library to ship per platform; FFI callbacks across threads need care |
-| FFI to quiche (Cloudflare, BSD-2) or ngtcp2 (MIT) | Mature | We must drive the sockets and timers ourselves |
-| Pure-Dart QUIC | Fits "pure Dart" | Very large: QUIC, recovery, congestion control, and a TLS 1.3 handshake that dart:io doesn't expose for QUIC. Years, not months |
+What it provides that this plan needs:
 
-**Recommendation:** msquic through FFI, in its own package, so the core
-stays pure Dart and QUIC is opt-in.
+| Need | dart-quiche |
+|---|---|
+| QUIC v1/v2 client and **server** (RFC 9000, 9369) | ✅ |
+| TLS 1.3 inside QUIC (RFC 9001), RSA or ECDSA server certificates from PEM | ✅ The SBC's Let's Encrypt RSA certificate works as is |
+| Certificate validation with a trust store | ✅ Roots must be supplied (no OS root store yet) |
+| Loss recovery and congestion control (Reno, CUBIC, BBRv2) | ✅ |
+| `DATAGRAM` frames (RFC 9221), for media (RoQ) | ✅ |
+| 0-RTT | ✅ in-process (a public-server interop issue is open) |
+| Retry and `NEW_TOKEN` (address validation) | ✅ |
+| WebTransport over HTTP/3 (for browsers, Q4) | ✅ |
+| Connection migration | 🟨 The protocol state machine is ready; rebinding the socket when the network changes is the application's job, so the client transport must do it |
+
+Open questions for the Q0 spike:
+- **CPU cost.** Packet protection runs in Dart (pointycastle). SIP
+  signalling is light, but media over QUIC (Q3) at 50 packets a second
+  per call needs measuring against the in-process SRTP relay.
+- **API fit.** How connections, streams and datagrams surface (polling
+  or streams), and how that maps onto `SipTransport`.
+
+FFI to a native stack (msquic, MIT; quiche itself, BSD-2) stays the
+fallback if Q0 shows the pure-Dart cost is too high for media.
 
 ## 4. Design
 
-- **Package** `sip_transport_quic` (in dart_sip) implementing the
-  existing `SipTransport` interface, so the PBX, `MultiSipTransport`,
+- **Package** `sip_transport_quic` (in dart_sip, depending on
+  `dart_quiche`) implementing the existing `SipTransport` interface, so the PBX, `MultiSipTransport`,
   the SIP trace tap and the scanner guard work unchanged. Upstream:
   add `TransportProtocol.quic`.
 - **Connection:** QUIC on UDP (default port 5063, configurable; 443
@@ -69,7 +88,7 @@ stays pure Dart and QUIC is opt-in.
 
 | Stage | Work | Exit |
 |---|---|---|
-| Q0 Spike | Bind msquic over FFI from Dart; echo server and client; measure handshake time, migration (switch the client's network), CPU per message | A short report: go or no-go |
+| Q0 Spike | A SIP-framed echo over dart-quiche (its `bin/echo_server.dart` as a start); measure handshake time, CPU per message and per media-sized datagram, and a client network switch with socket rebind | A short report: go or no-go, and whether media (Q3) is affordable in pure Dart |
 | Q1 Server transport | `sip_transport_quic` with framing, connection table, keepalive; the PBX listens on QUIC | Loopback tests: register and call over QUIC; QUIC ⇄ UDP calls through the PBX |
 | Q2 Client | QUIC transport in flutter_sip_ua (Android, iOS, Windows) | A call survives switching Wi-Fi off and on, on a real phone |
 | Q3 Media over QUIC | RoQ (RTP in QUIC datagrams, RFC 9221) between flutter_sip_ua and the relay, negotiated in SDP; relay converts to RTP/SRTP for other parties | Audio survives the same network switch |
@@ -86,5 +105,6 @@ framing with it.
 |---|---|
 | UDP 443 blocked on some corporate networks | Clients fall back to TLS or WSS automatically |
 | No standard: our choices may conflict with a future one | Private ALPN (`x-sip`), isolated package, easy to change |
-| Native library per platform complicates releases | Ship msquic only with QUIC-enabled builds; the default build stays pure Dart |
+| Pure-Dart crypto too slow for media at scale | Measure in Q0; keep media on SRTP/UDP and QUIC for signalling only, or fall back to FFI for media |
+| dart-quiche is young (0.1.0-dev) | It is our own code: fix gaps upstream (U-items), and interop-test against other QUIC stacks as it already does |
 | Effort spent on a feature only our clients use | Gate at Q0; keep it behind the parity work |
