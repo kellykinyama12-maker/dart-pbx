@@ -18,7 +18,7 @@ import 'package:sip_transport/sip_transport.dart';
 /// A device SUBSCRIBEs (`Event: dialog`, digest-authenticated like
 /// REGISTER) to `sip:<number>@<domain>`, where the number is an
 /// extension or a park slot. It gets a NOTIFY with the resource's
-/// `dialog-info` at once and after every change [ExtensionActivity]
+/// `dialog-info` at once and after every change [ActivityView]
 /// reports. An extension shows `early` while ringing or calling out
 /// and `confirmed` in a call; a slot is `confirmed` while a call is
 /// parked there. Subscriptions end on expiry, on `Expires: 0`, or when a
@@ -71,7 +71,7 @@ final class BlfServer {
   final SipTransport transport;
   final String domain;
   final PabxStore store;
-  final ExtensionActivity activity;
+  final ActivityView activity;
 
   /// The PBX's Contact for the subscription dialogs.
   final NameAddr contact;

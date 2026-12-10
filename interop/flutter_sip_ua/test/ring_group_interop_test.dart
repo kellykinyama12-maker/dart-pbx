@@ -129,5 +129,5 @@ dialplan:
     }
 
     expect(firstRung.toSet(), {'bob', 'carol'});
-  }, skip: needsSharedCallState);
+  });
 }

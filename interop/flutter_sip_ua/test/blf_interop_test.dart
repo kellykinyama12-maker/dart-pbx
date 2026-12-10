@@ -89,7 +89,7 @@ extensions:
     await lamp(alice, '101', BlfState.busy);
     carol.ua.hangup(out.id);
     await lamp(alice, '101', BlfState.idle);
-  }, skip: needsSharedCallState);
+  });
 
   test('a park slot lamp is busy while a call waits there', () async {
     final alice = await registered('alice');
@@ -110,7 +110,7 @@ extensions:
     await lamp(alice, '701', BlfState.idle);
     alice.ua.hangup(retrieve.id);
     await carol.expectState(out, CallState.ended);
-  }, skip: needsSharedCallState);
+  });
 
   test('an unknown target ends unknown; unwatch stops updates', () async {
     final alice = await registered('alice');

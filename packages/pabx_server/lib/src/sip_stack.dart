@@ -118,11 +118,13 @@ final class PabxSipStack {
       },
       onError: onError,
     );
+    final callWorkers = sipWorkersFor(config);
+    _merged = callWorkers == 0 ? null : MergedActivity(callWorkers);
     blf = BlfServer(
       transport: _demux.lane(PabxLane.presence),
       domain: config.domain,
       store: store,
-      activity: router.activity,
+      activity: _merged ?? router.activity,
       authenticator: digest,
       contact: contact,
       parkSlots: dialplanConfig.features.parkSlots,
@@ -174,6 +176,9 @@ final class PabxSipStack {
 
   late final SipTransportDemux<PabxLane> _demux;
   late final SipTransport _callsLane;
+
+  /// The call workers' calls, merged (`pbx.sipWorkers` above 0).
+  late final MergedActivity? _merged;
   late final NameAddr _contact;
   final void Function(Object error, StackTrace stack)? _onError;
   final List<StreamSubscription<Object?>> _workerSubs = [];
@@ -210,7 +215,7 @@ final class PabxSipStack {
   }
 
   Future<void> start() async {
-    final n = sipWorkersFor(config);
+    final n = _merged?.workers ?? 0;
     if (n == 0) {
       await calls.start();
     } else {
@@ -225,6 +230,7 @@ final class PabxSipStack {
         events: events,
         contact: _contact,
         media: media,
+        activity: _merged,
         onError: _onError,
       );
       _workerSubs
@@ -244,6 +250,7 @@ final class PabxSipStack {
     await trunks.stop();
     if (_workers case final w?) {
       await w.stop();
+      await _merged?.close();
     } else {
       await calls.stop();
     }

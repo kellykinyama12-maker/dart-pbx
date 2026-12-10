@@ -100,7 +100,7 @@ messages rather than shared objects.
 - **Exit:** the relay's added median latency drops below 1 ms (the open
   P2 target), and packets per core at least double.
 
-### C4. Call workers: sharded SIP signalling 🟨 (S1 ✅)
+### C4. Call workers: sharded SIP signalling 🟨 (S1 ✅ S2 ✅)
 
 **Measured first** (C4.0, `benchmark/sip_bench.dart`): one isolate
 handles ~400 calls/s (digest-authenticated, ~16 SIP messages each)
@@ -130,7 +130,7 @@ it.
   and the media worker pool. Registrations and subscriptions are a small
   share of traffic; calls are the bulk.
 - **Call workers** (`pbx.sipWorkers`: a count, `auto` = cores − 1
-  between 1 and 8, or 0 = the single isolate, the default until S2)
+  between 1 and 8, or 0 = the single isolate, the default until S3)
   each run a `PabxCallEngine` (`CallRouter`, `B2bua`, call events, park
   timers: the same code the single-isolate stack runs) over an isolate
   transport whose `send` goes back to the front. They get a copy of the
@@ -153,19 +153,30 @@ it.
 
   *Changed from the first design:* a Call-ID → worker pin table needed
   to know when every dialog (including challenged INVITEs that never
-  became calls) is dead; hashing needs no state. Affinity (a
-  transferor's two calls on one worker) becomes an override for the
-  calls that need it in S2.
-- **Global activity:** each worker owns the activity of its calls and
-  publishes compact deltas; the front merges them (BLF, busy, pickup
-  groups, park slots) and pushes the merged view back, so "is 101 in a
-  call?" stays a local lookup. The owner stays authoritative: two
-  pickups racing for one call both reach its worker, which picks one.
-- **Handoff:** pickup, directed pickup and park retrieve name a call on
-  another worker. The worker that got the INVITE answers nothing and
-  hands it back; the front pins its Call-ID to the owning worker and
-  delivers it there, marked as already authenticated as the extension
-  (metadata on the isolate message, never a SIP header).
+  became calls) is dead; hashing needs no state. The calls that must be
+  elsewhere are pinned instead (below).
+- **Global activity** (S2): each worker owns the activity of its calls
+  and reports each changed call as a `CallSnapshot`; the front merges
+  them (`MergedActivity`: BLF lamps and park slots read it) and tells
+  each worker which extensions are in an answered call *on another
+  worker*, so "is 101 in a call?" (call waiting off) stays a local
+  lookup. The owner stays authoritative: two pickups racing for one
+  call both reach its worker, which picks one.
+- **New INVITEs that must meet a call** (S2) are classified at the
+  front, synchronously, as the dial plan would read them (feature codes
+  after the withhold prefix; the caller from `From`): a pickup or
+  directed pickup goes to the worker of the oldest matching ringing
+  call, a park retrieve to the worker of the parked call, and any other
+  call from an extension (not a PBX trunk extension) to the worker of
+  that extension's latest call, so a transferor's consultation call
+  meets the first call in one B2BUA. The choice is pinned by Call-ID so
+  the challenged INVITE's retry, CANCEL and ACK follow it; pins are
+  swept once their call has ended and no message came for 64 s.
+  *Changed from the first design:* no handoff between workers (a
+  worker would have to give up an INVITE transaction it already
+  started); the front decides before any worker sees the INVITE.
+- **Round-robin ring groups** (S2) take their next start position from
+  the front, so the rotation is shared.
 
 **Stages**, each behind `sipWorkers: 0` until it passes the full
 protocol plus the SIP benchmark:
@@ -173,13 +184,21 @@ protocol plus the SIP benchmark:
 | Stage | Work | Exit |
 |---|---|---|
 | S1 ✅ | dart_sip: B2BUA takes Call-ID/branch factories (U-041). `PabxCallEngine`; isolate transport, dispatcher, call workers with the store copy, remote locations, trunk states, events and media through the front | Done: interop passes with `sipWorkers` 2 (39 pass; the 8 cross-call tests are skipped until S2); `sip_bench` 1 600 calls/s with 0 failures on 2 or 4 workers (one isolate: 29 % fail at 1 200); perf gate `sip1000cps+w4` |
-| S2 | Activity deltas and merged view; BLF from it; handoff for pickup and retrieve; affinity for transfers | The whole interop suite passes with `sipWorkers` 2 and `auto` |
-| S3 | Load: 1 000 calls/s on a 4-core server (not just 4 workers on 16 cores); soak; default `sipWorkers: auto` | Target met with 0 failures on a 4-vCPU machine; CI runs the interop suite with call workers (S1 already runs it with the cross-call tests skipped) |
+| S2 ✅ | Call snapshots and merged view; BLF from it; busy pushed to workers; pickup, retrieve and affinity by classifying new INVITEs at the front; shared round-robin | Done: the whole interop suite (47) passes with `sipWorkers` 2 and 4 (7 runs); real-UDP tests force a pickup and a busy across workers (and fail without S2); `sip_bench` unchanged (1 600 calls/s, 0 failures, 4 workers) |
+| S3 | Load: 1 000 calls/s on a 4-core server (not just 4 workers on 16 cores); soak; default `sipWorkers: auto` (and what `auto` means on 1–2 cores) | Target met with 0 failures on a 4-vCPU machine |
 
-Known limit: a call stays on its worker for life; an attended transfer
-between calls that ended up on different workers (e.g. both set up at
-the same instant from different devices of one extension) is refused
-with 488 and logged, rather than bridged across workers.
+Known limits:
+- A call stays on its worker for life. An attended transfer between
+  calls on different workers (both set up at the same instant from
+  different devices of one extension, or the consultation call placed
+  from a device whose `From` isn't the extension's SIP user) is refused
+  (the worker doesn't know the call `Replaces` names) rather than
+  bridged across workers.
+- Busy and pickup see other workers' calls a moment late (one message
+  hop); two calls to a call-waiting-off extension within that moment
+  may both ring, as two simultaneous calls could on any PBX.
+- Workers copy the store at start: extension, trunk and route changes
+  need a restart while `sipWorkers` is above 0.
 
 ### C5. Several processes and machines
 

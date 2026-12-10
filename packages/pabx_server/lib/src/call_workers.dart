@@ -35,16 +35,21 @@ int sipWorkersFor(PabxConfig config, {int? cores}) =>
 ///    dialog the PBX did not create (A legs) reaches the same worker.
 ///
 /// Prefixes naming no worker (`k >= workers`) fall through to the hash.
-int callWorkerFor(SipMessage message, int workers) {
+/// [CallWorkerPool] puts some new calls elsewhere (pickup, park
+/// retrieve, an extension's further calls) and remembers them by Call-ID.
+int callWorkerFor(SipMessage message, int workers) =>
+    taggedWorker(message, workers) ?? _fnv1a(message.callId ?? '') % workers;
+
+/// The worker [message]'s branch (responses) or Call-ID names, if any
+/// ([callWorkerFor] rules 1 and 2).
+int? taggedWorker(SipMessage message, int workers) {
   if (message is SipResponse) {
     final via = message.firstHeader('via')?.value();
     final k = via == null ? null : _branchWorker(via);
     if (k != null && k < workers) return k;
   }
-  final callId = message.callId ?? '';
-  final k = _callIdWorker(callId);
-  if (k != null && k < workers) return k;
-  return _fnv1a(callId) % workers;
+  final k = _callIdWorker(message.callId ?? '');
+  return k != null && k < workers ? k : null;
 }
 
 const _cookie = 'z9hG4bK';
@@ -92,9 +97,17 @@ typedef SideMediaPolicy = ({List<String>? codecs, SrtpPolicy? srtp});
 /// published on [events] as if the calls ran here.
 ///
 /// Workers start with the store as it is: entities changed later are not
-/// seen by calls until restart. Each worker's `ExtensionActivity` knows
-/// only its own calls (busy, pickup, park and BLF across workers are
-/// stage S2).
+/// seen by calls until restart.
+///
+/// Calls share state through the main isolate (C4 S2): each worker
+/// reports its calls' changes ([CallSnapshot]s), merged into [activity]
+/// (busy lamps read it), and is told which extensions are in a call on
+/// another worker (busy when call waiting is off). A new INVITE goes to
+/// the worker with the call it takes over (pickup, park retrieve), else
+/// to the worker of the caller's latest call (so an attended transfer's
+/// two calls meet in one B2BUA), else by [callWorkerFor]; the choice is
+/// remembered by Call-ID for the dialog's later messages. Round-robin
+/// ring groups rotate here.
 ///
 /// A worker that dies is logged; its calls are lost, and messages for
 /// it go to the next live worker, which rejects what it doesn't know.
@@ -105,7 +118,26 @@ final class CallWorkerPool {
     this.events,
     this.media,
     this.onError,
+    this.activity,
+    this._features,
   );
+
+  /// Every worker's calls, merged.
+  final MergedActivity activity;
+  final FeatureCodes _features;
+
+  /// Extensions by SIP user, and pickup groups' members, from the store
+  /// at start (like the workers' copies).
+  final Map<String, Extension> _bySipUser = {};
+  final Map<String, Set<ExtensionNumber>> _pickupGroups = {};
+
+  /// Call-IDs of calls put on a worker other than their hash's, with when
+  /// a message for them was last seen ([_sweep]).
+  final Map<String, ({int worker, int seenMs})> _pins = {};
+  final Stopwatch _clock = Stopwatch()..start();
+  Timer? _sweeper;
+
+  final Map<ExtensionNumber, int> _rotation = {};
 
   /// The calls lane the workers send through.
   final SipTransport transport;
@@ -133,15 +165,33 @@ final class CallWorkerPool {
     required EventBus events,
     required NameAddr contact,
     RtpengineTransport? media,
+    MergedActivity? activity,
     void Function(Object error, StackTrace stack)? onError,
   }) async {
     if (workers < 1) throw ArgumentError.value(workers, 'workers', '>= 1');
-    final pool = CallWorkerPool._(transport, locations, events, media, onError);
+    final pool = CallWorkerPool._(
+      transport,
+      locations,
+      events,
+      media,
+      onError,
+      activity ?? MergedActivity(workers),
+      dialplanConfig.features,
+    );
     final ready = <int, Completer<SendPort>>{
       for (var i = 0; i < workers; i++) i: Completer<SendPort>(),
     };
     pool._inbox.listen((msg) => pool._onMessage(msg, ready));
     final extensions = await store.extensions.all();
+    for (final e in extensions) {
+      pool._bySipUser[e.sipUser.value] = e;
+      if (e.pickupGroup case final g?) {
+        (pool._pickupGroups[g] ??= {}).add(e.number);
+      }
+    }
+    pool._sweeper = Timer.periodic(const Duration(seconds: 30), (_) {
+      pool._sweep();
+    });
     final trunks = await store.trunks.all();
     final routes = await store.inboundRoutes.all();
     try {
@@ -192,19 +242,86 @@ final class CallWorkerPool {
   int get activeCalls => _workers.fold(0, (n, w) => n + w.active);
   int get ringingCalls => _workers.fold(0, (n, w) => n + w.ringing);
 
-  /// Hands [inbound] to its worker ([callWorkerFor]).
-  void dispatch(InboundSipMessage inbound) {
-    final w = _live(callWorkerFor(inbound.message, _workers.length));
-    w?.port?.send(inbound);
+  /// Hands [inbound] to its worker.
+  void dispatch(InboundSipMessage inbound) =>
+      _live(workerFor(inbound.message))?.port?.send(inbound);
+
+  /// The worker for [message] (see the class comment).
+  int workerFor(SipMessage message) {
+    final n = _workers.length;
+    final tagged = taggedWorker(message, n);
+    if (tagged != null) return tagged;
+    final callId = message.callId ?? '';
+    final pin = _pins[callId];
+    if (pin != null) {
+      _pins[callId] = (worker: pin.worker, seenMs: _clock.elapsedMilliseconds);
+      return pin.worker;
+    }
+    if (message is SipRequest && message.method == 'INVITE') {
+      final k = _newCallWorker(message);
+      if (k != null && k < n) {
+        _pins[callId] = (worker: k, seenMs: _clock.elapsedMilliseconds);
+        return k;
+      }
+    }
+    return _fnv1a(callId) % n;
+  }
+
+  /// Where a new INVITE from an extension must go, if it matters: the
+  /// worker of the call it picks up or retrieves, or of the caller's
+  /// latest call. As the dial plan reads it, synchronously.
+  int? _newCallWorker(SipRequest req) {
+    final String? dialled;
+    final String? fromUser;
+    try {
+      if (req.parseTo().tag != null) return null;
+      dialled = SipUri.parse(req.requestUri).user;
+      fromUser = req.parseFrom().uri.user;
+    } on SipParseError {
+      return null;
+    }
+    final caller = fromUser == null ? null : _bySipUser[fromUser];
+    if (dialled == null || caller == null) return null;
+    final f = _features;
+    final dial = f.stripWithhold(dialled).$1;
+    if (dial == f.pickup) {
+      final group = _pickupGroups[caller.pickupGroup];
+      if (group == null) return null;
+      return activity
+          .ringingCall(group.contains, notFrom: caller.number)
+          ?.worker;
+    }
+    if (f.parkSlots.contains(dial)) return activity.workerOfParked(dial);
+    if (dial.startsWith(f.directedPickup)) {
+      final target =
+          ExtensionNumber.tryParse(dial.substring(f.directedPickup.length));
+      if (target != null) {
+        return activity
+            .ringingCall((n) => n == target, notFrom: caller.number)
+            ?.worker;
+      }
+    }
+    // Another PBX registered as an extension places many calls at once.
+    if (caller.trunk) return null;
+    return activity.workerOf(caller.number);
+  }
+
+  /// Forgets pins of calls that ended (or never started) and saw no
+  /// message for 64 s (RFC 3261 64*T1: retransmissions are over).
+  void _sweep() {
+    final now = _clock.elapsedMilliseconds;
+    _pins.removeWhere(
+      (id, p) => now - p.seenMs > 64000 && activity.workerOfCall(id) == null,
+    );
   }
 
   /// Hangs up the call with A-leg [callId] on the worker that has it.
   void hangup(String callId) {
-    final k = _callIdWorker(callId);
-    final w = _live(
-      k != null && k < _workers.length ? k : _fnv1a(callId) % _workers.length,
-    );
-    w?.port?.send(('hangup', callId));
+    final k = activity.workerOfCall(callId) ??
+        _pins[callId]?.worker ??
+        _callIdWorker(callId) ??
+        _fnv1a(callId);
+    _live(k % _workers.length)?.port?.send(('hangup', callId));
   }
 
   /// A trunk host went up or down (`TrunkMonitor.changes`).
@@ -228,6 +345,7 @@ final class CallWorkerPool {
   Future<void> stop() async {
     if (_closed) return;
     _closed = true;
+    _sweeper?.cancel();
     for (final w in _workers) {
       if (w.alive && w.port != null) {
         w.port!.send('stop');
@@ -286,6 +404,12 @@ final class CallWorkerPool {
         );
       case ('event', final PabxEvent event):
         events.emit(event);
+      case ('act', final int k, final String callId, final CallSnapshot? c):
+        _pushBusy(activity.apply(k, callId, c));
+      case ('rr', final int k, final int id, final ExtensionNumber group):
+        final start = _rotation[group] ?? 0;
+        _rotation[group] = start + 1;
+        _reply(k, id, () async => start);
       case ('ended', final String callId):
         _policies.remove(callId);
       case ('load', final int k, final int active, final int ringing):
@@ -311,6 +435,13 @@ final class CallWorkerPool {
     }
   }
 
+  void _pushBusy(List<BusyChange> changes) {
+    for (final c in changes) {
+      final w = _workers.elementAtOrNull(c.worker);
+      if (w != null && w.alive) w.port?.send(('busy', c.number, c.busy));
+    }
+  }
+
   void _reply(int k, int id, Future<Object?> Function() result) {
     Future.sync(result).then(
       (v) => _workers.elementAtOrNull(k)?.port?.send(('r', id, v, null)),
@@ -330,6 +461,7 @@ final class CallWorkerPool {
       StackTrace.empty,
     );
     w.active = w.ringing = 0;
+    _pushBusy(activity.dropWorker(k));
   }
 }
 
@@ -407,6 +539,12 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
   });
   final events = EventBus();
   events.events.listen((e) => front.send(('event', e)));
+  final activity = ExtensionActivity(trackChanges: true);
+  activity.changes.listen((_) {
+    for (final (id, call) in activity.takeChanges()) {
+      front.send(('act', k, id, call));
+    }
+  });
   final up = <(TrunkId, String), bool>{};
   late final PabxCallEngine engine;
   final anchor = s.media
@@ -439,6 +577,9 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
     transport: transport,
     contact: NameAddr.parse(s.contact),
     hostUp: (trunk, host) => up[(trunk.id, host)] ?? true,
+    activity: activity,
+    nextRotation: (group) async =>
+        (await ask((id) => ('rr', k, id, group)))! as int,
     bodyRewriter: anchor == null ? null : anchorBodyRewriter(anchor),
     branchFactory: () => 'w$k-${token(16)}',
     callIdFactory: () => 'w$k.${token(20)}',
@@ -474,6 +615,8 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
         if (trunk != null) engine.router.trunkResolved(trunk, address);
       case ('hangup', final String callId):
         unawaited(engine.b2bua.hangup(callId));
+      case ('busy', final ExtensionNumber number, final bool busy):
+        activity.setBusyElsewhere(number, busy: busy);
       case 'stop':
         load.cancel();
         await engine.stop();

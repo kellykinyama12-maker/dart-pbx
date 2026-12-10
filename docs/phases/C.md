@@ -22,7 +22,7 @@ which runs, and stops at the first failure:
 | Loopback tests | Real sockets: PBX, phones, relay, simulated Teams |
 | Interop, `PBX_MEDIA=direct` | 47 tests: real flutter_sip_ua phones, PBX out of the media path |
 | Interop, `PBX_MEDIA=inprocess` | The same 47 tests with the PBX relaying media, on media workers and on the main isolate |
-| Interop, `PBX_SIP_WORKERS=2` | The same tests with calls on two call worker isolates (the 8 that need cross-call state skip until C4 S2) |
+| Interop, `PBX_SIP_WORKERS=2` | The same 47 tests with calls on two call worker isolates |
 | Perf gate (`tool/perf_regress.dart`) | Relay latency and loss, and SIP call setup (`sip_bench`), against `tool/perf_baseline.json` |
 
 The interop suites fail any test that leaves a call open in the PBX
@@ -264,3 +264,28 @@ the handler runs (RFC 3261 §17.2.2). This could hit any UDP caller
 - `sip_bench` printed its result line and called `exit(0)`, which does
   not wait for a piped stdout; a run could lose its result. It flushes
   first now.
+
+## C4 S2 — Call state shared across call workers ✅
+
+With call workers, every feature now works as on one isolate (design:
+[CONCURRENCY.md §C4](../plans/CONCURRENCY.md)):
+
+| Feature | How |
+|---|---|
+| BLF lamps, park slot lamps | Workers report each changed call (`CallSnapshot`); the main isolate merges them (`MergedActivity`), which `BlfServer` reads through `ActivityView` |
+| Busy (call waiting off), ring group members | The main isolate tells each worker which extensions are in an answered call on another worker (`setBusyElsewhere`) |
+| Pickup, directed pickup, park retrieve | The main isolate classifies new INVITEs by feature code and sends them to the worker that has the target call; the Call-ID is pinned so the digest retry follows |
+| Attended transfer | Affinity: an extension's new call goes to the worker of its latest call, so both calls meet in one B2BUA |
+| Round-robin ring groups | The rotation counter lives on the main isolate (`CallRouter.nextRotation`) |
+
+- Tests: `MergedActivity` and change tracking (6, `pabx_call`); real-UDP
+  tests that **choose Call-IDs hashing to the other worker** for a
+  directed pickup (with its 407 retry) and a call-waiting-off busy.
+  With classification and the busy push disabled they fail (404 and
+  200), so they guard the cross-worker paths. Interop: all 47 tests
+  with `sipWorkers` 2 (3 runs) and 4 (3 runs, plus one in CI); the
+  skips are gone.
+- Cost: none measurable. `sip_bench` 1 600 calls/s, 0 failures, setup
+  p99 12.5 ms on 4 workers (14 ms before S2); 1 000 calls/s p99 9.4 ms.
+- `sipWorkers` stays `0` by default until S3 (a 4-core measurement, a
+  soak, and what `auto` should mean on 1–2 cores).

@@ -9,6 +9,7 @@ import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_auth/sip_auth.dart';
 import 'package:sip_core/sip_core.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 import 'package:sip_transport/sip_transport.dart';
@@ -41,12 +42,14 @@ Content-Length: 0
 
 ''';
 
-/// A UDP SIP peer on 127.0.0.1 that answers INVITEs (180, 200) and BYEs
-/// (200), and records what it receives. Like a real UA it retransmits
-/// its INVITEs and BYEs until answered and ACKs every 2xx, so a burst
-/// that overflows a socket buffer only slows a call down.
+/// A UDP SIP peer on 127.0.0.1 that answers INVITEs (180, then 200
+/// unless it only [rings]) and BYEs (200), and records what it receives.
+/// Like a real UA it retransmits its INVITEs and BYEs until answered,
+/// ACKs every 2xx, and with a [password] answers 407 challenges as
+/// [user], so a burst that overflows a socket buffer only slows a call
+/// down.
 final class _Peer {
-  _Peer._(this.socket) {
+  _Peer._(this.socket, {this.user, this.password, this.rings = false}) {
     socket.listen((event) {
       if (event != RawSocketEvent.read) return;
       for (var dg = socket.receive(); dg != null; dg = socket.receive()) {
@@ -58,16 +61,31 @@ final class _Peer {
     });
   }
 
-  static Future<_Peer> start() async => _Peer._(
+  static Future<_Peer> start({
+    String? user,
+    String? password,
+    bool rings = false,
+  }) async =>
+      _Peer._(
         // Not reuseAddress: Linux may give two such sockets one port.
         await RawDatagramSocket.bind(
           InternetAddress.loopbackIPv4,
           0,
           reuseAddress: false,
         ),
+        user: user,
+        password: password,
+        rings: rings,
       );
 
   final RawDatagramSocket socket;
+  final String? user;
+  final String? password;
+
+  /// Answer INVITEs with 180 only (CANCEL then gets 200 and 487).
+  final bool rings;
+  final Map<String, (SipRequest, int)> _ringing = {};
+  final _responder = DigestResponder();
   final List<SipMessage> received = [];
   final _responses = StreamController<SipResponse>.broadcast();
   late int pbxPort;
@@ -82,6 +100,9 @@ final class _Peer {
 
   void _onRequest(SipRequest req, int from) {
     switch (req.method) {
+      case 'INVITE' when rings:
+        _ringing[req.callId!] = (req, from);
+        _reply(req, from, 180, 'Ringing');
       case 'INVITE':
         _reply(req, from, 180, 'Ringing');
         _reply(req, from, 200, 'OK', sdp: true);
@@ -96,7 +117,12 @@ final class _Peer {
         );
       case 'ACK':
         _unacked.remove(req.callId)?.cancel();
-      case 'BYE' || 'CANCEL':
+      case 'CANCEL':
+        _reply(req, from, 200, 'OK');
+        if (_ringing.remove(req.callId) case (final invite, final to)?) {
+          _reply(invite, to, 487, 'Request Terminated');
+        }
+      case 'BYE':
         _reply(req, from, 200, 'OK');
     }
   }
@@ -104,11 +130,75 @@ final class _Peer {
   final Map<String, Timer> _unacked = {};
 
   void _onResponse(SipResponse r) {
-    if (r.statusCode == 200 &&
-        r.firstHeader('cseq')!.value().endsWith('INVITE')) {
-      send(_inDialog('ACK', r, 1));
+    final cseq = r.firstHeader('cseq')!.value();
+    if (r.statusCode == 200 && cseq.endsWith('INVITE')) {
+      send(_inDialog('ACK', r, int.parse(cseq.split(' ').first)));
+    } else if (r.statusCode >= 300 && cseq.endsWith('INVITE')) {
+      _ackFailure(r, cseq);
+      if (r.statusCode == 407 && cseq == '1 INVITE' && password != null) {
+        _authenticate(r);
+      }
     }
     _responses.add(r);
+  }
+
+  /// The ACK for a non-2xx final response (same branch as the INVITE).
+  void _ackFailure(SipResponse r, String cseq) {
+    final n = cseq.split(' ').first;
+    send('''
+ACK ${_dialled[r.callId]} SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-${r.callId}-$n;rport
+Max-Forwards: 70
+From: ${r.firstHeader('from')!.value()}
+To: ${r.firstHeader('to')!.value()}
+Call-ID: ${r.callId}
+CSeq: $n ACK
+Content-Length: 0
+
+''');
+  }
+
+  final Map<String, String> _dialled = {};
+
+  void _authenticate(SipResponse challenge) {
+    final callId = challenge.callId!;
+    final uri = _dialled[callId]!;
+    final answer = _responder.answer(
+      challenge: AuthHeader.parse(
+        challenge.firstHeader('proxy-authenticate')!.value(),
+      ),
+      method: 'INVITE',
+      digestUri: uri,
+      username: user!,
+      password: password!,
+    );
+    unawaited(
+      _transact(
+        _invite(uri, callId, 2, auth: '$answer'),
+        callId,
+        'INVITE',
+        (r) => r.firstHeader('cseq')!.value() == '2 INVITE',
+      ),
+    );
+  }
+
+  String _invite(String uri, String callId, int cseq, {String? auth}) {
+    final body = _sdp(port);
+    final from =
+        user == null ? '<sip:+260977000001@127.0.0.1>' : '<sip:$user@$_domain>';
+    return '''
+INVITE $uri SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-$callId-$cseq;rport
+Max-Forwards: 70
+From: $from;tag=c-$callId
+To: <sip:${SipUri.parse(uri).user}@$_domain>
+Call-ID: $callId
+CSeq: $cseq INVITE
+Contact: <sip:caller@127.0.0.1:$port>
+${auth == null ? '' : 'Proxy-Authorization: $auth\n'}Content-Type: application/sdp
+Content-Length: ${body.length}
+
+$body''';
   }
 
   void _reply(
@@ -165,40 +255,30 @@ final class _Peer {
   }
 
   /// Calls [did] at the PBX with Call-ID [callId]; returns the final
-  /// response to the INVITE (a 200 is ACKed).
+  /// response to the INVITE (a 200 is ACKed; a 407 is answered when the
+  /// peer has a password).
   Future<SipResponse> call(String did, String callId) async {
-    final body = _sdp(port);
+    final uri = 'sip:$did@127.0.0.1:$pbxPort';
+    _dialled[callId] = uri;
     final answered = _responses.stream.firstWhere(
       (r) =>
           r.callId == callId &&
           r.statusCode >= 200 &&
+          !(r.statusCode == 407 && password != null) &&
           r.firstHeader('cseq')!.value().endsWith('INVITE'),
     );
     // Retransmitted until anything comes back (RFC 3261 timer A).
-    await _transact(
-      '''
-INVITE sip:$did@127.0.0.1:$pbxPort SIP/2.0
-Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-$callId-1;rport
-Max-Forwards: 70
-From: <sip:+260977000001@127.0.0.1>;tag=c-$callId
-To: <sip:$did@$_domain>
-Call-ID: $callId
-CSeq: 1 INVITE
-Contact: <sip:carrier@127.0.0.1:$port>
-Content-Type: application/sdp
-Content-Length: ${body.length}
-
-$body''',
-      callId,
-      'INVITE',
-      (_) => true,
-    );
+    await _transact(_invite(uri, callId, 1), callId, 'INVITE', (_) => true);
     return answered.timeout(const Duration(seconds: 10));
   }
 
   /// Hangs up the call [ok] answered; returns the BYE's final status.
   Future<int> hangup(SipResponse ok) async => (await _transact(
-        _inDialog('BYE', ok, 2),
+        _inDialog(
+          'BYE',
+          ok,
+          int.parse(ok.firstHeader('cseq')!.value().split(' ').first) + 1,
+        ),
         ok.callId!,
         'BYE',
         (r) => r.statusCode >= 200,
@@ -206,7 +286,7 @@ $body''',
           .statusCode;
 
   String _inDialog(String method, SipResponse ok, int cseq) => '''
-$method sip:pbx@127.0.0.1:$pbxPort SIP/2.0
+$method ${_remoteTarget(ok)} SIP/2.0
 Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-${ok.callId}-$method;rport
 Max-Forwards: 70
 From: ${ok.firstHeader('from')!.value()}
@@ -216,6 +296,13 @@ CSeq: $cseq $method
 Content-Length: 0
 
 ''';
+
+  /// Where in-dialog requests go: the PBX's Contact in [ok].
+  String _remoteTarget(SipResponse ok) =>
+      RegExp('<([^>]+)>')
+          .firstMatch(ok.firstHeader('contact')?.value() ?? '')
+          ?.group(1) ??
+      'sip:pbx@127.0.0.1:$pbxPort';
 
   void close() {
     for (final t in _unacked.values) {
@@ -414,4 +501,134 @@ void main() {
       });
     });
   }
+
+  group('sipWorkers: 2, call state shared across workers', () {
+    late PabxSipStack pbx;
+    late MultiSipTransport transport;
+    late _Peer alice;
+    late _Peer bob;
+    late _Peer carol;
+    late List<PabxEvent> events;
+
+    /// A Call-ID that [callWorkerFor] puts on [worker] of 2.
+    String idOn(int worker, String prefix) {
+      for (var i = 0;; i++) {
+        final id = '$prefix-$i';
+        if (callWorkerFor(_parse(_request(id)), 2) == worker) return id;
+      }
+    }
+
+    Extension ext(String number, String user, {bool callWaiting = true}) =>
+        Extension(
+          number: ExtensionNumber(number),
+          sipUser: SipUser(user),
+          ha1: computeHa1(
+            algorithm: DigestAlgorithm.md5,
+            username: user,
+            realm: _domain,
+            password: 'pw-$user',
+          ),
+          callWaiting: callWaiting,
+        );
+
+    /// alice (100, call waiting off) is registered and [ringsOnly] or
+    /// answers; bob (101) and carol (102) call with digest.
+    Future<void> start({required bool ringsOnly}) async {
+      alice = await _Peer.start(rings: ringsOnly);
+      bob = await _Peer.start(user: 'bob', password: 'pw-bob');
+      carol = await _Peer.start(user: 'carol', password: 'pw-carol');
+      final probe =
+          await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      probe.close();
+      final store = InMemoryPabxStore();
+      await store.extensions.put(ext('100', 'alice', callWaiting: false));
+      await store.extensions.put(ext('101', 'bob'));
+      await store.extensions.put(ext('102', 'carol'));
+      final locations = InMemoryLocationService();
+      await locations.upsert(
+        Binding(
+          aor: canonicalAor(SipUri.parse('sip:alice@$_domain')),
+          contactUriKey: 'sip:alice@127.0.0.1:${alice.port}',
+          contact: NameAddr.parse('<sip:alice@127.0.0.1:${alice.port}>'),
+          callId: 'reg',
+          cseq: 1,
+          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          source: Endpoint(
+            address: InternetAddress.loopbackIPv4,
+            port: alice.port,
+            protocol: TransportProtocol.udp,
+          ),
+        ),
+      );
+      final config = PabxConfig(
+        domain: _domain,
+        bindAddress: '127.0.0.1',
+        sipPort: port,
+        sipWorkers: 2,
+      );
+      transport = await openSipTransports(config, baseDir: '.');
+      pbx = PabxSipStack(
+        config: config,
+        dialplanConfig: DialplanConfig(),
+        store: store,
+        transport: transport,
+        locations: locations,
+      );
+      events = [];
+      pbx.events.events.listen(events.add);
+      await pbx.start();
+      alice.pbxPort = bob.pbxPort = carol.pbxPort = port;
+    }
+
+    tearDown(() async {
+      await pbx.stop();
+      await transport.close();
+      alice.close();
+      bob.close();
+      carol.close();
+    });
+
+    test('a directed pickup reaches the worker the call rings on', () async {
+      await start(ringsOnly: true);
+      final ringing = idOn(0, 'ringing');
+      final pickup = idOn(1, 'pickup');
+      final carolCall = carol.call('100', ringing);
+      await _until(
+        () =>
+            alice.received.any((m) => m is SipRequest && m.method == 'INVITE'),
+      );
+
+      final picked = await bob.call('**100', pickup);
+
+      expect(picked.statusCode, 200);
+      expect((await carolCall).statusCode, 200);
+      await _until(
+        () =>
+            alice.received.any((m) => m is SipRequest && m.method == 'CANCEL'),
+      );
+      expect(await carol.hangup(await carolCall), 200);
+      await _until(() => events.whereType<CallEnded>().length == 1);
+      expect(events.whereType<CallAnswered>().single.pickedUp, isTrue);
+    });
+
+    test('call waiting off: busy for an answer on the other worker', () async {
+      await start(ringsOnly: false);
+      final first = await carol.call('100', idOn(0, 'first'));
+      expect(first.statusCode, 200);
+      await _until(() => pbx.activeCalls == 1);
+
+      final second = await bob.call('100', idOn(1, 'second'));
+
+      expect(second.statusCode, 486);
+      expect(
+        alice.received
+            .where((m) => m is SipRequest && m.method == 'INVITE')
+            .length,
+        1,
+        reason: 'alice never rang again',
+      );
+      expect(await carol.hangup(first), 200);
+    });
+  });
 }

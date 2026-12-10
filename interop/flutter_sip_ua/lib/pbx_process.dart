@@ -2,16 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// The skip reason for tests that need call state shared by all calls:
-/// busy extensions, pickup, park slots, lamps, joining two calls, ring
-/// group rotation. With call workers (`PBX_SIP_WORKERS` not 0) each
-/// worker knows only its own calls until docs/plans/CONCURRENCY.md C4
-/// stage S2; `null` (run) otherwise.
-final String? needsSharedCallState =
-    (Platform.environment['PBX_SIP_WORKERS'] ?? '0') == '0'
-    ? null
-    : 'needs call state shared across call workers (C4 S2)';
-
 /// A real `pabx_server` process on a loopback UDP port, started from the
 /// dart_pabx workspace with a generated YAML config.
 final class PbxProcess {

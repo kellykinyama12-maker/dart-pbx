@@ -41,6 +41,8 @@ final class PabxCallEngine {
     B2buaBodyRewriter? bodyRewriter,
     String Function()? branchFactory,
     String Function()? callIdFactory,
+    ExtensionActivity? activity,
+    Future<int> Function(ExtensionNumber group)? nextRotation,
     void Function(Object error, StackTrace stack)? onError,
   }) : _scheduler = scheduler {
     final digest = DigestChallenger(
@@ -60,6 +62,8 @@ final class PabxCallEngine {
       resolveHost: resolveHost,
       transports: listenerProtocols(config),
       hostUp: hostUp,
+      activity: activity,
+      nextRotation: nextRotation,
     );
     tlsPort = config.listeners
             .where((l) => l.transport == SipTransportKind.tls)

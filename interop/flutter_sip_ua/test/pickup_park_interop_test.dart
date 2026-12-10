@@ -124,7 +124,7 @@ extensions:
       alice.ua.hangup(out.id);
       await carol.expectState(pickup, CallState.ended);
       await pbx.waitForEvent('ended: answered', since: since);
-    }, skip: needsSharedCallState);
+    });
 
     test('directed pickup (**101), and nothing to pick up', () async {
       final alice = await registered('alice');
@@ -142,7 +142,7 @@ extensions:
       await bob.expectState(atBob, CallState.ended);
       dave.ua.hangup(pickup.id);
       await alice.expectState(out, CallState.ended);
-    }, skip: needsSharedCallState);
+    });
   });
 
   group('park', () {
@@ -163,7 +163,7 @@ extensions:
       alice.ua.hangup(out.id);
       await carol.expectState(retrieve, CallState.ended);
       await pbx.waitForEvent('ended: answered', since: since);
-    }, skip: needsSharedCallState);
+    });
 
     test('an unretrieved call rings back whoever parked it', () async {
       final alice = await registered('alice');
