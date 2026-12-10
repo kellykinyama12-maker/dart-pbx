@@ -12,6 +12,7 @@ pbx:
     - {transport: wss, port: 443, certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}
   media: inprocess                    # the PBX relays RTP: works with NATed phones
   rtpPorts: 10000-20000               # must match the firewall
+  # mediaWorkers: auto                # media worker isolates: cores - 1, 1..8
   ringTimeoutSeconds: 30
   mediaTimeoutSeconds: 60
   # Extra roots for outbound TLS: Microsoft Teams' DigiCert roots are no

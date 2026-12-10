@@ -42,6 +42,24 @@ relaying real UDP, and a simulated Teams (TLS with test certificates,
 FQDN Contact checks, 183 early media). `--all` also runs the relay
 benchmark. Windows may ask to allow network access the first time.
 
+### The full regression protocol
+
+```bash
+$ dart run tool/ci.dart --full
+```
+
+Runs everything below in one go and stops at the first failure: format,
+analyzer, unit and loopback tests, both interop suites (direct and
+in-process media), and the relay performance gate. Run it before every
+change to call handling, media or concurrency.
+
+**Performance gate** (`dart run tool/perf_regress.dart`, also
+`ci.dart --perf`): builds the relay benchmark for Linux (run in WSL on
+Windows), runs four scenarios of 200 concurrent calls, and fails if
+packets are lost or latency grows past the tolerance against
+`tool/perf_baseline.json`. Baselines are per machine: record one with
+`--update` on the machine you compare on.
+
 ## 3️⃣ Interop with real softphones
 
 Requires the Flutter SDK.
@@ -58,7 +76,10 @@ Starts a real PBX process and drives real
 softphones against it. The suites cover registration and calls, every
 pair of transports, SRTP in each mode, forwarding, ring groups,
 transfers, pickup and park, busy lamps, and CDRs. On a failure, each
-phone's full SIP log is printed with the test.
+phone's full SIP log is printed with the test; add `PBX_SIP_LOG=1` to
+also print every SIP message the PBX sent and received. A test also
+fails if it leaves a call open in the PBX, so no state leaks into the
+next test.
 
 ## 4️⃣ Real audio on Windows
 

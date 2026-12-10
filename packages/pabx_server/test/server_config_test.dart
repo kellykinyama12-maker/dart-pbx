@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_core/pabx_core.dart';
+import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_auth/sip_auth.dart';
@@ -195,6 +196,36 @@ extensions:
     addTearDown(engine.close);
     expect(engine.advertisedAddress.address, '192.0.2.10');
     expect((engine.pool.minPort, engine.pool.maxPort), (30000, 30099));
+  });
+
+  test('mediaWorkers picks the engine: workers, or the main isolate', () async {
+    PabxConfig pbx(int? workers, {int max = 30099}) => PabxConfig(
+          domain: 'pbx.test',
+          media: MediaMode.inprocess,
+          rtpPortMin: 30000,
+          rtpPortMax: max,
+          mediaWorkers: workers,
+        );
+    expect(mediaWorkersFor(pbx(null), cores: 1), 1);
+    expect(mediaWorkersFor(pbx(null), cores: 4), 3);
+    expect(mediaWorkersFor(pbx(0), cores: 4), 0);
+
+    final single =
+        await startMediaEngine(pbx(0), advertiseAddress: '192.0.2.10');
+    addTearDown(single.close);
+    expect(single, isA<InProcessMediaEngine>());
+
+    final pool = await startMediaEngine(pbx(2), advertiseAddress: '192.0.2.10');
+    addTearDown(pool.close);
+    expect(pool, isA<MediaWorkerPool>());
+    expect((pool as MediaWorkerPool).workerCount, 2);
+
+    expect(
+      () =>
+          startMediaEngine(pbx(8, max: 30010), advertiseAddress: '192.0.2.10'),
+      throwsA(isA<FormatException>()
+          .having((e) => e.message, 'message', contains('widen rtpPorts'))),
+    );
   });
 
   test('anchorBodyRewriter offers the caller leg and answers the callee leg',

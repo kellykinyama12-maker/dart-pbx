@@ -1,0 +1,12 @@
+name: pabx_metrics
+description: 'Runtime measurements for dart_pabx: latency percentiles and event-loop lag. No dependencies, usable in any isolate.'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

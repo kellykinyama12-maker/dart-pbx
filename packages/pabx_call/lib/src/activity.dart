@@ -4,18 +4,176 @@ import 'package:pabx_core/pabx_core.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
 import 'package:sip_core/sip_core.dart';
 
+/// What busy lamps read: each extension's calls and the park slots.
+/// [ExtensionActivity] for one isolate's calls; `MergedActivity` for
+/// calls spread over call workers.
+abstract interface class ActivityView {
+  /// Fires (coalesced) after any change.
+  Stream<void> get changes;
+
+  /// What [number] is doing, one entry per call it is in or ringing for.
+  List<ExtensionDialog> dialogsOf(ExtensionNumber number);
+
+  /// The call parked in [slot], if any.
+  String? parkedAt(String slot);
+
+  /// Who waits in parked call [callId] (the side that didn't park it).
+  NameAddr? parkedIdentity(String callId);
+}
+
+/// The parties of a call, as [ActivityView] queries see them.
+abstract interface class CallState {
+  ExtensionNumber? get caller;
+  NameAddr? get callerIdentity;
+  bool get answered;
+  ExtensionNumber? get answeredBy;
+  NameAddr? get calleeIdentity;
+
+  /// The extensions rung for the call (while unanswered).
+  Iterable<ExtensionNumber> get ringingAt;
+}
+
+/// One call's [CallState] at a moment, with its park slot: what a call
+/// worker reports to the main isolate (it can be sent between isolates).
+final class CallSnapshot implements CallState {
+  const CallSnapshot({
+    this.caller,
+    this.callerIdentity,
+    this.answered = false,
+    this.answeredBy,
+    this.calleeIdentity,
+    this.ringingAt = const [],
+    this.parkedIn,
+    this.parkedIdentity,
+  });
+
+  @override
+  final ExtensionNumber? caller;
+  @override
+  final NameAddr? callerIdentity;
+  @override
+  final bool answered;
+  @override
+  final ExtensionNumber? answeredBy;
+  @override
+  final NameAddr? calleeIdentity;
+  @override
+  final List<ExtensionNumber> ringingAt;
+
+  /// The park slot the call waits in, if parked.
+  final String? parkedIn;
+
+  /// Who waits in it, when parked.
+  final NameAddr? parkedIdentity;
+}
+
+/// [number]'s dialogs among [calls] (Call-ID, state), for busy lamps.
+List<ExtensionDialog> dialogsIn(
+  Iterable<(String, CallState)> calls,
+  ExtensionNumber number,
+) =>
+    [
+      for (final (id, c) in calls)
+        if (c.caller == number)
+          ExtensionDialog(
+            callId: id,
+            outgoing: true,
+            answered: c.answered,
+            remote: c.answered ? c.calleeIdentity : null,
+          )
+        else if (c.answered && c.answeredBy == number)
+          ExtensionDialog(
+            callId: id,
+            outgoing: false,
+            answered: true,
+            remote: c.callerIdentity,
+          )
+        else if (!c.answered && c.ringingAt.contains(number))
+          ExtensionDialog(
+            callId: id,
+            outgoing: false,
+            answered: false,
+            remote: c.callerIdentity,
+          ),
+    ];
+
+/// The first (oldest) unanswered call among [calls] ringing an extension
+/// [at] accepts, not placed by [notFrom].
+String? ringingCallIn(
+  Iterable<(String, CallState)> calls,
+  bool Function(ExtensionNumber number) at, {
+  ExtensionNumber? notFrom,
+}) {
+  for (final (id, call) in calls) {
+    if (call.answered || (notFrom != null && call.caller == notFrom)) {
+      continue;
+    }
+    if (call.ringingAt.any(at)) return id;
+  }
+  return null;
+}
+
 /// Which extensions are in an answered call.
 ///
 /// The router records, per call, the calling extension and which
 /// extension each dialled target belongs to; the B2BUA's call events then
 /// say which target answered, who replaced whom in a transfer, and when
 /// the call ended. Used for "busy" when call waiting is off, for
-/// transfers, and later for BLF and pickup.
-final class ExtensionActivity {
+/// transfers, BLF and pickup.
+///
+/// On a call worker it knows only that worker's calls: [trackChanges]
+/// collects which calls changed ([takeChanges]) for the main isolate,
+/// and [setBusyElsewhere] tells [isInCall] about the other workers'.
+final class ExtensionActivity implements ActivityView {
+  ExtensionActivity({this.trackChanges = false});
+
+  /// Collect changed calls for [takeChanges].
+  final bool trackChanges;
+
   final Map<String, _Call> _calls = {};
+
+  Iterable<(String, CallState)> get _states =>
+      _calls.entries.map((e) => (e.key, e.value));
+
+  final Set<String> _dirty = {};
+
+  void _touch(String callId) {
+    if (trackChanges) _dirty.add(callId);
+  }
+
+  /// The calls changed since the last call, with their state now (`null`:
+  /// ended). Only with [trackChanges].
+  List<(String, CallSnapshot?)> takeChanges() {
+    final out = [for (final id in _dirty) (id, snapshot(id))];
+    _dirty.clear();
+    return out;
+  }
+
+  /// [callId]'s state now; `null` for an unknown call.
+  CallSnapshot? snapshot(String callId) {
+    final c = _calls[callId];
+    if (c == null) return null;
+    return CallSnapshot(
+      caller: c.caller,
+      callerIdentity: c.callerIdentity,
+      answered: c.answered,
+      answeredBy: c.answeredBy,
+      calleeIdentity: c.calleeIdentity,
+      ringingAt: c.answered ? const [] : c.targets.values.toSet().toList(),
+      parkedIn: c.parking?.slot,
+      parkedIdentity: c.parking == null ? null : parkedIdentity(callId),
+    );
+  }
+
+  final Set<ExtensionNumber> _busyElsewhere = {};
+
+  /// Whether [number] is in an answered call on another call worker.
+  void setBusyElsewhere(ExtensionNumber number, {required bool busy}) =>
+      busy ? _busyElsewhere.add(number) : _busyElsewhere.remove(number);
 
   /// Fires (asynchronously, coalesced per microtask) after any change, for
   /// busy lamps.
+  @override
   Stream<void> get changes => _changes.stream;
   final StreamController<void> _changes = StreamController<void>.broadcast();
   bool _changePending = false;
@@ -29,31 +187,9 @@ final class ExtensionActivity {
     });
   }
 
-  /// What [number] is doing, one entry per call it is in or ringing for.
-  List<ExtensionDialog> dialogsOf(ExtensionNumber number) => [
-        for (final MapEntry(key: id, value: c) in _calls.entries)
-          if (c.caller == number)
-            ExtensionDialog(
-              callId: id,
-              outgoing: true,
-              answered: c.answered,
-              remote: c.answered ? c.calleeIdentity : null,
-            )
-          else if (c.answered && c.answeredBy == number)
-            ExtensionDialog(
-              callId: id,
-              outgoing: false,
-              answered: true,
-              remote: c.callerIdentity,
-            )
-          else if (!c.answered && c.targets.values.contains(number))
-            ExtensionDialog(
-              callId: id,
-              outgoing: false,
-              answered: false,
-              remote: c.callerIdentity,
-            ),
-      ];
+  @override
+  List<ExtensionDialog> dialogsOf(ExtensionNumber number) =>
+      dialogsIn(_states, number);
 
   /// Called by the router for every call it routes. [callerIdentity] is
   /// who the callee sees.
@@ -74,6 +210,7 @@ final class ExtensionActivity {
       ..calleeCodecs = calleeCodecs
       ..callerSrtp = callerSrtp
       ..calleeSrtp = calleeSrtp;
+    _touch(callId);
     _changed();
   }
 
@@ -114,6 +251,7 @@ final class ExtensionActivity {
         ..answeredBy = target == null ? null : call.targets[target]
         ..calleeIdentity = target?.to;
     }
+    _touch(callId);
     _changed();
     return call.answeredBy;
   }
@@ -123,15 +261,8 @@ final class ExtensionActivity {
   String? ringingCall(
     bool Function(ExtensionNumber number) at, {
     ExtensionNumber? notFrom,
-  }) {
-    for (final MapEntry(key: id, value: call) in _calls.entries) {
-      if (call.answered || (notFrom != null && call.caller == notFrom)) {
-        continue;
-      }
-      if (call.targets.values.any(at)) return id;
-    }
-    return null;
-  }
+  }) =>
+      ringingCallIn(_states, at, notFrom: notFrom);
 
   /// [number] is about to take call [targetCallId] with INVITE
   /// [callId]: a pickup, or a park retrieve.
@@ -161,7 +292,7 @@ final class ExtensionActivity {
         SrtpPolicy srtp,
       })> _taking = {};
 
-  /// The call parked in [slot], if any.
+  @override
   String? parkedAt(String slot) => _parked[slot];
   final Map<String, String> _parked = {};
 
@@ -183,6 +314,7 @@ final class ExtensionActivity {
       parkerIsCaller: parkerIsCaller,
     );
     _parked[slot] = callId;
+    _touch(callId);
   }
 
   /// The B2BUA parked [callId]: the parker's side is empty until someone
@@ -196,11 +328,12 @@ final class ExtensionActivity {
     } else {
       call.answeredBy = null;
     }
+    _touch(callId);
     _changed();
     return (slot: park.slot, parker: park.parker);
   }
 
-  /// Who waits in parked call [callId] (the side that didn't park it).
+  @override
   NameAddr? parkedIdentity(String callId) {
     final call = _calls[callId];
     final park = call?.parking;
@@ -310,6 +443,7 @@ final class ExtensionActivity {
         ..calleeCodecs = codecs
         ..calleeSrtp = srtp;
     }
+    _touch(callId);
     _changed();
     return number;
   }
@@ -321,6 +455,7 @@ final class ExtensionActivity {
       _parked.removeWhere((_, id) => id == callId);
     }
     _taking.removeWhere((id, t) => id == callId || t.target == callId);
+    if (call != null) _touch(callId);
     _changed();
   }
 
@@ -329,21 +464,31 @@ final class ExtensionActivity {
   /// An INVITE that was going to take a call (pickup, retrieve) failed.
   void notTaking(String callId) => _taking.remove(callId);
 
-  /// The extension is a party to an answered call.
-  bool isInCall(ExtensionNumber number) => _calls.values.any(
+  /// The extension is a party to an answered call (here or, on a call
+  /// worker, on another worker).
+  bool isInCall(ExtensionNumber number) =>
+      _busyElsewhere.contains(number) ||
+      _calls.values.any(
         (c) => c.answered && (c.caller == number || c.answeredBy == number),
       );
 }
 
-final class _Call {
+final class _Call implements CallState {
   _Call(this.targets);
 
   final Map<B2buaRoute, ExtensionNumber> targets;
+  @override
   ExtensionNumber? caller;
+  @override
   NameAddr? callerIdentity;
+  @override
   bool answered = false;
+  @override
   ExtensionNumber? answeredBy;
+  @override
   NameAddr? calleeIdentity;
+  @override
+  Iterable<ExtensionNumber> get ringingAt => targets.values;
   List<String>? callerCodecs;
   List<String>? calleeCodecs;
   SrtpPolicy callerSrtp = SrtpPolicy.optional;

@@ -40,6 +40,7 @@ Not needed to build or run dart_pabx.
 | [dart-usermedia](https://github.com/KellyKinyama/dart-usermedia) | Audio and video capture (getUserMedia-style) for Dart |
 | [media-integration](https://github.com/kellykinyama12-maker/media-integration) | End-to-end tests joining dart-usermedia capture to media-codecs |
 | [media-examples](https://github.com/kellykinyama12-maker/media-examples) | Examples wiring dart-usermedia into media-codecs |
+| [dart-quiche](https://github.com/KellyKinyama/dart-quiche) | Pure-Dart QUIC and HTTP/3 (port of Cloudflare's quiche): the planned transport for SIP over QUIC ([plans](plans/SIP-OVER-QUIC.md)) |
 | [media-processing-dart](https://github.com/kellykinyama12-maker/media-processing-dart) | Pure-Dart HLS encoder and parser, container muxers and demuxers (MPEG-TS, fMP4, IVF, Ogg), bitstream utilities |
 
 zteams_phone depends on flutter_sip_ua and the media repositories on

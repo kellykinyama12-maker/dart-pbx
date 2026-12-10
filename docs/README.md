@@ -2,6 +2,7 @@
 
 | Document | Purpose |
 |---|---|
+| [plans/](plans/README.md) | Proposals: Asterisk comparison and parity order, concurrency (isolates to HA), REST interface (ARI-style), SIP over QUIC |
 | [manual/](manual/README.md) | **Training manual**: concepts, building, configuration, deployment, Teams Direct Routing, security, testing, monitoring and troubleshooting, with labs and checklists |
 | [REPOSITORIES.md](REPOSITORIES.md) | Links to dart_pabx and the repositories it depends on, and how to clone them side by side |
 | [STATUS.md](STATUS.md) | What works today, how it is tested, known gaps, next steps |
@@ -16,6 +17,7 @@
 | [phases/P2.md](phases/P2.md) | P2 In-process media engine: plan, log, benchmarks |
 | [phases/P4.md](phases/P4.md) | P4 Media processing: slices, codec translation, benchmarks |
 | [phases/P5.md](phases/P5.md) | P5 Call features: forwarding, ring groups, CDR, caller ID, transfer, pickup/park, BLF |
+| [phases/C.md](phases/C.md) | Concurrency: regression protocol (`ci.dart --full`), baseline, C0 instrumentation |
 | [interop/p1-softphones.md](interop/p1-softphones.md) | P1 exit check; checks 1–11 automated with flutter_sip_ua |
 
 ## How we work

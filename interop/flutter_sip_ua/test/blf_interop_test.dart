@@ -46,11 +46,16 @@ extensions:
 
   tearDown(() async {
     printOnFailure('--- pabx_server ---\n${pbx.output.skip(since).join('\n')}');
-    for (final p in phones) {
-      await p.stop();
+    try {
+      // A call left ringing would leak into the next test.
+      await pbx.expectNoOpenCalls(since: since);
+    } finally {
+      for (final p in phones) {
+        await p.stop();
+      }
+      phones.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    phones.clear();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
   });
 
   Future<Softphone> registered(String user) async {

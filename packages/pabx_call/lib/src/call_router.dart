@@ -106,6 +106,7 @@ final class CallRouter {
     this.transports = const {TransportProtocol.udp},
     ExtensionActivity? activity,
     this.hostUp,
+    this.nextRotation,
   })  : activity = activity ?? ExtensionActivity(),
         _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
@@ -689,6 +690,11 @@ final class CallRouter {
   /// Per-group position for [RingStrategy.roundRobin].
   final Map<ExtensionNumber, int> _roundRobin = {};
 
+  /// Where the next call to a round-robin ring group starts (a count
+  /// that grows by one per call). Call workers ask the main isolate, so
+  /// the rotation is shared; `null`: counted here.
+  final Future<int> Function(ExtensionNumber group)? nextRotation;
+
   /// Rings [group]'s available members by its strategy, then its
   /// overflow target (for any outcome); 480 when nobody can ring.
   Future<B2buaRouteResult> _toRingGroup(
@@ -700,8 +706,13 @@ final class CallRouter {
   ) async {
     var members = await _groupMembers(group, origin, offer);
     if (group.strategy == RingStrategy.roundRobin && members.isNotEmpty) {
-      final start = _roundRobin[group.number] ?? 0;
-      _roundRobin[group.number] = start + 1;
+      final int start;
+      if (nextRotation case final next?) {
+        start = await next(group.number);
+      } else {
+        start = _roundRobin[group.number] ?? 0;
+        _roundRobin[group.number] = start + 1;
+      }
       final i = start % members.length;
       members = [...members.skip(i), ...members.take(i)];
     }

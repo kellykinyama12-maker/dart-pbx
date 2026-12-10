@@ -8,6 +8,7 @@ import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:sip_media/sip_media.dart';
 
 import 'sdp.dart';
+import 'worker_pool.dart';
 
 /// The codecs a call party may use, in preference order; `null` for no
 /// restriction. [caller] is the party whose offer created the call.
@@ -69,7 +70,7 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
 /// [mediaTimeouts].
-final class InProcessMediaEngine implements RtpengineTransport {
+final class InProcessMediaEngine implements MediaEngine {
   InProcessMediaEngine({
     required this.pool,
     required this.advertisedAddress,
@@ -97,9 +98,11 @@ final class InProcessMediaEngine implements RtpengineTransport {
   bool _closed = false;
 
   /// Call-IDs whose media timed out.
+  @override
   Stream<String> get mediaTimeouts => _timeouts.stream;
 
   /// Call-IDs the engine is relaying.
+  @override
   Iterable<String> get callIds => _calls.keys;
 
   @override

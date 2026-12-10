@@ -2,8 +2,15 @@
 //
 //   dart run tool/ci.dart             format check, analyze, unit tests
 //   dart run tool/ci.dart --all       also loopback tests
-//   dart run tool/ci.dart --interop   also the flutter_sip_ua interop suite
+//   dart run tool/ci.dart --interop   also the flutter_sip_ua interop suite:
+//                                     direct media, and in-process media on
+//                                     worker isolates and on the main one
 //                                     (needs the Flutter SDK)
+//   dart run tool/ci.dart --perf      also the relay performance gate
+//                                     (tool/perf_regress.dart; Linux or WSL)
+//   dart run tool/ci.dart --full      everything: --all --interop --perf,
+//                                     the regression protocol for every
+//                                     concurrency change
 //   dart run tool/ci.dart --linux     also cross-compile Linux x64 AOT
 //                                     binaries into build/linux/: the server
 //                                     and the relay benchmark
@@ -13,8 +20,10 @@
 import 'dart:io';
 
 Future<void> main(List<String> args) async {
-  final all = args.contains('--all');
-  final interop = args.contains('--interop');
+  final full = args.contains('--full');
+  final all = full || args.contains('--all');
+  final interop = full || args.contains('--interop');
+  final perf = full || args.contains('--perf');
   final linux = args.contains('--linux');
   final packages = Directory('packages')
       .listSync()
@@ -51,8 +60,30 @@ Future<void> main(List<String> args) async {
   }
   if (interop) {
     // Real flutter_sip_ua phones against the real server; needs Flutter.
-    await _step('interop flutter_sip_ua', 'flutter', ['test'],
-        workingDirectory: 'interop/flutter_sip_ua');
+    // The PBX out of the media path; relaying it on worker isolates
+    // (mediaWorkers: auto); relaying it on the main isolate; calls on two
+    // call worker isolates (sipWorkers: 2), media relayed.
+    for (final (media, workers, sipWorkers) in [
+      ('direct', 'auto', '0'),
+      ('inprocess', 'auto', '0'),
+      ('inprocess', '0', '0'),
+      ('inprocess', 'auto', '2'),
+    ]) {
+      await _step(
+          'interop flutter_sip_ua (media $media, workers $workers, '
+              'sipWorkers $sipWorkers)',
+          'flutter',
+          ['test'],
+          workingDirectory: 'interop/flutter_sip_ua',
+          environment: {
+            'PBX_MEDIA': media,
+            'PBX_MEDIA_WORKERS': workers,
+            'PBX_SIP_WORKERS': sipWorkers,
+          });
+    }
+  }
+  if (perf) {
+    await _step('perf gate', 'dart', ['run', 'tool/perf_regress.dart']);
   }
   if (linux) {
     // Dart cross-compiles AOT executables from any host (Dart >= 3.8).
@@ -81,6 +112,7 @@ Future<void> _step(
   String exe,
   List<String> args, {
   String? workingDirectory,
+  Map<String, String>? environment,
   Set<int> okExitCodes = const {0},
 }) async {
   stdout.writeln('==> $label');
@@ -88,6 +120,7 @@ Future<void> _step(
     exe,
     args,
     workingDirectory: workingDirectory,
+    environment: environment,
     runInShell: true,
     mode: ProcessStartMode.inheritStdio,
   );

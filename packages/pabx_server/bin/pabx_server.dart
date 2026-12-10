@@ -1,6 +1,9 @@
 // dart_pabx server.
 //
-//   dart run pabx_server:pabx_server --config pabx.yaml
+//   dart run pabx_server:pabx_server --config pabx.yaml [--sip-log]
+//
+// --sip-log logs every SIP message sent and received (unredacted), for
+// tests and debugging.
 //
 // Loads the YAML config, seeds the store (and its JSON snapshot when
 // configured), opens every SIP listener (UDP, TCP, TLS, WS, WSS), and runs
@@ -13,6 +16,7 @@ import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
+import 'package:pabx_metrics/pabx_metrics.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_media/sip_media.dart';
@@ -45,28 +49,48 @@ Future<void> main(List<String> args) async {
   await snapshot?.save(store);
 
   final pbx = config.pbx;
-  InProcessMediaEngine? engine;
+  MediaEngine? engine;
   // Set once the stack exists; the engine asks it for each call's codecs.
   PabxSipStack? stackRef;
   if (pbx.media == MediaMode.inprocess) {
     try {
-      engine = inProcessMediaEngine(
+      engine = await startMediaEngine(
         pbx,
         advertiseAddress: config.advertiseAddress,
         codecsFor: (callId, {required caller}) =>
-            stackRef?.router.activity.codecsFor(callId, caller: caller),
+            stackRef?.codecsFor(callId, caller: caller),
         srtpFor: (callId, {required caller}) =>
-            stackRef?.router.activity.srtpFor(callId, caller: caller),
+            stackRef?.srtpFor(callId, caller: caller),
+        onLog: _log,
       );
     } on FormatException catch (e) {
-      _log('error', '$configPath: ${e.message} (${e.source})');
+      _log('error',
+          '$configPath: ${e.message}${e.source == null ? '' : ' (${e.source})'}');
       exitCode = 2;
       return;
     }
+    final workers = engine is MediaWorkerPool ? engine.workerCount : 0;
+    _log(
+      'info',
+      workers == 0
+          ? 'media relayed on the main isolate'
+          : 'media relayed on $workers worker isolate${workers == 1 ? '' : 's'} '
+              '(${Platform.numberOfProcessors} CPUs)',
+    );
   }
 
   // Traced per listener, so messages appear exactly as on the wire.
-  final trace = config.sipTrace == null ? null : SipTrace();
+  final sipLog = args.contains('--sip-log');
+  final trace = config.sipTrace == null && !sipLog ? null : SipTrace();
+  if (sipLog) {
+    trace!.events.listen((e) {
+      final j = e.toJson(redact: false);
+      _log(
+          'sip',
+          '${j['direction'] == 'out' ? '-->' : '<--'} ${j['transport']} '
+              '${j['remote']}\n${(j['message']! as String).trimRight()}');
+    });
+  }
   // Scanners and password guessing, logged for fail2ban; trunks exempt.
   final guard = SipGuard(
     domains: {pbx.domain},
@@ -163,6 +187,7 @@ Future<void> main(List<String> args) async {
     transport: transport,
     events: events,
     bodyRewriter: anchor == null ? null : anchorBodyRewriter(anchor),
+    media: engineTransport,
     contactHost: config.advertiseAddress,
     onError: (e, st) => _log('error', '$e'),
   );
@@ -177,10 +202,49 @@ Future<void> main(List<String> args) async {
     (c) => _log(c.up ? 'info' : 'warn', '$c'),
   );
   await stack.start();
+  if (stack.workers case final w?) {
+    _log(
+      'info',
+      'calls on ${w.workerCount} worker isolate${w.workerCount == 1 ? '' : 's'} '
+          '(${Platform.numberOfProcessors} CPUs)',
+    );
+  }
   engine?.mediaTimeouts.listen((callId) {
     _log('warn',
         'call $callId: no media for ${pbx.mediaTimeout.inSeconds}s, hanging up');
-    unawaited(stack.b2bua.hangup(callId));
+    unawaited(stack.hangup(callId));
+  });
+
+  // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
+  // Stalls (ticks > 20 ms late) are logged with what the process was
+  // doing, at most 10 a minute; on Linux from /proc scheduler stats.
+  final sampler = SchedSampler.forThisProcess();
+  var stalls = 0;
+  final loopLag = LoopLagMonitor(
+    sched: sampler?.sample,
+    onStall: (s) {
+      if (++stalls <= 10) _log('stall', '$s');
+    },
+  )..start();
+  var lastSched = sampler?.sample();
+  final statsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    final now = sampler?.sample();
+    final sched = now == null || lastSched == null ? null : now - lastSched!;
+    lastSched = now;
+    final minuteStalls = stalls;
+    stalls = 0;
+    _log(
+      'stats',
+      formatStats(
+        loopLag: loopLag.snapshot(reset: true),
+        stalls: minuteStalls,
+        sched: sched,
+        activeCalls: stack.activeCalls,
+        ringingCalls: stack.ringingCalls,
+        relayedCalls: engine?.callIds.length,
+        rssBytes: ProcessInfo.currentRss,
+      ),
+    );
   });
 
   // Registrar bindings expire lazily; sweeping publishes the expiries.
@@ -216,6 +280,8 @@ Future<void> main(List<String> args) async {
   await stop.future;
 
   sweeper.cancel();
+  statsTimer.cancel();
+  loopLag.stop();
   for (final s in subs) {
     await s.cancel();
   }

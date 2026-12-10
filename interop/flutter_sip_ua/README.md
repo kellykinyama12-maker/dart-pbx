@@ -35,7 +35,20 @@ flutter test integration_test/audio_call_test.dart -d windows \
 
 # Every suite with the PBX relaying media (PowerShell: $env:PBX_MEDIA=...)
 PBX_MEDIA=inprocess flutter test
+
+# In-process media on the main isolate instead of worker isolates
+PBX_MEDIA=inprocess PBX_MEDIA_WORKERS=0 flutter test
+
+# Debug a failure: the PBX logs every SIP message (printed with failing tests)
+PBX_SIP_LOG=1 flutter test test/pickup_park_interop_test.dart
 ```
+
+- **Test isolation.** Each suite shares one PBX process across its
+  tests, so every `tearDown` calls `pbx.expectNoOpenCalls(since: ...)`
+  before stopping the phones: a test fails if a call it started has not
+  ended in the PBX within 10 s. A call left ringing would otherwise be
+  picked up by the next test's `*8`, and stopping a phone doesn't hang
+  up its calls. End every call a test starts.
 
 - **Separate package.** `flutter_sip_ua` depends on Flutter plugins
   (`record`, `flutter_pcm_sound`), so this package needs the Flutter SDK

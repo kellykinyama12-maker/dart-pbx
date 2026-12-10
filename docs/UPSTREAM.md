@@ -9,6 +9,9 @@ made locally and pushed by the owner.
 
 | Commit | Item | Change |
 |---|---|---|
+| `c63d076` | U-042 | `sip_uas`: `TransactionalUasRunner` creates the server transaction before the handler runs, so a BYE (or other request) retransmitted while a B2BUA bridges it to the other leg is absorbed instead of getting 500 (found by the call-worker tests under UDP loss) |
+| `9b6d53d` | U-041 | `sip_b2bua`: `branchFactory` and `callIdFactory` for every branch and Call-ID the B2BUA creates, so a dispatcher in front of several B2BUAs (dart_pabx call workers) routes responses and B-leg dialogs back by prefix |
+| `5b24eb2` | U-040 | `sip_b2bua`: a picked-up call answers the caller with the pickup instead of the hunt's 487 (a race found by interop with media workers) |
 | `fe79512` | U-039 | `sip_transport`: `bindGuardedHttpServer` / `GuardedServerSocket`; WS and WSS listeners drop sockets the client closed during accept instead of crashing the process on `HttpServer`'s uncaught `setOption` error (scanners on the public WSS port crashed the cloud PBX many times a day) |
 | `e8e10a9` | U-038 | `sip_b2bua`: early media: B-leg 18x bodies relayed to the A-leg (rewritten as `bAnswerToA`), in order and before the 200; a 200 without SDP repeats the early answer |
 | `9b932f0` | fix | `sip_b2bua`: answers out-of-dialog OPTIONS with 200, `Allow` and `Accept`, so SBCs and Teams keep the trunk up (found on the cloud deployment) |

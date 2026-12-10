@@ -24,6 +24,8 @@ dependencies:
     path: ../pabx_media
   pabx_media_engine:
     path: ../pabx_media_engine
+  pabx_metrics:
+    path: ../pabx_metrics
   pabx_presence:
     path: ../pabx_presence
   pabx_rtp:

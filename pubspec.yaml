@@ -13,6 +13,7 @@ workspace:
   - packages/pabx_dialplan
   - packages/pabx_media
   - packages/pabx_media_engine
+  - packages/pabx_metrics
   - packages/pabx_presence
   - packages/pabx_rtp
   - packages/pabx_server

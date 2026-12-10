@@ -60,6 +60,8 @@ pbx:
 | `media` | `direct` | See [Concepts](00-CONCEPTS.md#-media). `inprocess` for anything on the internet and for Teams |
 | `rtpengineUrl` | | With `media: rtpengine`, e.g. `http://127.0.0.1:2223` |
 | `rtpPorts` | `10000-20000` | Each call uses a few ports |
+| `mediaWorkers` | `auto` | `inprocess` media runs on this many worker isolates, started with the server, each on its own slice of `rtpPorts`. `auto` = one per CPU core but one (for signalling), 1 to 8; `0` relays on the main isolate. The start-up log says how many |
+| `sipWorkers` | `0` | Calls (routing and the B2BUA) run on this many worker isolates started with the server; the main isolate keeps the sockets, registrations, BLF and trunk pings. `auto` sizes it like `mediaWorkers`. Raises call capacity (one isolate: ~400 calls/s clean; 2–4 workers: 1 600 with no failures in the benchmark). Every feature works with workers. Extension, trunk and route changes need a restart while it is above 0 (workers copy them at start). The default stays `0` until it has been measured on a 4-core server and soaked |
 | `tlsTrustedCertificates` | none | PEM files trusted on top of the system roots when the PBX connects out over TLS |
 
 ## 💾 `store` and 🧾 `cdr`

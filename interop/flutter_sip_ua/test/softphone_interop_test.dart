@@ -48,12 +48,17 @@ extensions:
   setUp(() => since = pbx.mark());
 
   tearDown(() async {
-    for (final p in phones) {
-      await p.stop();
+    try {
+      // A call left ringing would leak into the next test.
+      await pbx.expectNoOpenCalls(since: since);
+    } finally {
+      for (final p in phones) {
+        await p.stop();
+      }
+      phones.clear();
+      // Let unregistrations land before the next test registers again.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    phones.clear();
-    // Let unregistrations land before the next test registers again.
-    await Future<void>.delayed(const Duration(milliseconds: 300));
   });
 
   Future<Softphone> phone(String user, {String? password}) async {
@@ -161,6 +166,9 @@ extensions:
 
       await alice.expectState(out, CallState.active);
       await desk.expectState(onDesk, CallState.ended);
+
+      alice.ua.hangup(out.id);
+      await pbx.waitForEvent('ended: answered', since: since);
     },
   );
 
@@ -191,5 +199,8 @@ extensions:
       timeout: const Duration(seconds: 10),
       what: 'bob to see the resume',
     );
+
+    alice.ua.hangup(out.id);
+    await pbx.waitForEvent('ended: answered', since: since);
   });
 }
