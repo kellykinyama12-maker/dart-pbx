@@ -4,12 +4,16 @@ import 'dart:io';
 
 import 'package:sip_transport/sip_transport.dart';
 
+import 'cdrs.dart';
 import 'events.dart';
 import 'keys.dart';
 import 'metrics.dart';
+import 'resources.dart';
 
 /// The ARI HTTP server (docs/api/openapi.yaml): `/ari/health`,
-/// `/ari/system`, `/ari/metrics` and the `/ari/events` WebSocket.
+/// `/ari/system`, `/ari/metrics`, the `/ari/events` WebSocket and, with
+/// [resources], the read-only `endpoints`, `deviceStates`, `channels`,
+/// `bridges` and (with [cdrs]) `cdrs`.
 ///
 /// Keys come as `Authorization: Bearer <key>` or `?api_key=<key>`. A
 /// request without a valid key is logged as
@@ -27,6 +31,8 @@ final class AriServer {
     required this.events,
     required this.system,
     required this.metrics,
+    this.resources,
+    this.cdrs,
     this.maxClients = 16,
     this.maxFailures = 5,
     this.lockout = const Duration(minutes: 10),
@@ -42,6 +48,12 @@ final class AriServer {
 
   /// Prometheus metrics of the PBX, appended to the server's own.
   final void Function(PrometheusText out) metrics;
+
+  /// The PBX's endpoints, device states, channels and bridges.
+  final AriResources? resources;
+
+  /// Recent call records.
+  final AriCdrLog? cdrs;
   final int maxClients;
   final int maxFailures;
   final Duration lockout;
@@ -91,12 +103,68 @@ final class AriServer {
   Future<void> _handle(HttpRequest req) async {
     _requests++;
     final peer = req.connectionInfo?.remoteAddress.address ?? '?';
+    final segs = req.uri.pathSegments;
+    if (segs.isEmpty || segs.first != 'ari') {
+      return _problem(req, HttpStatus.notFound);
+    }
+    final res = resources;
     // Each route: its handler and the role it needs (none: open).
-    final route = switch (req.uri.path) {
-      '/ari/health' => (_health, null),
-      '/ari/system' => (_system, AriRoles.read),
-      '/ari/metrics' => (_metrics, AriRoles.read),
-      '/ari/events' => (_events, AriRoles.events),
+    final route = switch (segs.sublist(1)) {
+      ['health'] => (_health, null),
+      ['system'] => (_system, AriRoles.read),
+      ['metrics'] => (_metrics, AriRoles.read),
+      ['events'] => (_events, AriRoles.events),
+      ['endpoints'] when res != null => (
+          (HttpRequest r, AriKey? _) async => _json(r, await res.endpoints()),
+          AriRoles.read,
+        ),
+      ['endpoints', final tech] when res != null => (
+          (HttpRequest r, AriKey? _) async => switch (tech) {
+                'extension' ||
+                'trunk' =>
+                  _json(r, await res.endpoints(technology: tech)),
+                _ => _problem(r, HttpStatus.notFound,
+                    detail: 'technologies: extension, trunk'),
+              },
+          AriRoles.read,
+        ),
+      ['endpoints', final tech, final id] when res != null => (
+          (HttpRequest r, AriKey? _) async =>
+              _found(r, await res.endpoint(tech, id), 'no such endpoint'),
+          AriRoles.read,
+        ),
+      ['deviceStates'] when res != null => (
+          (HttpRequest r, AriKey? _) async =>
+              _json(r, await res.deviceStates()),
+          AriRoles.read,
+        ),
+      ['deviceStates', final name] when res != null => (
+          (HttpRequest r, AriKey? _) async =>
+              _found(r, await res.deviceState(name), 'no such device'),
+          AriRoles.read,
+        ),
+      ['channels'] when res != null => (
+          (HttpRequest r, AriKey? _) => _json(
+                r,
+                res.calls.channels(callId: r.uri.queryParameters['call_id']),
+              ),
+          AriRoles.read,
+        ),
+      ['channels', final id] when res != null => (
+          (HttpRequest r, AriKey? _) =>
+              _found(r, res.calls.channel(id), 'no such channel'),
+          AriRoles.read,
+        ),
+      ['bridges'] when res != null => (
+          (HttpRequest r, AriKey? _) => _json(r, res.calls.bridges()),
+          AriRoles.read,
+        ),
+      ['bridges', final id] when res != null => (
+          (HttpRequest r, AriKey? _) =>
+              _found(r, res.calls.bridge(id), 'no such bridge'),
+          AriRoles.read,
+        ),
+      ['cdrs'] when cdrs != null => (_cdrs, AriRoles.read),
       _ => null,
     };
     if (route == null) return _problem(req, HttpStatus.notFound);
@@ -129,6 +197,39 @@ final class AriServer {
     }
     return handler(req, key);
   }
+
+  Future<void> _cdrs(HttpRequest req, AriKey? key) {
+    final q = req.uri.queryParameters;
+    DateTime? time(String name) =>
+        q[name] == null ? null : DateTime.tryParse(q[name]!);
+    final limit = q['limit'] == null ? 100 : int.tryParse(q['limit']!);
+    if ((q['since'] != null && time('since') == null) ||
+        (q['until'] != null && time('until') == null)) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'since and until are ISO 8601 times');
+    }
+    if (limit == null || limit < 1 || limit > 1000) {
+      return _problem(req, HttpStatus.badRequest, detail: 'limit is 1..1000');
+    }
+    return _json(req, [
+      for (final r in cdrs!.query(
+        since: time('since'),
+        until: time('until'),
+        number: q['number'],
+        limit: limit,
+      ))
+        r.toJson(),
+    ]);
+  }
+
+  static Future<void> _found(
+    HttpRequest req,
+    Map<String, Object?>? value,
+    String missing,
+  ) =>
+      value == null
+          ? _problem(req, HttpStatus.notFound, detail: missing)
+          : _json(req, value);
 
   Future<void> _health(HttpRequest req, AriKey? key) =>
       _json(req, {'status': 'ok'});

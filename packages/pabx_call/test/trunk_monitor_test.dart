@@ -132,6 +132,14 @@ void main() {
       [for (final h in trunk.hosts) monitor.isUp(trunk, h)],
       [true, false, false],
     );
+    expect(
+      [for (final h in trunk.hosts) monitor.hostState(trunk, h)],
+      [
+        (up: true, reason: null),
+        (up: false, reason: '503 Reply'),
+        (up: false, reason: 'timeout'),
+      ],
+    );
     expect(changes.map((c) => '$c'), [
       'trunk teams host sip2.pstnhub.microsoft.com down (503 Reply)',
       'trunk teams host sip3.pstnhub.microsoft.com down (timeout)',

@@ -13,6 +13,8 @@ info:
     roles; `admin` has them all. Errors are RFC 9457 problem details.
 
     Stage A0: health, system information, metrics and the event stream.
+    Stage A1: read-only endpoints, device states, channels, bridges and
+    recent call records.
 servers:
   - url: https://{host}:8088/ari
     variables:
@@ -101,6 +103,203 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /endpoints:
+    get:
+      summary: Extensions (with registered devices) and trunks (with host states). Role `read`.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Endpoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /endpoints/{technology}:
+    get:
+      summary: Endpoints of one technology. Role `read`.
+      parameters:
+        - name: technology
+          in: path
+          required: true
+          description: '`extension` or `trunk`.'
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Endpoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /endpoints/{technology}/{resource}:
+    get:
+      summary: One endpoint. Role `read`.
+      parameters:
+        - name: technology
+          in: path
+          required: true
+          description: '`extension` or `trunk`.'
+          schema: {type: string}
+        - name: resource
+          in: path
+          required: true
+          description: Extension number or trunk ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /deviceStates:
+    get:
+      summary: 'Busy-lamp states: `extension:<number>` and `park:<slot>`. Role `read`.'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/DeviceState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /deviceStates/{name}:
+    get:
+      summary: One device state. Role `read`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: e.g. `extension:100`, `park:701`.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceState'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels:
+    get:
+      summary: Channels of calls in progress, oldest call first. Role `read`.
+      parameters:
+        - name: call_id
+          in: query
+          description: Only this call's channels (the A-leg Call-ID, as in events).
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Channel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}:
+    get:
+      summary: One channel. Role `read`.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /bridges:
+    get:
+      summary: 'Bridges: answered calls (`mixing`) and parked calls (`holding`). Role `read`.'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Bridge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /bridges/{bridgeId}:
+    get:
+      summary: One bridge. Role `read`.
+      parameters:
+        - name: bridgeId
+          in: path
+          required: true
+          description: Opaque bridge ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bridge'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /cdrs:
+    get:
+      summary: Recent call records, newest first, from a bounded buffer (`replayBuffer`-sized). Role `read`.
+      parameters:
+        - name: since
+          in: query
+          description: Calls that ended at or after this time (ISO 8601).
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: number
+          in: query
+          description: Calls involving this number or extension.
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 100}
+      responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Cdr'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 components:
   securitySchemes:
     bearer:
@@ -111,6 +310,11 @@ components:
       in: query
       name: api_key
   responses:
+    NotFound:
+      description: No such resource.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
     BadRequest:
       description: A parameter is malformed.
       content:
@@ -258,7 +462,7 @@ components:
       type: object
       required: [cdr]
       properties:
-        cdr: {type: object}
+        cdr: {$ref: '#/components/schemas/Cdr'}
     TrunkHostChanged:
       type: object
       required: [trunk, host, up]
@@ -284,3 +488,168 @@ components:
       properties:
         first_lost: {type: integer}
         last_lost: {type: integer}
+    Endpoint:
+      description: An extension or a trunk; `technology` says which.
+      oneOf:
+        - $ref: '#/components/schemas/ExtensionEndpoint'
+        - $ref: '#/components/schemas/TrunkEndpoint'
+      discriminator:
+        propertyName: technology
+    ExtensionEndpoint:
+      type: object
+      required: [technology, resource, state, sip_user, dnd, call_waiting,
+        forward, max_devices, devices, channel_ids]
+      properties:
+        technology: {type: string, enum: [extension]}
+        resource: {type: string, description: The extension number.}
+        state:
+          type: string
+          enum: [online, offline, disabled]
+          description: online with at least one registered device.
+        sip_user: {type: string}
+        display_name: {type: string}
+        dnd: {type: boolean}
+        call_waiting: {type: boolean}
+        forward:
+          type: object
+          properties:
+            always: {type: string}
+            busy: {type: string}
+            no_answer: {type: string}
+            no_answer_after_seconds: {type: integer}
+            unreachable: {type: string}
+        pickup_group: {type: string}
+        max_devices: {type: integer}
+        devices:
+          type: array
+          items: {$ref: '#/components/schemas/Device'}
+        channel_ids:
+          type: array
+          items: {type: string}
+    Device:
+      type: object
+      required: [contact, expires]
+      properties:
+        contact: {type: string}
+        expires: {type: string, format: date-time}
+        transport: {type: string}
+        address: {type: string}
+        port: {type: integer}
+    TrunkEndpoint:
+      type: object
+      required: [technology, resource, state, transport, port, hosts,
+        channel_ids]
+      properties:
+        technology: {type: string, enum: [trunk]}
+        resource: {type: string, description: The trunk ID.}
+        state:
+          type: string
+          enum: [online, offline, unknown, disabled]
+          description: |
+            online when a host answers OPTIONS pings; unknown before the
+            first answer or for trunks that aren't pinged.
+        transport: {type: string, enum: [udp, tcp, tls]}
+        port: {type: integer}
+        hosts:
+          type: array
+          items:
+            type: object
+            required: [host, state]
+            properties:
+              host: {type: string}
+              state: {type: string, enum: [up, down, unknown]}
+              reason: {type: string}
+        channel_ids:
+          type: array
+          items: {type: string}
+    DeviceState:
+      type: object
+      required: [name, state]
+      properties:
+        name: {type: string}
+        state:
+          type: string
+          enum: [NOT_INUSE, INUSE, RINGING, RINGINUSE, UNAVAILABLE]
+    Channel:
+      description: |
+        One side of a call in progress. Caller channels exist from the
+        start (`Ring` until answered); callee channels once answered.
+      type: object
+      required: [id, name, state, call_id, role, caller, connected,
+        dialplan, creationtime]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        state: {type: string, enum: [Ring, Up]}
+        call_id: {type: string, description: A-leg SIP Call-ID.}
+        role: {type: string, enum: [caller, callee]}
+        endpoint:
+          type: string
+          description: '`extension/<number>` or `trunk/<id>`; absent for outside parties.'
+        caller:
+          type: object
+          required: [number]
+          properties:
+            number: {type: string}
+        connected:
+          type: object
+          required: [number]
+          properties:
+            number: {type: string}
+        dialplan:
+          type: object
+          required: [exten]
+          properties:
+            exten: {type: string}
+        creationtime: {type: string, format: date-time}
+        bridge_id: {type: string}
+    Bridge:
+      type: object
+      required: [id, technology, bridge_type, bridge_class, call_id,
+        channels, creationtime]
+      properties:
+        id: {type: string}
+        technology: {type: string, enum: [b2bua]}
+        bridge_type: {type: string, enum: [mixing, holding]}
+        bridge_class: {type: string, enum: [call, park]}
+        name: {type: string, description: The park slot of a parked call.}
+        call_id: {type: string}
+        channels:
+          type: array
+          items: {type: string}
+        creationtime: {type: string, format: date-time}
+    Cdr:
+      description: A call detail record, as the CDR webhook sends it (camelCase).
+      type: object
+      required: [callId, startedAt, endedAt, from, dialled, disposition,
+        ringSeconds, talkSeconds, transfers]
+      properties:
+        callId: {type: string}
+        startedAt: {type: string, format: date-time}
+        answeredAt: {type: string, format: date-time}
+        endedAt: {type: string, format: date-time}
+        from: {type: string}
+        dialled: {type: string}
+        callerExtension: {type: string}
+        fromTrunk: {type: string}
+        toTrunk: {type: string}
+        answeredBy: {type: string}
+        pickedUp: {type: boolean}
+        disposition: {type: string}
+        sipStatus: {type: integer}
+        ringSeconds: {type: number}
+        talkSeconds: {type: number}
+        finalCaller: {type: string}
+        finalCallee: {type: string}
+        transfers:
+          type: array
+          items:
+            type: object
+            required: [at, replaced]
+            properties:
+              at: {type: string, format: date-time}
+              replaced: {type: string, enum: [caller, callee]}
+              connectedTo: {type: string}
+              joinedCallId: {type: string}
+              parkSlot: {type: string}
+        mergedInto: {type: string}

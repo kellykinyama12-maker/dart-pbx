@@ -199,13 +199,24 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   restart on its own (one `EventsLost` for the new boot, then the new
   boot's events from sequence 1).
 
-### A1. Read model (M) ⬜
+### A1. Read model (M) ✅
 
 - `GET /endpoints` (extensions with devices, trunks with host states),
   `/deviceStates`, `/channels` and `/bridges` for calls in progress
   (each call shown as its legs and the bridge joining them), `/cdrs`.
 - **Exit:** a wallboard example (live calls, registrations, trunk
   states) built on the client alone.
+- **Done:** `/endpoints` (extensions with registered devices, trunks
+  with per-host OPTIONS state, `channel_ids`), `/deviceStates`
+  (`extension:<n>`, `park:<slot>`), `/channels` and `/bridges` (each
+  call as caller and callee channels in a `mixing` bridge; parked calls
+  in a `holding` bridge; built from call events, so they cover call
+  workers too), `/cdrs` (recent records, filters); typed client models;
+  `ari_wallboard`. Every response is validated against the spec by a
+  recursive schema checker (`$ref`, `oneOf`, enums, nested fields,
+  undocumented fields). An interop test watches two real phones
+  register, ring, talk and hang up through the read model, the event
+  stream and the CDR, in every CI configuration including call workers.
 
 ### A2. Control of normal calls (M) ⬜
 

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_call/pabx_call.dart';
@@ -8,39 +7,33 @@ import 'package:pabx_core/pabx_core.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
-/// The API as documented (docs/api/openapi.yaml) against what the server
-/// sends. Fails when either changes without the other.
+import 'openapi.dart';
+
+/// Events as documented (docs/api/openapi.yaml) against what the server
+/// sends. Fails when either changes without the other. Resources are
+/// checked the same way in read_api_test.dart.
 void main() {
-  final spec = loadYaml(
-    File('../../docs/api/openapi.yaml').readAsStringSync(),
-  ) as YamlMap;
-  final schemas = (spec['components'] as YamlMap)['schemas'] as YamlMap;
-
-  YamlMap schema(String name) => schemas[name] as YamlMap;
-
-  /// Problems with [value] against [s]: missing required fields, wrong
-  /// JSON types, and fields the schema doesn't list.
-  List<String> check(Map<String, Object?> value, YamlMap s, String where) {
-    final props = (s['properties'] as YamlMap?) ?? YamlMap();
-    final required =
-        ((s['required'] as YamlList?) ?? YamlList()).cast<String>();
-    return [
-      for (final r in required)
-        if (!value.containsKey(r)) '$where: missing required "$r"',
-      for (final MapEntry(:key, :value) in value.entries)
-        if (!props.containsKey(key))
-          '$where: "$key" is not documented'
-        else if (!_typeMatches((props[key] as YamlMap)['type'], value))
-          '$where: "$key" is ${value.runtimeType}, documented as '
-              '${(props[key] as YamlMap)['type']}',
-    ];
-  }
+  final api = OpenApi();
 
   test('paths and methods', () {
-    final paths = spec['paths'] as YamlMap;
-    for (final p in ['/health', '/system', '/metrics', '/events']) {
-      expect(paths.containsKey(p), isTrue, reason: p);
-      expect((paths[p] as YamlMap).containsKey('get'), isTrue, reason: p);
+    for (final p in [
+      '/health',
+      '/system',
+      '/metrics',
+      '/events',
+      '/endpoints',
+      '/endpoints/{technology}',
+      '/endpoints/{technology}/{resource}',
+      '/deviceStates',
+      '/deviceStates/{name}',
+      '/channels',
+      '/channels/{channelId}',
+      '/bridges',
+      '/bridges/{bridgeId}',
+      '/cdrs',
+    ]) {
+      expect(api.paths.containsKey(p), isTrue, reason: p);
+      expect((api.paths[p] as YamlMap).containsKey('get'), isTrue, reason: p);
     }
   });
 
@@ -71,10 +64,18 @@ void main() {
       AriEvent.cdr(CdrRecord(
         callId: 'c',
         startedAt: at,
+        answeredAt: at,
         endedAt: at,
         from: 'sip:a@b',
         dialled: '101',
+        callerExtension: ext,
+        answeredBy: ext,
+        pickedUp: true,
+        sipStatus: 200,
         disposition: CallDisposition.answered,
+        transfers: [
+          CdrTransfer(at: at, callerReplaced: false, connectedTo: ext),
+        ],
       )),
       AriEvent.trunk(
         TrunkHostChange(TrunkId('t'), 'h', up: false, reason: 'timeout'),
@@ -85,63 +86,44 @@ void main() {
     ];
     final log = AriEventLog(capacity: 1, server: 'b');
     final documented = {
-      for (final r in (schema('Event')['oneOf'] as YamlList))
+      for (final r in (api.schema('Event')['oneOf'] as YamlList))
         ((r as YamlMap)[r'$ref'] as String).split('/').last,
     };
     final problems = <String>[];
     final sent = <String>{};
     for (final e in samples) {
       log.add(e);
-      final json = e.toJson(log.lastSequence, log.server);
       sent.add(e.type);
-      expect(documented, contains(e.type));
-      final envelope = schema('Event');
-      final envelopeFields = (envelope['properties'] as YamlMap).keys.toSet();
-      problems
-        ..addAll(check(
-          {for (final k in envelopeFields) k as String: json[k]},
-          envelope,
-          '${e.type} envelope',
-        ))
-        ..addAll(check(
-          {
-            for (final MapEntry(:key, :value) in json.entries)
-              if (!envelopeFields.contains(key)) key: value,
-          },
-          schema(e.type),
-          e.type,
-        ));
-      final category = json['category'];
-      expect(
-        ((envelope['properties'] as YamlMap)['category'] as YamlMap)['enum'],
-        contains(category),
-      );
+      problems.addAll(api.validate(
+        e.toJson(log.lastSequence, log.server),
+        api.schema('Event'),
+        e.type,
+      ));
     }
     // EventsLost, as replay makes it.
     log
       ..add(samples.first)
       ..add(samples.first);
-    final lost = jsonDecode(log.replay(since: 1, from: 'b').first.json)
-        as Map<String, Object?>;
-    expect(lost['type'], 'EventsLost');
+    final lost = jsonDecode(log.replay(since: 1, from: 'b').first.json);
     sent.add('EventsLost');
-    problems.addAll(check(
-      {
-        for (final k in ['first_lost', 'last_lost']) k: lost[k]
-      },
-      schema('EventsLost'),
-      'EventsLost',
-    ));
+    problems.addAll(api.validate(lost, api.schema('Event'), 'EventsLost'));
     expect(problems, isEmpty);
     expect(sent, documented, reason: 'every documented event is produced');
   });
-}
 
-bool _typeMatches(Object? type, Object? value) => switch (type) {
-      'string' => value is String,
-      'integer' => value is int,
-      'boolean' => value is bool,
-      'object' => value is Map,
-      'array' => value is List,
-      _ => true,
-    };
+  test('the validator catches drift', () {
+    final ok = AriEvent.of(CallEnded(DateTime.utc(2026),
+            callId: 'c', disposition: CallDisposition.busy))
+        .toJson(1, 'b');
+    expect(api.validate(ok, api.schema('Event'), 'e'), isEmpty);
+    expect(api.validate({...ok, 'extra': 1}, api.schema('Event'), 'e'),
+        ['e: "extra" is not documented']);
+    expect(
+        api.validate({...ok, 'disposition': 'gone'}, api.schema('Event'), 'e'),
+        [contains('not in')]);
+    expect(api.validate({...ok}..remove('call_id'), api.schema('Event'), 'e'),
+        ['e: missing required "call_id"']);
+    expect(api.validate({...ok, 'type': 'Nope'}, api.schema('Event'), 'e'),
+        ['e: no schema for type "Nope"']);
+  });
+}

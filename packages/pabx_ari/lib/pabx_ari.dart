@@ -5,7 +5,11 @@
 /// roles; [AriEventLog] numbers and buffers events for replay.
 library;
 
+export 'src/calls.dart';
+export 'src/cdrs.dart';
 export 'src/events.dart';
 export 'src/keys.dart';
 export 'src/metrics.dart';
+export 'src/pbx.dart';
+export 'src/resources.dart';
 export 'src/server.dart';

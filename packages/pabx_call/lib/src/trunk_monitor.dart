@@ -96,6 +96,16 @@ final class TrunkMonitor {
 
   bool isUp(Trunk trunk, String host) => _up[(trunk.id, host)] ?? true;
 
+  /// What the last ping of [trunk]'s [host] found, with why it is down;
+  /// `null` before the first answer (or timeout).
+  ({bool up, String? reason})? hostState(Trunk trunk, String host) {
+    final key = (trunk.id, host);
+    final up = _up[key];
+    return up == null ? null : (up: up, reason: up ? null : _reasons[key]);
+  }
+
+  final Map<(TrunkId, String), String?> _reasons = {};
+
   bool ownsCallId(String callId) => _callIds.contains(callId);
 
   Future<void> start() async {
@@ -128,9 +138,10 @@ final class TrunkMonitor {
   /// at [now]. Public for tests.
   Future<void> pingDue(DateTime now) async {
     final trunks = await store.trunks.all();
-    _up.removeWhere(
-      (k, _) => !trunks.any((t) => t.id == k.$1 && t.hosts.contains(k.$2)),
-    );
+    bool gone((TrunkId, String) k) =>
+        !trunks.any((t) => t.id == k.$1 && t.hosts.contains(k.$2));
+    _up.removeWhere((k, _) => gone(k));
+    _reasons.removeWhere((k, _) => gone(k));
     final pings = <Future<void>>[];
     for (final trunk in trunks) {
       final interval = trunk.optionsInterval;
@@ -205,6 +216,7 @@ final class TrunkMonitor {
     // Unknown hosts count as up, so the first answer is no change.
     final was = _up[key] ?? true;
     _up[key] = up;
+    _reasons[key] = reason;
     if (was != up && !_changes.isClosed) {
       _changes.add(
         TrunkHostChange(trunk.id, host, up: up, reason: up ? null : reason),

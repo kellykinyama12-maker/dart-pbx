@@ -173,7 +173,11 @@ ari:
 curl -s https://sbc.example.com:8088/ari/health
 curl -s -H "Authorization: Bearer $key" https://sbc.example.com:8088/ari/system
 ARI_KEY=$key dart run pabx_ari_client:ari_events --url https://sbc.example.com:8088/ari
+ARI_KEY=$key dart run pabx_ari_client:ari_wallboard --url https://sbc.example.com:8088/ari
 ```
+
+The read-only resources (endpoints, device states, channels, bridges,
+recent CDRs) are in [docs/api](api/README.md).
 
 Security is as for the trace: keys are stored as SHA-256 hashes and
 compared in constant time, each key has roles, an address with 5 bad

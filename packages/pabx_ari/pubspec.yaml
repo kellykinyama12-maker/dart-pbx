@@ -22,5 +22,7 @@ dev_dependencies:
   lints: ^5.0.0
   pabx_ari_client:
     path: ../pabx_ari_client
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
   test: ^1.25.0
   yaml: ^3.1.2

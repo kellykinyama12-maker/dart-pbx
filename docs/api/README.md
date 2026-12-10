@@ -4,8 +4,9 @@ The REST and WebSocket interface of dart_pabx, modelled on Asterisk's ARI
 ([plan](../plans/ARI.md)). [openapi.yaml](openapi.yaml) is the
 specification; CI checks the server against it.
 
-Status: stage **A0**: health, system information, metrics and the event
-stream. Calls, bridges, playbacks and apps follow in A1–A7.
+Status: stages **A0** (health, system information, metrics, the event
+stream) and **A1** (read-only endpoints, device states, channels,
+bridges, recent CDRs). Call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -37,16 +38,52 @@ ARI_KEY=$key dart run pabx_ari_client:ari_events \
     --url https://pbx.example.com:8088/ari --subscribe calls,registrations
 ```
 
+Read the PBX (role `read`):
+
+```bash
+H="Authorization: Bearer $key"; B=https://pbx.example.com:8088/ari
+curl -s -H "$H" $B/endpoints                 # extensions (devices) and trunks (hosts)
+curl -s -H "$H" $B/endpoints/extension/100
+curl -s -H "$H" $B/deviceStates              # extension:100 INUSE, park:701 NOT_INUSE, ...
+curl -s -H "$H" $B/channels                  # calls in progress, one channel per side
+curl -s -H "$H" "$B/channels?call_id=<Call-ID from an event>"
+curl -s -H "$H" $B/bridges                   # answered (mixing) and parked (holding) calls
+curl -s -H "$H" "$B/cdrs?number=100&limit=20"
+```
+
+A live wallboard, on the API alone:
+
+```bash
+ARI_KEY=$key dart run pabx_ari_client:ari_wallboard --url $B
+```
+
 From Dart (`pabx_ari_client`, pure Dart):
 
 ```dart
 final ari = AriClient(Uri.parse('https://pbx.example.com:8088/ari'),
     apiKey: key);
 print(await ari.system());
+for (final c in await ari.channels()) {
+  print('${c.callerNumber} -> ${c.connectedNumber} (${c.state})');
+}
 await for (final e in ari.events(subscribe: {'calls'})) {
   print('${e.type} ${e['call_id']}');
 }
 ```
+
+## Calls as channels and bridges
+
+Each call in progress has a **caller channel** (`ch<n>a`, state `Ring`
+until answered) and, once answered, a **callee channel** (`ch<n>b`)
+joined by a `mixing` **bridge** (`br<n>`). A parked call keeps only the
+waiting party in a `holding` bridge named after the slot. IDs are opaque;
+`call_id` is the A-leg SIP Call-ID that events carry, so
+`/channels?call_id=` finds a call from an event. In this stage channels
+are built from call events: they show who talks to whom, not SIP leg
+details (those come with A3, when apps control legs).
+
+`/cdrs` serves the most recent `replayBuffer` records since the PBX
+started (older ones are in the CSV and webhook).
 
 ## Events
 

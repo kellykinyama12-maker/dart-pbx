@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'models.dart';
+
 /// An error answer from the API (RFC 9457 problem details).
 final class AriException implements Exception {
   AriException(this.status, this.title, [this.detail]);
@@ -75,6 +77,77 @@ final class AriClient {
 
   /// Prometheus text.
   Future<String> metrics() => _get('metrics');
+
+  /// Extensions and trunks, or those of one [technology] (`extension`,
+  /// `trunk`).
+  Future<List<AriEndpoint>> endpoints({String? technology}) async => [
+        for (final j
+            in await _list(['endpoints', if (technology != null) technology]))
+          AriEndpoint(j),
+      ];
+
+  /// One endpoint, e.g. `endpoint('extension', '100')`.
+  Future<AriEndpoint> endpoint(String technology, String resource) async =>
+      AriEndpoint(await _object(['endpoints', technology, resource]));
+
+  Future<List<AriDeviceState>> deviceStates() async => [
+        for (final j in await _list(['deviceStates'])) AriDeviceState(j),
+      ];
+
+  /// One device state, e.g. `deviceState('extension:100')`.
+  Future<AriDeviceState> deviceState(String name) async =>
+      AriDeviceState(await _object(['deviceStates', name]));
+
+  /// Channels of calls in progress; only [callId]'s when given.
+  Future<List<AriChannel>> channels({String? callId}) async => [
+        for (final j in await _list(
+          ['channels'],
+          query: {if (callId != null) 'call_id': callId},
+        ))
+          AriChannel(j),
+      ];
+
+  Future<AriChannel> channel(String id) async =>
+      AriChannel(await _object(['channels', id]));
+
+  Future<List<AriBridge>> bridges() async => [
+        for (final j in await _list(['bridges'])) AriBridge(j),
+      ];
+
+  Future<AriBridge> bridge(String id) async =>
+      AriBridge(await _object(['bridges', id]));
+
+  /// Recent call records, newest first (the CDR webhook's format).
+  Future<List<Map<String, Object?>>> cdrs({
+    DateTime? since,
+    DateTime? until,
+    String? number,
+    int? limit,
+  }) =>
+      _list([
+        'cdrs'
+      ], query: {
+        if (since != null) 'since': since.toUtc().toIso8601String(),
+        if (until != null) 'until': until.toUtc().toIso8601String(),
+        if (number != null) 'number': number,
+        if (limit != null) 'limit': '$limit',
+      });
+
+  Future<List<Map<String, Object?>>> _list(
+    List<String> path, {
+    Map<String, String> query = const {},
+  }) async =>
+      (jsonDecode(await _get(_path(path, query))) as List<Object?>)
+          .cast<Map<String, Object?>>();
+
+  Future<Map<String, Object?>> _object(List<String> path) async =>
+      jsonDecode(await _get(_path(path, const {}))) as Map<String, Object?>;
+
+  /// [segments] encoded, relative to [baseUrl].
+  static String _path(List<String> segments, Map<String, String> query) => Uri(
+        pathSegments: segments,
+        queryParameters: query.isEmpty ? null : query,
+      ).toString();
 
   Future<String> _get(String path) async {
     final req = await _http.getUrl(baseUrl.resolve(path));

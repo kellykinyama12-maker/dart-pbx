@@ -183,6 +183,10 @@ final class PabxSipStack {
   final void Function(Object error, StackTrace stack)? _onError;
   final List<StreamSubscription<Object?>> _workerSubs = [];
 
+  /// Who is in which call, as busy lamps see it: this isolate's calls, or
+  /// every call worker's, merged.
+  ActivityView get activity => _merged ?? router.activity;
+
   /// Answered calls, on this isolate or its call workers.
   int get activeCalls => _workers?.activeCalls ?? b2bua.activeCallIds.length;
 

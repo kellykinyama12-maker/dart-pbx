@@ -50,6 +50,12 @@ Future<void> main(List<String> args) async {
     final a? => AriEventLog(capacity: a.replayBuffer),
     null => null,
   };
+  // Calls in progress and recent records, for ARI's read model.
+  final ariCalls = ariLog == null ? null : AriCalls();
+  final ariCdrs = switch (config.ari) {
+    final a? => AriCdrLog(capacity: a.replayBuffer),
+    null => null,
+  };
 
   final snapshot = config.snapshotPath == null
       ? null
@@ -190,13 +196,20 @@ Future<void> main(List<String> args) async {
   // Before the CDR recorder, so ARI clients get a call's CallEnded
   // before its CallRecord.
   if (ariLog != null) {
-    events.events.listen((event) => ariLog.add(AriEvent.of(event)));
+    events.events.listen((event) {
+      ariCalls?.onEvent(event);
+      ariLog.add(AriEvent.of(event));
+    });
   }
   final recorder = CdrRecorder(
     events,
     sinks: [
       CallbackCdrSink((r) => _log('cdr', '$r')),
-      if (ariLog != null) CallbackCdrSink((r) => ariLog.add(AriEvent.cdr(r))),
+      if (ariLog != null)
+        CallbackCdrSink((r) {
+          ariCdrs?.add(r);
+          ariLog.add(AriEvent.cdr(r));
+        }),
       if (cdr.csvPath case final csv?)
         CsvCdrSink(File(p.normalize(p.join(configDir, csv)))),
       if (cdr.webhook case final url?)
@@ -286,6 +299,8 @@ Future<void> main(List<String> args) async {
       ariServer = AriServer(
         keys: AriKeyring(a.keys),
         events: log,
+        resources: AriResources(StackAriPbx(stack), ariCalls!),
+        cdrs: ariCdrs,
         maxClients: a.maxClients,
         system: () => ariSystemInfo(
           pbx: pbx,

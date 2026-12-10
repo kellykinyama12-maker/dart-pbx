@@ -9,6 +9,7 @@ environment:
 
 executables:
   ari_events:
+  ari_wallboard:
 
 dev_dependencies:
   lints: ^5.0.0

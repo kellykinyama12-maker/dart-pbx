@@ -1,6 +1,12 @@
 import 'package:pabx_ari/pabx_ari.dart';
+import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_metrics/pabx_metrics.dart';
+import 'package:pabx_store/pabx_store.dart';
+import 'package:sip_core/sip_core.dart';
+import 'package:sip_registrar/sip_registrar.dart';
+
+import 'sip_stack.dart';
 
 /// The build's version: `dart compile exe -DPABX_VERSION=<git describe>`.
 const pabxVersion = String.fromEnvironment(
@@ -80,4 +86,52 @@ void ariPbxMetrics(
       );
     }
   }
+}
+
+/// The ARI's view of a running [PabxSipStack] (and its [store]).
+final class StackAriPbx implements AriPbx {
+  StackAriPbx(this.stack, {DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
+  final PabxSipStack stack;
+  final DateTime Function() _clock;
+
+  PabxStore get _store => stack.store;
+
+  @override
+  Future<List<Extension>> extensions() => _store.extensions.all();
+
+  @override
+  Future<List<Trunk>> trunks() => _store.trunks.all();
+
+  @override
+  Future<List<AriDevice>> devicesOf(Extension e) async {
+    final aor = canonicalAor(
+      SipUri.parse('sip:${e.sipUser.value}@${stack.config.domain}'),
+    );
+    final now = _clock();
+    return [
+      for (final b in await stack.locations.get(aor))
+        if (b.expiresAt.isAfter(now))
+          AriDevice(
+            contact: '${b.contact.uri}',
+            expiresAt: b.expiresAt,
+            transport: b.source?.protocol.token.toLowerCase(),
+            address: b.source?.address.address,
+            port: b.source?.port,
+          ),
+    ];
+  }
+
+  @override
+  ({bool up, String? reason})? trunkHost(Trunk trunk, String host) =>
+      trunk.optionsInterval == null
+          ? null
+          : stack.trunks.hostState(trunk, host);
+
+  @override
+  ActivityView get activity => stack.activity;
+
+  @override
+  Iterable<String> get parkSlots => stack.dialplanConfig.features.parkSlots;
 }
