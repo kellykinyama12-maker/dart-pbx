@@ -5,8 +5,11 @@
 //   dart run tool/perf_regress.dart --add      record only scenarios the baseline
 //                                              lacks, keeping the others
 //
-// Builds packages/pabx_media_engine/benchmark/relay_bench.dart as a Linux
-// AOT binary and runs each baseline scenario. On Windows it runs the
+// Builds the relay benchmark (packages/pabx_media_engine/benchmark/
+// relay_bench.dart) and the SIP signalling benchmark (packages/
+// pabx_server/benchmark/sip_bench.dart) as Linux AOT binaries and runs
+// each baseline scenario. For SIP scenarios "loss" is the share of
+// failed calls and latency is call setup (first INVITE to its 200). On Windows it runs the
 // binary in WSL (distro from PERF_WSL_DISTRO, default Ubuntu-24.04). A
 // scenario fails when it loses packets or its latency grows past the
 // tolerance; a failing scenario is re-run twice and its best run counts,
@@ -17,7 +20,16 @@ import 'dart:convert';
 import 'dart:io';
 
 const _baselineFile = 'tool/perf_baseline.json';
-const _binary = 'build/linux/relay_bench';
+const _binaries = {
+  'relay': (
+    'build/linux/relay_bench',
+    'packages/pabx_media_engine/benchmark/relay_bench.dart',
+  ),
+  'sip': (
+    'build/linux/sip_bench',
+    'packages/pabx_server/benchmark/sip_bench.dart',
+  ),
+};
 
 /// Latency may grow by this factor plus a fixed slack before failing.
 const _p50Factor = 1.25, _p50SlackUs = 300;
@@ -57,6 +69,13 @@ const _defaultScenarios = [
     'seconds': 10,
     'load': 20000,
   },
+  {
+    'name': 'sip300cps',
+    'bench': 'sip',
+    'cps': 300,
+    'seconds': 10,
+    'hold': 1000,
+  },
 ];
 
 final class Run {
@@ -67,7 +86,7 @@ final class Run {
   final int lagP99;
 
   static final _re = RegExp(
-    r'loss ([\d.]+) %.*p50 (\d+) p90 \d+ p99 (\d+).*loop lag .*p99 ([\d.]+) max',
+    r'(?:loss|failed) ([\d.]+) %.*?p50 (\d+) p90 \d+ p99 (\d+).*loop lag .*?p99 ([\d.]+) max',
   );
 
   static Run parse(String line) {
@@ -173,40 +192,53 @@ Future<void> main(List<String> args) async {
 
 Future<void> _build() async {
   Directory('build/linux').createSync(recursive: true);
-  final r = await Process.run(
-      'dart',
-      [
-        'compile',
-        'exe',
-        '--target-os=linux',
-        '--target-arch=x64',
-        'packages/pabx_media_engine/benchmark/relay_bench.dart',
-        '-o',
-        _binary,
-      ],
-      runInShell: true);
-  if (r.exitCode != 0) {
-    stderr.writeln('${r.stdout}${r.stderr}');
-    exit(1);
+  for (final (binary, source) in _binaries.values) {
+    final r = await Process.run(
+        'dart',
+        [
+          'compile',
+          'exe',
+          '--target-os=linux',
+          '--target-arch=x64',
+          source,
+          '-o',
+          binary,
+        ],
+        runInShell: true);
+    if (r.exitCode != 0) {
+      stderr.writeln('${r.stdout}${r.stderr}');
+      exit(1);
+    }
   }
 }
 
 Future<Run> _run(Map<String, Object?> s) async {
-  final benchArgs = [
-    '--mode',
-    '${s['mode']}',
-    '--calls',
-    '${s['calls']}',
-    '--seconds',
-    '${s['seconds']}',
-    '--load',
-    '${s['load']}',
-    '--workers',
-    '${s['workers'] ?? 2}',
-  ];
+  final bench = (s['bench'] as String?) ?? 'relay';
+  final binary = _binaries[bench]!.$1;
+  final benchArgs = bench == 'sip'
+      ? [
+          '--cps',
+          '${s['cps']}',
+          '--seconds',
+          '${s['seconds']}',
+          '--hold',
+          '${s['hold']}',
+        ]
+      : [
+          '--mode',
+          '${s['mode']}',
+          '--calls',
+          '${s['calls']}',
+          '--seconds',
+          '${s['seconds']}',
+          '--load',
+          '${s['load']}',
+          '--workers',
+          '${s['workers'] ?? 2}',
+        ];
   final ProcessResult r;
   if (Platform.isLinux) {
-    r = await Process.run(_binary, benchArgs);
+    r = await Process.run(binary, benchArgs, stdoutEncoding: utf8);
   } else if (Platform.isWindows) {
     r = await Process.run(
         'wsl',
@@ -214,7 +246,7 @@ Future<Run> _run(Map<String, Object?> s) async {
           '-d',
           Platform.environment['PERF_WSL_DISTRO'] ?? 'Ubuntu-24.04',
           '-e',
-          _wslPath(File(_binary).absolute.path),
+          _wslPath(File(binary).absolute.path),
           ...benchArgs,
         ],
         stdoutEncoding: utf8);
@@ -222,9 +254,10 @@ Future<Run> _run(Map<String, Object?> s) async {
     stderr.writeln('run the perf gate on Linux, or on Windows with WSL');
     exit(2);
   }
-  final line = '${r.stdout}'
-      .split('\n')
-      .lastWhere((l) => l.startsWith('relay bench'), orElse: () => '');
+  final line = '${r.stdout}'.split('\n').lastWhere(
+        (l) => l.startsWith('relay bench') || l.startsWith('sip bench'),
+        orElse: () => '',
+      );
   if (r.exitCode != 0 || line.isEmpty) {
     stderr.writeln('benchmark failed:\n${r.stdout}${r.stderr}');
     exit(1);
