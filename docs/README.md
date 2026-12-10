@@ -17,6 +17,7 @@
 | [phases/P2.md](phases/P2.md) | P2 In-process media engine: plan, log, benchmarks |
 | [phases/P4.md](phases/P4.md) | P4 Media processing: slices, codec translation, benchmarks |
 | [phases/P5.md](phases/P5.md) | P5 Call features: forwarding, ring groups, CDR, caller ID, transfer, pickup/park, BLF |
+| [phases/C.md](phases/C.md) | Concurrency: regression protocol (`ci.dart --full`), baseline, C0 instrumentation |
 | [interop/p1-softphones.md](interop/p1-softphones.md) | P1 exit check; checks 1–11 automated with flutter_sip_ua |
 
 ## How we work

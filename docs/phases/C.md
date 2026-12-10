@@ -1,0 +1,92 @@
+# Concurrency (C) — log
+
+Plan: [docs/plans/CONCURRENCY.md](../plans/CONCURRENCY.md). Branch: `dev`.
+
+## Regression protocol
+
+Every concurrency change must pass, before it is committed:
+
+```bash
+dart run tool/ci.dart --full
+```
+
+which runs, and stops at the first failure:
+
+| Step | What it guards |
+|---|---|
+| Format, analyzer (`--fatal-infos`) | Code health |
+| Unit tests, every package | Logic |
+| Loopback tests | Real sockets: PBX, phones, relay, simulated Teams |
+| Interop, `PBX_MEDIA=direct` | 47 tests: real flutter_sip_ua phones, PBX out of the media path |
+| Interop, `PBX_MEDIA=inprocess` | The same 47 tests with the PBX relaying media |
+| Perf gate (`tool/perf_regress.dart`) | Relay latency and loss against `tool/perf_baseline.json` |
+
+The interop suites fail any test that leaves a call open in the PBX
+(`PbxProcess.expectNoOpenCalls`), so state can't leak from one test into
+the next. `PBX_SIP_LOG=1` makes failing tests print every SIP message.
+
+The perf gate builds `relay_bench` as a Linux AOT binary (run in WSL on
+Windows) and fails a scenario that loses more than 0.1 % of packets or
+whose latency exceeds 1.25 × baseline p50 + 0.3 ms or 1.5 × baseline
+p99 + 1.5 ms. A failing scenario is re-run twice and the best run counts.
+Re-record the baseline only for an intended change, on the machine that
+compares (`dart run tool/perf_regress.dart --update`), and say why in the
+commit.
+
+**The gate was tested both ways:** it passes unchanged code, and a
+deliberate 40 µs of work per packet in `RelayLeg` failed all three
+engine scenarios (and not `bare`, which doesn't use that code).
+
+## Baseline (2026-12-10, before any concurrency change)
+
+**Tests:** CI with loopback, 296 tests (14 packages); interop 47/47 in
+both media modes, 4 runs out of 4.
+
+**Relay** (`relay_bench`, Linux AOT in WSL2, 16 vCPU; 200 G.711 calls,
+20 000 packets/s, 10 s; median of 3 runs; µs):
+
+| Scenario | Loss | p50 | p99 | Loop lag p99 |
+|---|---|---|---|---|
+| bare `dart:io` relay | 0 | 1570 | 5824 | 5.1 ms |
+| engine | 0 | 1928 | 5600 | 5.9 ms |
+| engine + 20 000 SIP msg/s parsed on its isolate | 0 | 2240 | 6199 | 6.1 ms |
+| transcode (PCMU ⇄ PCMA, every packet) | 0 | 2256 | 6695 | 6.7 ms |
+
+Findings:
+- The engine now adds ~0.35 ms over the bare relay at the median (the
+  P2 log measured them equal). Not a regression from this work; worth
+  profiling in C3.
+- The relay alone keeps its event loop busy: loop lag p99 is ~6 ms with
+  no SIP load. Parsing SIP is cheap (50 000 INVITEs/s added ~1.3 ms to
+  the median in a sweep), so the contention scenario understates real
+  signalling cost (transactions, routing, logging); C1's benefit will
+  show more on the real server than in this scenario.
+
+## C0 — Instrument 🟨
+
+- ✅ `pabx_metrics`: `LatencyRecorder` (bounded, nearest-rank
+  percentiles, exact max) and `LoopLagMonitor` (one-shot 10 ms timers,
+  records lateness). 6 tests, including one that detects an 80 ms block.
+- ✅ The server logs a `stats` line every minute:
+  `loop lag p50 … p99 … max … ms (n …), calls N active, N ringing, N
+  relayed, rss N MB`.
+- ✅ `relay_bench --load N` (SIP parsing on the relay's isolate) and loop
+  lag in every result; `tool/perf_regress.dart` and `ci.dart --perf /
+  --full`.
+- ✅ Interop isolation: leaked calls fail the test; three leaky tests
+  fixed (the cause of a consistent pickup failure, see below);
+  `pabx_server --sip-log`.
+- ⬜ GC pause measurement; `/metrics` endpoint (with REST R1).
+- ⬜ Baseline from the reference server's `stats` lines (needs a deploy
+  from `dev`).
+
+### Found on the way: interop test isolation
+
+`pickup_park_interop_test` failed on every run at the start of this
+work. A test hung up a ringing call and `tearDown` stopped the phones at
+once; the CANCEL lost the race, the call kept ringing in the shared PBX
+for 30 s, and the next test's `*8` picked up that stale call instead of
+its own (the PBX's "duplicate transaction key" error was it still
+cancelling toward the dead phone). Earlier code was just slow enough to
+hide it. Fixed by the open-call check, which also found two tests that
+left answered calls up; with direct media those never end.

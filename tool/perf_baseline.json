@@ -1,0 +1,58 @@
+{
+  "recordedAt": "2026-12-10T01:00:45.426793Z",
+  "host": "WSL2 on Windows, 16 CPUs",
+  "scenarios": [
+    {
+      "name": "bare",
+      "mode": "bare",
+      "calls": 200,
+      "seconds": 10,
+      "load": 0,
+      "baseline": {
+        "loss": 0.0,
+        "p50Us": 1570,
+        "p99Us": 5824,
+        "loopLagP99Us": 5100
+      }
+    },
+    {
+      "name": "engine",
+      "mode": "engine",
+      "calls": 200,
+      "seconds": 10,
+      "load": 0,
+      "baseline": {
+        "loss": 0.0,
+        "p50Us": 1928,
+        "p99Us": 5600,
+        "loopLagP99Us": 5900
+      }
+    },
+    {
+      "name": "engine+sip20k",
+      "mode": "engine",
+      "calls": 200,
+      "seconds": 10,
+      "load": 20000,
+      "baseline": {
+        "loss": 0.0,
+        "p50Us": 2240,
+        "p99Us": 6199,
+        "loopLagP99Us": 6100
+      }
+    },
+    {
+      "name": "transcode",
+      "mode": "transcode",
+      "calls": 200,
+      "seconds": 10,
+      "load": 0,
+      "baseline": {
+        "loss": 0.0,
+        "p50Us": 2256,
+        "p99Us": 6695,
+        "loopLagP99Us": 6700
+      }
+    }
+  ]
+}

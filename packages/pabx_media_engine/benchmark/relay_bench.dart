@@ -4,6 +4,8 @@
 //   dart run benchmark/relay_bench.dart --calls 200 --seconds 10
 //   dart run benchmark/relay_bench.dart --mode bare     # dart:io floor
 //   dart run benchmark/relay_bench.dart --mode direct   # no relay
+//   dart run benchmark/relay_bench.dart --load 2000     # + SIP parsing on
+//                                                       #   the relay's isolate
 //
 // AOT on Linux, cross-compiled from any host:
 //
@@ -19,7 +21,9 @@ import 'dart:typed_data';
 
 import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
+import 'package:pabx_metrics/pabx_metrics.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
+import 'package:sip_core/sip_core.dart';
 import 'package:sip_media/sip_media.dart';
 
 enum BenchMode {
@@ -39,7 +43,8 @@ enum BenchMode {
 
 final class BenchResult {
   BenchResult(this.mode, this.calls, this.seconds, this.sent, this.received,
-      List<int> latencies)
+      List<int> latencies,
+      {this.load = 0, this.loopLag = LatencySnapshot.empty})
       : latencies = List.unmodifiable(latencies.toList()..sort());
 
   final BenchMode mode;
@@ -48,7 +53,13 @@ final class BenchResult {
   final int sent;
   final int received;
 
-  /// Phone-to-phone latencies in µs, sorted, first second dropped.
+  /// SIP messages parsed per second on the relay's isolate.
+  final int load;
+
+  /// Event-loop lag on the relay's isolate during the run.
+  final LatencySnapshot loopLag;
+
+  /// Phone-to-phone latencies in Âµs, sorted, first second dropped.
   final List<int> latencies;
 
   double get packetsPerSecond => sent / seconds;
@@ -58,15 +69,54 @@ final class BenchResult {
   @override
   String toString() => 'relay bench (${mode.name}): $calls calls, '
       '${packetsPerSecond.round()} packets/s, '
-      'loss ${(loss * 100).toStringAsFixed(3)} %, latency µs '
+      'loss ${(loss * 100).toStringAsFixed(3)} %, latency Âµs '
       'p50 ${percentile(0.5)} p90 ${percentile(0.9)} '
-      'p99 ${percentile(0.99)} max ${latencies.last}';
+      'p99 ${percentile(0.99)} max ${latencies.last}'
+      '${load == 0 ? '' : ', load $load SIP msg/s'}, loop lag $loopLag';
+}
+
+/// A SIP INVITE with SDP, as the signalling side parses many times a
+/// second.
+final _invite = Uint8List.fromList(
+  ('INVITE sip:101@pbx.test SIP/2.0\r\n'
+          'Via: SIP/2.0/UDP 192.0.2.7:5060;branch=z9hG4bK776asdhds;rport\r\n'
+          'Max-Forwards: 70\r\n'
+          'From: "Alice" <sip:100@pbx.test>;tag=1928301774\r\n'
+          'To: <sip:101@pbx.test>\r\n'
+          'Call-ID: a84b4c76e66710@pc33.example.com\r\n'
+          'CSeq: 314159 INVITE\r\n'
+          'Contact: <sip:100@192.0.2.7:5060>\r\n'
+          'Content-Type: application/sdp\r\n'
+          'Content-Length: 133\r\n'
+          '\r\n'
+          'v=0\r\no=alice 1 1 IN IP4 192.0.2.7\r\ns=-\r\nc=IN IP4 192.0.2.7\r\n'
+          't=0 0\r\nm=audio 49170 RTP/AVP 0 8 101\r\n'
+          'a=rtpmap:101 telephone-event/8000\r\n')
+      .codeUnits,
+);
+
+/// Parses [perSecond] SIP messages a second in 10 ms batches, like a
+/// signalling load sharing the isolate.
+Timer? _sipLoad(int perSecond) {
+  if (perSecond <= 0) return null;
+  var owed = 0.0;
+  return Timer.periodic(const Duration(milliseconds: 10), (_) {
+    owed += perSecond / 100;
+    for (; owed >= 1; owed--) {
+      final m = const SipParser().parse(_invite);
+      m.parseVias();
+      m.parseFrom();
+      m.parseTo();
+      m.callId;
+    }
+  });
 }
 
 Future<BenchResult> runRelayBench({
   int calls = 200,
   int seconds = 10,
   BenchMode mode = BenchMode.engine,
+  int load = 0,
 }) async {
   final lo = InternetAddress.loopbackIPv4;
   final engine = InProcessMediaEngine(
@@ -132,12 +182,17 @@ Future<BenchResult> runRelayBench({
             ..add(parseSdpMedia(offer.sdp).first.port);
         }
     }
+    final lag = LoopLagMonitor()..start();
+    final sipLoad = _sipLoad(load);
     // Callees (odd sockets) send PCMA when the engine translates.
     toPhones.send((targets, mode == BenchMode.transcode ? 8 : 0));
 
     await messages.moveNext();
+    sipLoad?.cancel();
+    lag.stop();
     final r = messages.current as (int, int, Uint32List);
-    return BenchResult(mode, calls, seconds, r.$1, r.$2, r.$3);
+    return BenchResult(mode, calls, seconds, r.$1, r.$2, r.$3,
+        load: load, loopLag: lag.snapshot());
   } finally {
     fromPhones.close();
     for (final s in bare) {
@@ -148,7 +203,7 @@ Future<BenchResult> runRelayBench({
 }
 
 /// The phones: 2 sockets per call, each sending one 172-byte G.711 packet
-/// per 20 ms with its send time (µs) as the RTP timestamp, and timing what
+/// per 20 ms with its send time (Âµs) as the RTP timestamp, and timing what
 /// comes back.
 Future<void> _phones((SendPort, int, int) args) async {
   final (toBench, calls, seconds) = args;
@@ -221,6 +276,7 @@ Future<void> main(List<String> args) async {
     calls: int.parse(opt('calls') ?? '200'),
     seconds: int.parse(opt('seconds') ?? '10'),
     mode: BenchMode.values.byName(opt('mode') ?? 'engine'),
+    load: int.parse(opt('load') ?? '0'),
   );
   stdout.writeln(result);
 }

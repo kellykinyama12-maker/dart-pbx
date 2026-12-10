@@ -21,4 +21,8 @@ dev_dependencies:
   media_codecs:
     path: ../../../media-codecs
   lints: ^5.0.0
+  pabx_metrics:
+    path: ../pabx_metrics
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
   test: ^1.25.0

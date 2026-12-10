@@ -16,6 +16,7 @@ import 'package:pabx_admin/pabx_admin.dart';
 import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
+import 'package:pabx_metrics/pabx_metrics.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_media/sip_media.dart';
@@ -196,6 +197,21 @@ Future<void> main(List<String> args) async {
     unawaited(stack.b2bua.hangup(callId));
   });
 
+  // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
+  final loopLag = LoopLagMonitor()..start();
+  final statsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    _log(
+      'stats',
+      formatStats(
+        loopLag: loopLag.snapshot(reset: true),
+        activeCalls: stack.b2bua.activeCallIds.length,
+        ringingCalls: stack.b2bua.pendingCallIds.length,
+        relayedCalls: engine?.callIds.length,
+        rssBytes: ProcessInfo.currentRss,
+      ),
+    );
+  });
+
   // Registrar bindings expire lazily; sweeping publishes the expiries.
   final sweeper = Timer.periodic(
     const Duration(seconds: 30),
@@ -229,6 +245,8 @@ Future<void> main(List<String> args) async {
   await stop.future;
 
   sweeper.cancel();
+  statsTimer.cancel();
+  loopLag.stop();
   for (final s in subs) {
     await s.cancel();
   }

@@ -8,4 +8,5 @@ export 'src/media.dart';
 export 'src/server_config.dart';
 export 'src/sip_guard.dart';
 export 'src/sip_stack.dart';
+export 'src/stats.dart';
 export 'src/transports.dart';

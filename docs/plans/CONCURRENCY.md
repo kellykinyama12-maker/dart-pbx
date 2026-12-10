@@ -3,6 +3,9 @@
 How dart_pabx moves from one isolate to many, then to several
 processes and machines, and how each step is measured.
 
+Progress, the baseline and the regression protocol (`tool/ci.dart
+--full`) are logged in [docs/phases/C.md](../phases/C.md).
+
 ## 1. Where we are
 
 The whole PBX runs on **one Dart isolate**: SIP transports and parsing,
@@ -54,7 +57,7 @@ messages rather than shared objects.
 
 ## 3. Stages
 
-### C0. Instrument (first, small)
+### C0. Instrument (first, small) 🟨
 
 - Event-loop lag gauge: schedule a 10 ms timer and record how late it
   fires; log p50/p99 every minute.
