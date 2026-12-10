@@ -100,22 +100,76 @@ messages rather than shared objects.
 - **Exit:** the relay's added median latency drops below 1 ms (the open
   P2 target), and packets per core at least double.
 
-### C4. Signalling offload (only if C0 shows the need)
+### C4. Call workers: sharded SIP signalling 🟨
 
-The parts of signalling that parallelise without shared state:
+**Measured first** (C4.0, `benchmark/sip_bench.dart`): one isolate
+handles ~400 calls/s (digest-authenticated, ~16 SIP messages each)
+with no failures; at 800 calls/s 3–4 % fail and the loop lags seconds;
+at 1 200 it collapses. **Target: 1 000 calls/s on a 4-core server.**
 
-- **Parse and guard in transport isolates.** Each listener's isolate
-  receives, parses, applies the scanner guard and rate limits, and
-  forwards parsed messages to the call-control isolate. Scanner floods
-  then cost the transport isolate, not call control. UDP can be spread
-  with `reusePort` across several transport isolates on Linux.
-- **Side services in their own isolates:** CDR writing and webhooks,
-  the SIP trace and REST server, TLS handshakes for the trace.
-- Call control (dialogs, registrar, routing) stays in one isolate. If
-  it ever saturates, the next step is C5, not shared-state threading.
-- **Exit:** 1 000 registered devices re-registering every 60 s plus 50
-  call attempts per second on a 4-core VM with signalling p99 under
-  50 ms.
+Signalling has shared state that media didn't: registrations, the
+store, and **cross-call features**: busy (call waiting off), pickup
+(`*8`, `**ext`), park and retrieve, and attended transfer, which joins
+two calls inside one B2BUA. Dart isolates share no memory, so the
+design keeps a single owner for each piece of state and routes work to
+it.
+
+```text
+                      ┌─ front (main isolate) ─────────────────────────────────┐
+ phones, trunks ─ UDP/TCP/TLS/WSS ─ listeners · guard · trace · demux:         │
+                      │   registrar · presence (BLF) · trunk monitor · CDR     │
+                      │   media pool · call dispatcher ──┬──────────┬──────────┘
+                                                         ▼          ▼
+                                              call worker 0 … call worker N-1
+                                              (CallRouter + B2BUA for its calls)
+```
+
+- **Front** owns every socket and connection, the scanner guard and SIP
+  trace, the registrar (bindings), presence, trunk OPTIONS pings, CDRs
+  and the media worker pool. Registrations and subscriptions are a small
+  share of traffic; calls are the bulk.
+- **Call workers** (`pbx.sipWorkers`, `auto` = cores − 1, 0 = today's
+  single isolate) each run a `CallRouter` and `B2bua` for their calls,
+  over an isolate transport whose `send` goes back to the front. They
+  keep read-only replicas of the store, registrations and trunk states,
+  pushed by the front when they change, and use the front's media pool
+  (with the call's codec/SRTP policy attached, since activity lives on
+  the worker).
+- **Routing at the front:**
+  - responses by the worker tag in their top Via branch (every branch a
+    worker creates carries it);
+  - requests by the worker tag in their Call-ID (B-leg dialogs: Call-IDs
+    the worker creates), else by a Call-ID → worker table (A-leg
+    dialogs, removed when the call ends);
+  - a new INVITE by **affinity**: if the calling device or extension
+    already has a call on a worker, the same worker (so a transferor's
+    two calls meet in one B2BUA); else the least-loaded worker;
+  - everything else (REGISTER, SUBSCRIBE, OPTIONS, unknown dialogs) to
+    the front's existing lanes.
+- **Global activity:** each worker owns the activity of its calls and
+  publishes compact deltas; the front merges them (BLF, busy, pickup
+  groups, park slots) and pushes the merged view back, so "is 101 in a
+  call?" stays a local lookup. The owner stays authoritative: two
+  pickups racing for one call both reach its worker, which picks one.
+- **Handoff:** pickup, directed pickup and park retrieve name a call on
+  another worker. The worker that got the INVITE answers nothing and
+  hands it back; the front pins its Call-ID to the owning worker and
+  delivers it there, marked as already authenticated as the extension
+  (metadata on the isolate message, never a SIP header).
+
+**Stages**, each behind `sipWorkers: 0` until it passes the full
+protocol plus the SIP benchmark:
+
+| Stage | Work | Exit |
+|---|---|---|
+| S1 | dart_sip: B2BUA takes Call-ID/branch/tag factories (worker tags). Isolate transport, dispatcher, call workers with replicas, events and media through the front | Basic calls (register, call, answer, hold, BYE, CANCEL, forwarding, ring groups) pass interop with `sipWorkers` 2; `sip_bench` scales with workers |
+| S2 | Activity deltas and merged view; BLF from it; handoff for pickup and retrieve; affinity for transfers | The whole interop suite passes with `sipWorkers` 2 and `auto` |
+| S3 | Load: 1 000 calls/s on 4 cores; perf gate scenario; soak | Target met with 0 failures; CI runs the interop suite with call workers |
+
+Known limit: a call stays on its worker for life; an attended transfer
+between calls that ended up on different workers (e.g. both set up at
+the same instant from different devices of one extension) is refused
+with 488 and logged, rather than bridged across workers.
 
 ### C5. Several processes and machines
 
@@ -150,7 +204,7 @@ The parts of signalling that parallelise without shared state:
 | C1 Media isolate | Medium | C0 |
 | C2 Media workers | Medium | C1 |
 | C3 Batched I/O (FFI) | Medium | C1 |
-| C4 Signalling offload | Large | C0 data showing need |
+| C4 Call workers (sharded signalling) | Large | C0 data (C4.0: one isolate ~400 calls/s) |
 | C5 Multi-process, HA | Large | P7 SQL store, REST interface |
 
 C0 and C1 are worth doing soon: C1 isolates audio from signalling
