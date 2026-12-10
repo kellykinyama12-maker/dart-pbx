@@ -5,6 +5,7 @@
 library;
 
 export 'src/call_engine.dart';
+export 'src/call_workers.dart';
 export 'src/media.dart';
 export 'src/server_config.dart';
 export 'src/sip_guard.dart';

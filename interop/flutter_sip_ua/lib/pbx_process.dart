@@ -2,6 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+/// The skip reason for tests that need call state shared by all calls:
+/// busy extensions, pickup, park slots, lamps, joining two calls, ring
+/// group rotation. With call workers (`PBX_SIP_WORKERS` not 0) each
+/// worker knows only its own calls until docs/plans/CONCURRENCY.md C4
+/// stage S2; `null` (run) otherwise.
+final String? needsSharedCallState =
+    (Platform.environment['PBX_SIP_WORKERS'] ?? '0') == '0'
+    ? null
+    : 'needs call state shared across call workers (C4 S2)';
+
 /// A real `pabx_server` process on a loopback UDP port, started from the
 /// dart_pabx workspace with a generated YAML config.
 final class PbxProcess {
@@ -72,7 +82,9 @@ final class PbxProcess {
   /// pabx_server's test fixtures. [media] is `direct` or `inprocess`
   /// (the PBX relays RTP); it defaults to `PBX_MEDIA` from the environment,
   /// so `PBX_MEDIA=inprocess flutter test` runs every suite through the
-  /// PBX's media engine. [workspace] is the dart_pabx root.
+  /// PBX's media engine. `PBX_MEDIA_WORKERS` and `PBX_SIP_WORKERS` set
+  /// `mediaWorkers` (default auto) and `sipWorkers` (default 0: calls on
+  /// the main isolate). [workspace] is the dart_pabx root.
   static Future<PbxProcess> start({
     required String workspace,
     required String domain,
@@ -115,6 +127,7 @@ $listeners
   ringTimeoutSeconds: $ringTimeoutSeconds
   media: $media
   mediaWorkers: ${Platform.environment['PBX_MEDIA_WORKERS'] ?? 'auto'}
+  sipWorkers: ${Platform.environment['PBX_SIP_WORKERS'] ?? '0'}
 $configBody
 ''');
     final process = await Process.start(

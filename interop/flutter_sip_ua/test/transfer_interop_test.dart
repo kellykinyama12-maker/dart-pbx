@@ -155,5 +155,5 @@ extensions:
     await pbx.waitForEvent('transferred: callee now 102 (joined', since: since);
     expect(carol.calls[atCarol.id]!.state, CallState.active);
     await aliceTalksToCarol(alice, aliceCall, carol, atCarol);
-  });
+  }, skip: needsSharedCallState);
 }

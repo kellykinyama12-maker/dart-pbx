@@ -140,7 +140,7 @@ extensions:
     await pbx.waitForEvent('ended: busy (486)', since: mark);
     expect(gina.calls.length, 1, reason: 'gina never rang again');
     bob.ua.hangup(first.id);
-  });
+  }, skip: needsSharedCallState);
 
   test('unreachable: 205 has no device, carol takes the call', () async {
     final alice = await registered('alice');

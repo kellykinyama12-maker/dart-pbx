@@ -76,6 +76,15 @@ const _defaultScenarios = [
     'seconds': 10,
     'hold': 1000,
   },
+  // C4: one isolate fails ~20 % of calls at 1200 cps.
+  {
+    'name': 'sip1000cps+w4',
+    'bench': 'sip',
+    'cps': 1000,
+    'seconds': 10,
+    'hold': 1000,
+    'sipWorkers': 4,
+  },
 ];
 
 final class Run {
@@ -223,6 +232,8 @@ Future<Run> _run(Map<String, Object?> s) async {
           '${s['seconds']}',
           '--hold',
           '${s['hold']}',
+          '--sip-workers',
+          '${s['sipWorkers'] ?? 0}',
         ]
       : [
           '--mode',

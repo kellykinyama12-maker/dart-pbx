@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-12-10T09:04:50.601647Z",
+  "recordedAt": "2026-12-10T10:13:53.428632Z",
   "host": "WSL2 on Windows, 16 CPUs",
   "scenarios": [
     {
@@ -93,6 +93,20 @@
         "p50Us": 3556,
         "p99Us": 9467,
         "loopLagP99Us": 2800
+      }
+    },
+    {
+      "name": "sip1000cps+w4",
+      "bench": "sip",
+      "cps": 1000,
+      "seconds": 10,
+      "hold": 1000,
+      "sipWorkers": 4,
+      "baseline": {
+        "loss": 0.0,
+        "p50Us": 4152,
+        "p99Us": 9546,
+        "loopLagP99Us": 2600
       }
     }
   ]

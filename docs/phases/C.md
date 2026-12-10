@@ -21,8 +21,9 @@ which runs, and stops at the first failure:
 | Unit tests, every package | Logic |
 | Loopback tests | Real sockets: PBX, phones, relay, simulated Teams |
 | Interop, `PBX_MEDIA=direct` | 47 tests: real flutter_sip_ua phones, PBX out of the media path |
-| Interop, `PBX_MEDIA=inprocess` | The same 47 tests with the PBX relaying media |
-| Perf gate (`tool/perf_regress.dart`) | Relay latency and loss against `tool/perf_baseline.json` |
+| Interop, `PBX_MEDIA=inprocess` | The same 47 tests with the PBX relaying media, on media workers and on the main isolate |
+| Interop, `PBX_SIP_WORKERS=2` | The same tests with calls on two call worker isolates (the 8 that need cross-call state skip until C4 S2) |
+| Perf gate (`tool/perf_regress.dart`) | Relay latency and loss, and SIP call setup (`sip_bench`), against `tool/perf_baseline.json` |
 
 The interop suites fail any test that leaves a call open in the PBX
 (`PbxProcess.expectNoOpenCalls`), so state can't leak from one test into
@@ -192,3 +193,72 @@ its own (the PBX's "duplicate transaction key" error was it still
 cancelling toward the dead phone). Earlier code was just slow enough to
 hide it. Fixed by the open-call check, which also found two tests that
 left answered calls up; with direct media those never end.
+
+## C4 S1 — Call workers ✅
+
+`pbx.sipWorkers: N` (default 0) runs calls on N worker isolates behind
+the main isolate (design: [CONCURRENCY.md §C4](../plans/CONCURRENCY.md)).
+
+- `PabxCallEngine`: the router, B2BUA, call-event bookkeeping and park
+  timers, extracted from `PabxSipStack` with no behaviour change (full
+  protocol passed before anything else changed). Both modes run it.
+- `CallWorkerPool`: workers spawned at start; the calls lane dispatched
+  by `callWorkerFor` (worker tag in the branch or Call-ID, else a stable
+  hash of the Call-ID); sends, registration lookups and media requests
+  come back to the main isolate; call events are published on its bus;
+  trunk states and resolved addresses are pushed to the workers;
+  `stats` sums the workers' call counts; media timeouts hang up on the
+  owning worker.
+- dart_sip U-041: the B2BUA takes branch and Call-ID factories, so the
+  workers' B legs carry `w<k>`.
+- Tests: `callWorkerFor` rules; real-UDP calls through 0 and 2 workers
+  (12 concurrent calls spread over both workers, events, counts,
+  hang-up routing), 10 runs out of 10; interop with `sipWorkers: 2`:
+  39 pass, 8 skipped (pickup, park retrieve, lamps, busy, attended
+  transfer, round-robin: S2).
+
+**`sip_bench`** (Linux AOT in WSL2, 16 vCPU; digest-authenticated calls
+held 2 s, ~16 messages each, 10 s; one run each):
+
+| calls/s | one isolate | 2 call workers | 4 call workers |
+|---|---|---|---|
+| 400 | 0 fail, p99 10 ms | 0 fail, p99 6.8 ms | 0 fail, p99 6.7 ms |
+| 800 | 0 fail, p99 51 ms, loop lag p99 87 ms | 0 fail, p99 10 ms | 0 fail, p99 9.6 ms |
+| 1 200 | **29 % fail**, loop stalls 5.8 s | **0 fail, p99 11 ms** | **0 fail, p99 11 ms** |
+| 1 600 | 47 % fail | 0 fail, p99 17 ms | 0 fail, p99 14 ms |
+
+The main isolate's loop lag stays at ~1–3 ms p99 with workers at every
+rate: it only parses, dispatches and sends. 1 000 calls/s on 4 workers
+is the new perf gate scenario `sip1000cps+w4` (0 loss, p50 4.2 ms, p99
+9.5 ms; six runs out of six with 0 failures). The S3 target (1 000
+calls/s on a **4-core server**, where the main isolate and workers share
+4 cores) still has to be measured on such a machine.
+
+### Found on the way: a 500 for retransmitted BYEs (dart_sip U-042)
+
+The real-UDP test failed now and then **with and without workers**: a
+BYE got 500. `TransactionalUasRunner` created the server transaction
+for an in-dialog request only when the handler's reply was sent; the
+B2BUA's BYE handler waits for the other leg, which can take longer than
+T1 (500 ms) when a datagram is lost. The caller's retransmitted BYE was
+then not absorbed, failed the CSeq check (500), and the 500's
+transaction swallowed the real 200. Now the transaction exists before
+the handler runs (RFC 3261 §17.2.2). This could hit any UDP caller
+(and Teams over TLS does not retransmit, so it was mostly invisible).
+
+### Found on the way: two benchmark artefacts
+
+- **~2 % failures in one run out of ten, at any rate and in any mode,**
+  were the generator's: `RawDatagramSocket.bind` defaults to
+  `reuseAddress: true`, and Linux may then give two port-0 sockets the
+  same port, so one UA got another's responses. Each such run lost
+  exactly one UA's calls (e.g. 36 of 1 820 calls with 50 callers), as
+  403s (it answered another caller's 407) or timeouts. It also failed
+  the perf gate's `sip300cps` three times in a row once. The generator
+  binds without `reuseAddress` now: 30 runs out of 30 at 400 calls/s
+  without a failure. The C4.0 numbers for one isolate (3–4 % failures
+  at 800 calls/s) included this; it actually completes 800 calls/s,
+  but with its loop lagging 87 ms at p99.
+- `sip_bench` printed its result line and called `exit(0)`, which does
+  not wait for a piped stdout; a run could lose its result. It flushes
+  first now.

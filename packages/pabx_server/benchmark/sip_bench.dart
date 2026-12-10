@@ -2,9 +2,11 @@
 // PabxSipStack, both on loopback UDP.
 //
 //   dart run benchmark/sip_bench.dart --cps 100 --seconds 10 --hold 2000
+//       [--sip-workers N]
 //
 // The PBX runs on this isolate (media: direct, so only signalling is
-// measured); the generator on a second isolate. Callee phones register
+// measured), its calls on N call worker isolates (default 0: here too);
+// the generator on a second isolate. Callee phones register
 // with digest first. Each call then is a real phone's call: INVITE, 407,
 // ACK, INVITE with Proxy-Authorization, 100, 180, 200, ACK, a hold of
 // --hold ms, BYE, 200; the PBX forwards it to a callee that answers at
@@ -34,6 +36,7 @@ final class SipBenchResult {
   SipBenchResult({
     required this.cps,
     required this.seconds,
+    this.sipWorkers = 0,
     required this.offered,
     required this.completed,
     required this.failures,
@@ -44,6 +47,7 @@ final class SipBenchResult {
 
   final int cps;
   final int seconds;
+  final int sipWorkers;
   final int offered;
   final int completed;
 
@@ -65,7 +69,8 @@ final class SipBenchResult {
       : setup[(setup.length * p).floor().clamp(0, setup.length - 1)];
 
   @override
-  String toString() => 'sip bench: $cps cps for ${seconds}s, '
+  String toString() => 'sip bench: $cps cps for ${seconds}s'
+      '${sipWorkers == 0 ? '' : ' on $sipWorkers call workers'}, '
       'offered $offered, completed $completed, '
       'failed ${(failureRate * 100).toStringAsFixed(2)} %'
       '${failures.isEmpty ? '' : ' $failures'}, setup µs '
@@ -80,6 +85,7 @@ Future<SipBenchResult> runSipBench({
   int holdMs = 2000,
   int callers = 50,
   int callees = 50,
+  int sipWorkers = 0,
 }) async {
   final lo = InternetAddress.loopbackIPv4;
   final probe = await RawDatagramSocket.bind(lo, 0);
@@ -93,6 +99,7 @@ pbx:
   listeners:
     - {transport: udp, port: $port}
   media: direct
+  sipWorkers: $sipWorkers
 extensions:
 ${[
     for (var i = 0; i < callers; i++)
@@ -133,6 +140,7 @@ ${[
     return SipBenchResult(
       cps: cps,
       seconds: seconds,
+      sipWorkers: sipWorkers,
       offered: offered,
       completed: completed,
       failures: failures,
@@ -389,7 +397,13 @@ Future<void> _generator((SendPort, int, int, int, int, int, int) args) async {
   }
 
   Future<_Ua> ua(String user, void Function(_Ua, SipMessage) handler) async {
-    final u = _Ua(user, await RawDatagramSocket.bind(lo, 0));
+    // reuseAddress (the default) lets Linux give two port-0 sockets the
+    // same port; one then gets the other's responses (one UA's calls,
+    // ~2 % of a run, failed with 403s and timeouts).
+    final u = _Ua(
+      user,
+      await RawDatagramSocket.bind(lo, 0, reuseAddress: false),
+    );
     u.socket.listen((e) {
       if (e == RawSocketEvent.write) u.flush(pbxPort);
       if (e != RawSocketEvent.read) return;
@@ -483,8 +497,11 @@ Future<void> _main(List<String> args) async {
     cps: int.parse(opt('cps') ?? '100'),
     seconds: int.parse(opt('seconds') ?? '10'),
     holdMs: int.parse(opt('hold') ?? '2000'),
+    sipWorkers: int.parse(opt('sip-workers') ?? '0'),
   );
   stdout.writeln(result);
+  // exit() does not wait for a piped stdout; the result line was lost.
+  await stdout.flush();
   // The stack's timers (registration sweeps, transactions) would keep
   // the process alive.
   exit(0);

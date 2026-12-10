@@ -8,11 +8,13 @@ import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_auth/sip_auth.dart';
 import 'package:sip_b2bua/sip_b2bua.dart';
 import 'package:sip_core/sip_core.dart';
+import 'package:sip_media/sip_media.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 import 'package:sip_transaction/sip_transaction.dart';
 import 'package:sip_transport/sip_transport.dart';
 
 import 'call_engine.dart';
+import 'call_workers.dart';
 import 'transports.dart';
 
 /// The PBX's SIP side on one transport (decision D-006), normally the
@@ -31,6 +33,11 @@ import 'transports.dart';
 /// on calls and pings; trunks without [Trunk.allowRefer] see no REFER in
 /// `Allow`.
 ///
+/// With `pbx.sipWorkers` above 0 the calls lane feeds a [CallWorkerPool]
+/// instead: calls run on worker isolates started by [start], each with
+/// its own [PabxCallEngine]; [media] is the engine their media anchors
+/// use. [router] then only answers trunk lookups on this isolate.
+///
 /// The caller owns [transport]: start it before [start] and close it
 /// after [stop].
 final class PabxSipStack {
@@ -44,9 +51,11 @@ final class PabxSipStack {
     Scheduler scheduler = const SystemScheduler(),
     HostResolver? resolveHost,
     B2buaBodyRewriter? bodyRewriter,
+    this.media,
     String? contactHost,
     void Function(Object error, StackTrace stack)? onError,
-  }) : events = events ?? EventBus() {
+  })  : events = events ?? EventBus(),
+        _onError = onError {
     this.locations = EventingLocationService(
       inner: locations ?? InMemoryLocationService(),
       extensions: store.extensions,
@@ -78,7 +87,8 @@ final class PabxSipStack {
       onError: onError,
     );
     final ep = transport.localEndpoint;
-    final contact = NameAddr.parse(
+    _callsLane = _demux.lane(PabxLane.calls);
+    final contact = _contact = NameAddr.parse(
       '<sip:pbx@${contactHost ?? ep.address.address}:${ep.port}>',
     );
     calls = PabxCallEngine(
@@ -87,7 +97,7 @@ final class PabxSipStack {
       store: store,
       locations: this.locations,
       events: this.events,
-      transport: _demux.lane(PabxLane.calls),
+      transport: _callsLane,
       contact: contact,
       scheduler: scheduler,
       resolveHost: resolveHost,
@@ -102,7 +112,10 @@ final class PabxSipStack {
       contactFor: calls.contactFor,
       resolveHost: resolveHost,
       scheduler: scheduler,
-      onResolved: router.trunkResolved,
+      onResolved: (trunk, address) {
+        router.trunkResolved(trunk, address);
+        _workers?.trunkResolved(trunk, address);
+      },
       onError: onError,
     );
     blf = BlfServer(
@@ -152,10 +165,72 @@ final class PabxSipStack {
   /// host name ([Trunk.fqdnContact]) over TLS; `null` otherwise.
   NameAddr? trunkContact(Endpoint peer) => calls.trunkContact(peer);
 
+  /// The media engine call workers' anchors use (`pbx.sipWorkers`).
+  final RtpengineTransport? media;
+
+  /// The call workers, once started with `pbx.sipWorkers` above 0.
+  CallWorkerPool? get workers => _workers;
+  CallWorkerPool? _workers;
+
   late final SipTransportDemux<PabxLane> _demux;
+  late final SipTransport _callsLane;
+  late final NameAddr _contact;
+  final void Function(Object error, StackTrace stack)? _onError;
+  final List<StreamSubscription<Object?>> _workerSubs = [];
+
+  /// Answered calls, on this isolate or its call workers.
+  int get activeCalls => _workers?.activeCalls ?? b2bua.activeCallIds.length;
+
+  /// Calls still ringing, on this isolate or its call workers.
+  int get ringingCalls => _workers?.ringingCalls ?? b2bua.pendingCallIds.length;
+
+  /// Hangs up the call with A-leg [callId], wherever it runs.
+  Future<void> hangup(String callId) async {
+    final w = _workers;
+    if (w == null) {
+      await b2bua.hangup(callId);
+    } else {
+      w.hangup(callId);
+    }
+  }
+
+  /// The codecs a side of [callId] may use (`ExtensionActivity.codecsFor`
+  /// of the isolate the call runs on), for the media engine.
+  List<String>? codecsFor(String callId, {required bool caller}) {
+    final w = _workers?.mediaPolicy(callId, caller: caller);
+    return w != null
+        ? w.codecs
+        : router.activity.codecsFor(callId, caller: caller);
+  }
+
+  /// A side's SRTP policy for [callId] (`ExtensionActivity.srtpFor`).
+  SrtpPolicy? srtpFor(String callId, {required bool caller}) {
+    final w = _workers?.mediaPolicy(callId, caller: caller);
+    return w != null ? w.srtp : router.activity.srtpFor(callId, caller: caller);
+  }
 
   Future<void> start() async {
-    await calls.start();
+    final n = sipWorkersFor(config);
+    if (n == 0) {
+      await calls.start();
+    } else {
+      await router.refreshTrunks();
+      final pool = _workers = await CallWorkerPool.start(
+        workers: n,
+        config: config,
+        dialplanConfig: dialplanConfig,
+        store: store,
+        transport: _callsLane,
+        locations: locations,
+        events: events,
+        contact: _contact,
+        media: media,
+        onError: _onError,
+      );
+      _workerSubs
+        ..add(_callsLane.incoming.listen(pool.dispatch))
+        ..add(trunks.changes.listen(pool.trunkChanged));
+    }
     await registrar.start();
     await blf.start();
     _demux.start();
@@ -163,8 +238,15 @@ final class PabxSipStack {
   }
 
   Future<void> stop() async {
+    for (final s in _workerSubs) {
+      await s.cancel();
+    }
     await trunks.stop();
-    await calls.stop();
+    if (_workers case final w?) {
+      await w.stop();
+    } else {
+      await calls.stop();
+    }
     await blf.stop();
     await registrar.stop();
     await _demux.stop();

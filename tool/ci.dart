@@ -61,16 +61,25 @@ Future<void> main(List<String> args) async {
   if (interop) {
     // Real flutter_sip_ua phones against the real server; needs Flutter.
     // The PBX out of the media path; relaying it on worker isolates
-    // (mediaWorkers: auto); relaying it on the main isolate.
-    for (final (media, workers) in [
-      ('direct', 'auto'),
-      ('inprocess', 'auto'),
-      ('inprocess', '0'),
+    // (mediaWorkers: auto); relaying it on the main isolate; calls on two
+    // call worker isolates (sipWorkers: 2), media relayed.
+    for (final (media, workers, sipWorkers) in [
+      ('direct', 'auto', '0'),
+      ('inprocess', 'auto', '0'),
+      ('inprocess', '0', '0'),
+      ('inprocess', 'auto', '2'),
     ]) {
-      await _step('interop flutter_sip_ua (media $media, workers $workers)',
-          'flutter', ['test'],
+      await _step(
+          'interop flutter_sip_ua (media $media, workers $workers, '
+              'sipWorkers $sipWorkers)',
+          'flutter',
+          ['test'],
           workingDirectory: 'interop/flutter_sip_ua',
-          environment: {'PBX_MEDIA': media, 'PBX_MEDIA_WORKERS': workers});
+          environment: {
+            'PBX_MEDIA': media,
+            'PBX_MEDIA_WORKERS': workers,
+            'PBX_SIP_WORKERS': sipWorkers,
+          });
     }
   }
   if (perf) {

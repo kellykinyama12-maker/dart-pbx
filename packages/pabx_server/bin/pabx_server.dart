@@ -58,9 +58,9 @@ Future<void> main(List<String> args) async {
         pbx,
         advertiseAddress: config.advertiseAddress,
         codecsFor: (callId, {required caller}) =>
-            stackRef?.router.activity.codecsFor(callId, caller: caller),
+            stackRef?.codecsFor(callId, caller: caller),
         srtpFor: (callId, {required caller}) =>
-            stackRef?.router.activity.srtpFor(callId, caller: caller),
+            stackRef?.srtpFor(callId, caller: caller),
         onLog: _log,
       );
     } on FormatException catch (e) {
@@ -187,6 +187,7 @@ Future<void> main(List<String> args) async {
     transport: transport,
     events: events,
     bodyRewriter: anchor == null ? null : anchorBodyRewriter(anchor),
+    media: engineTransport,
     contactHost: config.advertiseAddress,
     onError: (e, st) => _log('error', '$e'),
   );
@@ -201,10 +202,17 @@ Future<void> main(List<String> args) async {
     (c) => _log(c.up ? 'info' : 'warn', '$c'),
   );
   await stack.start();
+  if (stack.workers case final w?) {
+    _log(
+      'info',
+      'calls on ${w.workerCount} worker isolate${w.workerCount == 1 ? '' : 's'} '
+          '(${Platform.numberOfProcessors} CPUs)',
+    );
+  }
   engine?.mediaTimeouts.listen((callId) {
     _log('warn',
         'call $callId: no media for ${pbx.mediaTimeout.inSeconds}s, hanging up');
-    unawaited(stack.b2bua.hangup(callId));
+    unawaited(stack.hangup(callId));
   });
 
   // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
@@ -231,8 +239,8 @@ Future<void> main(List<String> args) async {
         loopLag: loopLag.snapshot(reset: true),
         stalls: minuteStalls,
         sched: sched,
-        activeCalls: stack.b2bua.activeCallIds.length,
-        ringingCalls: stack.b2bua.pendingCallIds.length,
+        activeCalls: stack.activeCalls,
+        ringingCalls: stack.ringingCalls,
         relayedCalls: engine?.callIds.length,
         rssBytes: ProcessInfo.currentRss,
       ),

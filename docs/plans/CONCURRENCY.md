@@ -100,12 +100,13 @@ messages rather than shared objects.
 - **Exit:** the relay's added median latency drops below 1 ms (the open
   P2 target), and packets per core at least double.
 
-### C4. Call workers: sharded SIP signalling 🟨
+### C4. Call workers: sharded SIP signalling 🟨 (S1 ✅)
 
 **Measured first** (C4.0, `benchmark/sip_bench.dart`): one isolate
 handles ~400 calls/s (digest-authenticated, ~16 SIP messages each)
-with no failures; at 800 calls/s 3–4 % fail and the loop lags seconds;
-at 1 200 it collapses. **Target: 1 000 calls/s on a 4-core server.**
+cleanly; at 800 calls/s its loop lags ~90 ms at p99 (the 3–4 % failures
+first measured were partly a generator bug, see the C log); at 1 200 it
+collapses (29 % fail). **Target: 1 000 calls/s on a 4-core server.**
 
 Signalling has shared state that media didn't: registrations, the
 store, and **cross-call features**: busy (call waiting off), pickup
@@ -128,24 +129,33 @@ it.
   trace, the registrar (bindings), presence, trunk OPTIONS pings, CDRs
   and the media worker pool. Registrations and subscriptions are a small
   share of traffic; calls are the bulk.
-- **Call workers** (`pbx.sipWorkers`, `auto` = cores − 1, 0 = today's
-  single isolate) each run a `CallRouter` and `B2bua` for their calls,
-  over an isolate transport whose `send` goes back to the front. They
-  keep read-only replicas of the store, registrations and trunk states,
-  pushed by the front when they change, and use the front's media pool
-  (with the call's codec/SRTP policy attached, since activity lives on
-  the worker).
-- **Routing at the front:**
-  - responses by the worker tag in their top Via branch (every branch a
-    worker creates carries it);
-  - requests by the worker tag in their Call-ID (B-leg dialogs: Call-IDs
-    the worker creates), else by a Call-ID → worker table (A-leg
-    dialogs, removed when the call ends);
-  - a new INVITE by **affinity**: if the calling device or extension
-    already has a call on a worker, the same worker (so a transferor's
-    two calls meet in one B2BUA); else the least-loaded worker;
-  - everything else (REGISTER, SUBSCRIBE, OPTIONS, unknown dialogs) to
-    the front's existing lanes.
+- **Call workers** (`pbx.sipWorkers`: a count, `auto` = cores − 1
+  between 1 and 8, or 0 = the single isolate, the default until S2)
+  each run a `PabxCallEngine` (`CallRouter`, `B2bua`, call events, park
+  timers: the same code the single-isolate stack runs) over an isolate
+  transport whose `send` goes back to the front. They get a copy of the
+  store at start, look registrations up on the front's registrar, get
+  trunk host states and resolved addresses pushed, and use the front's
+  media engine with the call's codec/SRTP policy attached to each offer
+  (activity lives on the worker; `PabxSipStack.codecsFor` reads it).
+  Their call events are published on the front's `EventBus`, so CDRs,
+  logs and media teardown don't know the difference.
+- **Routing at the front** (`callWorkerFor`), only for the calls lane:
+  - responses by the worker tag in their top Via branch
+    (`z9hG4bKw<k>-…`; every branch a worker creates carries it);
+  - requests by the worker tag in their Call-ID (`w<k>.…`; B-leg dialogs:
+    Call-IDs the worker creates);
+  - any other Call-ID (A legs) by a **stable hash** of it, so a dialog's
+    every message (the 407'd INVITE and its authenticated retry, CANCEL,
+    ACK, BYE) reaches one worker with no table to keep or expire;
+  - everything else (REGISTER, SUBSCRIBE, OPTIONS pings) stays on the
+    front's other lanes.
+
+  *Changed from the first design:* a Call-ID → worker pin table needed
+  to know when every dialog (including challenged INVITEs that never
+  became calls) is dead; hashing needs no state. Affinity (a
+  transferor's two calls on one worker) becomes an override for the
+  calls that need it in S2.
 - **Global activity:** each worker owns the activity of its calls and
   publishes compact deltas; the front merges them (BLF, busy, pickup
   groups, park slots) and pushes the merged view back, so "is 101 in a
@@ -162,9 +172,9 @@ protocol plus the SIP benchmark:
 
 | Stage | Work | Exit |
 |---|---|---|
-| S1 | dart_sip: B2BUA takes Call-ID/branch/tag factories (worker tags). Isolate transport, dispatcher, call workers with replicas, events and media through the front | Basic calls (register, call, answer, hold, BYE, CANCEL, forwarding, ring groups) pass interop with `sipWorkers` 2; `sip_bench` scales with workers |
+| S1 ✅ | dart_sip: B2BUA takes Call-ID/branch factories (U-041). `PabxCallEngine`; isolate transport, dispatcher, call workers with the store copy, remote locations, trunk states, events and media through the front | Done: interop passes with `sipWorkers` 2 (39 pass; the 8 cross-call tests are skipped until S2); `sip_bench` 1 600 calls/s with 0 failures on 2 or 4 workers (one isolate: 29 % fail at 1 200); perf gate `sip1000cps+w4` |
 | S2 | Activity deltas and merged view; BLF from it; handoff for pickup and retrieve; affinity for transfers | The whole interop suite passes with `sipWorkers` 2 and `auto` |
-| S3 | Load: 1 000 calls/s on 4 cores; perf gate scenario; soak | Target met with 0 failures; CI runs the interop suite with call workers |
+| S3 | Load: 1 000 calls/s on a 4-core server (not just 4 workers on 16 cores); soak; default `sipWorkers: auto` | Target met with 0 failures on a 4-vCPU machine; CI runs the interop suite with call workers (S1 already runs it with the cross-call tests skipped) |
 
 Known limit: a call stays on its worker for life; an attended transfer
 between calls that ended up on different workers (e.g. both set up at
