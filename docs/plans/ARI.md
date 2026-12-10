@@ -248,6 +248,11 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   Interop: click-to-dial with real phones, plain and SRTP over TLS,
   hang-up and cancel through the ARI, refusals; in every CI
   configuration including call workers.
+- **Verified on the reference server** (`c6e049f`): click-to-dial over
+  the internet with `integration_test/remote_click_to_dial_test.dart`
+  (two real phones on the dev PC, real audio): UDP to UDP, and TLS to
+  WSS with SRTP required; about 3.5 s of audio each way, the ARI hung
+  up, audit lines and CDRs (caller 100, answered by 101) as expected.
 - **Next (part 2):** redirect (blind transfer), park, custom lamps,
   DND and forwarding toggles.
 
