@@ -32,7 +32,7 @@ Status legend: ✅ have it · 🟨 partly · ⬜ not yet · ➖ out of scope
 | Applications | Voicemail, ConfBridge, Queue, IVR via dialplan, MixMonitor | ⬜ (P6) | **Biggest gap** |
 | Media termination | Playback, Record, tones, DTMF, MoH | ⬜ (P4) | Blocks every application |
 | Dial plan | `extensions.conf` / AEL / Lua: a programming language | Declarative YAML rules ✅ | Scripting through the REST interface instead |
-| External control | AMI (events/actions), AGI/FastAGI, ARI (REST + WebSocket) | SIP trace WebSocket only | [REST-INTERFACE.md](REST-INTERFACE.md) |
+| External control | AMI (events/actions), AGI/FastAGI, ARI (REST + WebSocket) | SIP trace WebSocket only | [ARI.md](ARI.md) |
 | Configuration store | Flat files, Realtime/Sorcery (ODBC, PostgreSQL) | YAML + JSON snapshot | SQL store (P7) |
 | Call records | CDR, CEL, many back-ends | CSV + webhook ✅ | CEL-style event log; SQL back-end |
 | Observability | CLI, AMI, `res_prometheus`, HEP (`res_hep`) | Journal logs, SIP trace ✅ | Metrics, HEP, health endpoint |
@@ -79,7 +79,7 @@ business PBX; 4–6 make dart_pabx a platform.
 | 1 | **Teams production**: real calls, Teams REFER, SDP trimming | Teams | The current deployment's purpose |
 | 2 | **Carrier trunks**: registration, outbound digest (U-020), one real carrier | P1 exit | PSTN without Teams |
 | 3 | **Media termination**: player, recorder, tone generator, RFC 4733 DTMF, jitter buffer | P4 | Music on hold, prompts, IVR, voicemail, recording |
-| 4 | **REST interface v1**: events, call control, provisioning | P7 | Integrations; replaces AMI/ARI use cases ([REST-INTERFACE.md](REST-INTERFACE.md)) |
+| 4 | **REST interface v1**: events, call control, provisioning | P7 | Integrations; replaces AMI/ARI use cases; Asterisk's apps rebuilt on it ([ARI.md](ARI.md)) |
 | 5 | **Applications**: voicemail + MWI, IVR / auto-attendant, recording, conference, queues | P6 | Business PBX parity |
 | 6 | **Concurrency and scale**: media isolates, metrics, load tests | P2 latency, P8 | Hundreds of calls per server ([CONCURRENCY.md](CONCURRENCY.md)) |
 | 7 | **WebRTC endpoints**: DTLS-SRTP, ICE-lite, Opus | P3 | Browser softphones without a gateway |
