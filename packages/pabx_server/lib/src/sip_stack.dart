@@ -193,14 +193,25 @@ final class PabxSipStack {
   /// Calls still ringing, on this isolate or its call workers.
   int get ringingCalls => _workers?.ringingCalls ?? b2bua.pendingCallIds.length;
 
-  /// Hangs up the call with A-leg [callId], wherever it runs.
+  /// Hangs up the call with A-leg [callId] (cancels it while it rings),
+  /// wherever it runs.
   Future<void> hangup(String callId) async {
     final w = _workers;
     if (w == null) {
-      await b2bua.hangup(callId);
+      await calls.hangup(callId);
     } else {
       w.hangup(callId);
     }
+  }
+
+  /// Click-to-dial from [number] to [dial] ([CallRouter.originate]),
+  /// wherever calls run; returns the call's A-leg Call-ID. Throws
+  /// [OriginateRefused].
+  Future<String> originate(ExtensionNumber number, String dial) {
+    final w = _workers;
+    return w == null
+        ? calls.originate(number, dial)
+        : w.originate(number, dial);
   }
 
   /// The codecs a side of [callId] may use (`ExtensionActivity.codecsFor`

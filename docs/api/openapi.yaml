@@ -15,6 +15,8 @@ info:
     Stage A0: health, system information, metrics and the event stream.
     Stage A1: read-only endpoints, device states, channels, bridges and
     recent call records.
+    Stage A2: call control: originate (click-to-dial) and hang up.
+    Writes need role `calls` and are logged with the key's name.
 servers:
   - url: https://{host}:8088/ari
     variables:
@@ -216,7 +218,72 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      summary: Originate a call (click-to-dial). Role `calls`.
+      description: |
+        Rings the extension's devices (showing them the number to dial);
+        when one answers, dials `extension` through the dial plan as that
+        extension, as if it had dialled the number: extensions, ring
+        groups and trunks, with its caller ID and permissions. The
+        extension's channel is the caller (`ch<n>a`); it stays `Ring`
+        until the dialled party answers. Parameters come as a JSON body
+        or as query parameters.
+      parameters:
+        - name: endpoint
+          in: query
+          description: The extension to ring first, `extension/<number>`.
+          schema: {type: string}
+        - name: extension
+          in: query
+          description: What to dial when it answers.
+          schema: {type: string}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OriginateRequest'}
+      responses:
+        '201':
+          description: The call was placed; its caller channel.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '202':
+          description: |
+            The call was placed; its channel isn't listed yet (the call's
+            events are on their way). Find it with `GET
+            /channels?call_id=`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id]
+                properties:
+                  call_id: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /channels/{channelId}:
+    delete:
+      summary: Hang up the channel's call. Role `calls`.
+      description: |
+        Ends the whole call (both parties: the PBX is a B2BUA): a BYE to
+        each when answered or parked, a CANCEL while it rings. `CallEnded`
+        follows on the event stream.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      responses:
+        '204': {description: Hanging up.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
     get:
       summary: One channel. Role `read`.
       parameters:
@@ -330,12 +397,29 @@ components:
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: |
+        The PBX can't do it now, e.g. the extension has no registered
+        device; `detail` has the SIP status and reason.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
     TooManyRequests:
       description: Rate limit, or the address is locked out after failures.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    OriginateRequest:
+      type: object
+      required: [endpoint, extension]
+      properties:
+        endpoint:
+          type: string
+          description: The extension to ring first, `extension/<number>`.
+        extension:
+          type: string
+          description: What to dial when it answers (digits, `*`, `#`, `+`).
     Problem:
       type: object
       required: [type, title, status]

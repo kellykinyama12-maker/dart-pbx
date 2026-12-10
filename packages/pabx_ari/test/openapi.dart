@@ -17,11 +17,26 @@ final class OpenApi {
   YamlMap schema(String name) => schemas[name] as YamlMap;
 
   /// The 200 response schema of `GET [path]`.
-  YamlMap okSchema(String path) {
+  YamlMap okSchema(String path) => responseSchema(path, 'get', '200');
+
+  /// The JSON schema of [method] [path]'s [status] response.
+  YamlMap responseSchema(String path, String method, String status) {
     YamlMap at(YamlMap m, String key) => m[key] as YamlMap;
-    final get = at(at(paths, path), 'get');
-    final ok = at(at(get, 'responses'), '200');
-    return at(at(at(ok, 'content'), 'application/json'), 'schema');
+    final op = at(at(paths, path), method);
+    final res = _resolveResponse(at(at(op, 'responses'), status));
+    return at(at(at(res, 'content'), 'application/json'), 'schema');
+  }
+
+  /// Whether [method] [path] documents a [status] response.
+  bool documents(String path, String method, int status) =>
+      (((paths[path] as YamlMap)[method] as YamlMap)['responses'] as YamlMap)
+          .containsKey('$status');
+
+  YamlMap _resolveResponse(YamlMap r) {
+    final ref = r[r'$ref'] as String?;
+    if (ref == null) return r;
+    return ((spec['components'] as YamlMap)['responses']
+        as YamlMap)[ref.split('/').last] as YamlMap;
   }
 
   YamlMap _resolve(YamlMap s) {

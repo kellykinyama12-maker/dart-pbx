@@ -70,6 +70,32 @@ final class FakePbx implements AriPbx {
 
   @override
   Iterable<String> get parkSlots => const ['701', '702'];
+
+  /// Originations ([originate]); each is `orig-<n>`, and [onOriginate]
+  /// sees it (to feed the call's events).
+  final originated = <(ExtensionNumber, String)>[];
+  void Function(String callId)? onOriginate;
+  final hungUp = <String>[];
+
+  /// bob (101) has no device; 999 doesn't exist; 555 isn't in the plan.
+  @override
+  Future<String> originate(ExtensionNumber extension, String dial) async {
+    switch ((extension.value, dial)) {
+      case ('999', _):
+        throw const OriginateRefused(404, 'No Such Extension');
+      case ('101', _):
+        throw const OriginateRefused(480, 'Temporarily Unavailable');
+      case (_, '555'):
+        throw const OriginateRefused(404, 'Not Found');
+    }
+    originated.add((extension, dial));
+    final id = 'orig-${originated.length}';
+    onOriginate?.call(id);
+    return id;
+  }
+
+  @override
+  Future<void> hangup(String callId) async => hungUp.add(callId);
 }
 
 /// An [ActivityView] the test sets directly.

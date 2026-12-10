@@ -222,7 +222,7 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   both extensions busy with their devices, the trunk's three Teams hosts
   up, and `100 -> 101 talking`.
 
-### A2. Control of normal calls (M) ⬜
+### A2. Control of normal calls (M) 🔶
 
 - `POST /channels` originate click-to-dial (ring an extension, then
   dial the number when it answers), `DELETE /channels/{id}` hang up,
@@ -232,6 +232,24 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
 - dart_sip: **U-043** B2BUA originate (an outbound leg not started by
   an inbound INVITE, then a second leg bridged to it when it answers).
 - **Exit:** a CRM integration does click-to-dial and screen pops.
+- **Done (part 1):** U-043 `B2bua.originate` (RFC 3725 flow I: the
+  first party gets an INVITE without SDP, its offer in the 200 goes to
+  the second party, whose answer returns in the first party's ACK;
+  failures ACK with a port-0 answer and BYE). `CallRouter.originate`
+  rings the extension's devices showing the number, then dials it
+  through the dial plan as the extension (identity, privacy, trunks,
+  ring groups, forwarding); call workers take originations on the
+  extension's worker. `POST /channels` (201 with the caller channel, 202
+  when its events are still in flight), `DELETE /channels/{id}` (BYE
+  when answered or parked, CANCEL while ringing), role `calls`, an audit
+  log line per write, `405` with `Allow`; client `originate`/`hangup`
+  and `ari_dial`. flutter_sip_ua answers an INVITE without SDP with an
+  offer (SDES keys too) and starts media from the answer in the ACK.
+  Interop: click-to-dial with real phones, plain and SRTP over TLS,
+  hang-up and cancel through the ARI, refusals; in every CI
+  configuration including call workers.
+- **Next (part 2):** redirect (blind transfer), park, custom lamps,
+  DND and forwarding toggles.
 
 ### A3. Stasis: calls in apps, signalling and bridges (L) ⬜
 

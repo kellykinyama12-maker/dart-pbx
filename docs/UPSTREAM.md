@@ -9,6 +9,7 @@ made locally and pushed by the owner.
 
 | Commit | Item | Change |
 |---|---|---|
+| `007695a` | U-043 | `sip_b2bua`: `originate` — third-party call control (RFC 3725 flow I, click-to-dial): rings the first party without SDP, sends its offer from the 200 to the second party, answers in the first party's ACK; failures ACK with a port-0 answer and BYE |
 | `c63d076` | U-042 | `sip_uas`: `TransactionalUasRunner` creates the server transaction before the handler runs, so a BYE (or other request) retransmitted while a B2BUA bridges it to the other leg is absorbed instead of getting 500 (found by the call-worker tests under UDP loss) |
 | `9b6d53d` | U-041 | `sip_b2bua`: `branchFactory` and `callIdFactory` for every branch and Call-ID the B2BUA creates, so a dispatcher in front of several B2BUAs (dart_pabx call workers) routes responses and B-leg dialogs back by prefix |
 | `5b24eb2` | U-040 | `sip_b2bua`: a picked-up call answers the caller with the pickup instead of the hunt's 487 (a race found by interop with media workers) |

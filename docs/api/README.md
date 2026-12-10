@@ -5,8 +5,9 @@ The REST and WebSocket interface of dart_pabx, modelled on Asterisk's ARI
 specification; CI checks the server against it.
 
 Status: stages **A0** (health, system information, metrics, the event
-stream) and **A1** (read-only endpoints, device states, channels,
-bridges, recent CDRs). Call control, apps and media follow in A2–A7.
+stream), **A1** (read-only endpoints, device states, channels,
+bridges, recent CDRs) and the first part of **A2** (click-to-dial and
+hang-up). More call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -70,6 +71,32 @@ await for (final e in ari.events(subscribe: {'calls'})) {
   print('${e.type} ${e['call_id']}');
 }
 ```
+
+Control calls (role `calls`; each write is logged as
+`ari: key "<name>" from <address>: ...`):
+
+```bash
+# Click-to-dial: ring 100's phones; when one answers, dial 0977123456
+# as 100 (its caller ID and permissions, through the dial plan).
+curl -s -H "$H" -H 'Content-Type: application/json' -X POST $B/channels \
+    -d '{"endpoint": "extension/100", "extension": "0977123456"}'
+curl -s -H "$H" -X DELETE $B/channels/ch12a   # hang up (or cancel) that call
+ARI_KEY=$key dart run pabx_ari_client:ari_dial --url $B --from 100 --to 101
+```
+
+```dart
+final callId = await ari.originate(from: '100', dial: '0977123456');
+final caller = (await ari.channels(callId: callId)).first;
+await ari.hangup(caller.id);
+```
+
+The extension's phone rings showing the number it will call; the number
+is dialled when it answers. The phone must accept an INVITE without SDP
+(it offers in its 200 and gets the answer in the ACK, which RFC 3261
+requires of every phone; flutter_sip_ua does it). Errors: `404` no such extension or
+number, `409` the extension has no registered phone, `400` bad
+parameters. Deleting either channel of a call ends the whole call (the
+PBX is a B2BUA).
 
 ## Calls as channels and bridges
 

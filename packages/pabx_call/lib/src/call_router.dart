@@ -445,6 +445,103 @@ final class CallRouter {
     return route;
   }
 
+  /// Click-to-dial (third-party call control): rings [number]'s devices,
+  /// showing them [dial]; when one answers, dials [dial] through the dial
+  /// plan as [number], as if the extension had dialled it. [start] places
+  /// the call ([B2bua.originate]) and returns its A-leg Call-ID, which
+  /// this returns too.
+  ///
+  /// Throws [OriginateRefused] when the extension doesn't exist, is
+  /// disabled or has no registered device, or the dial plan refuses
+  /// [dial] (pickup and park codes are refused too).
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    required String Function(
+      B2buaRouteResult first,
+      Future<B2buaRouteResult?> Function(B2buaRoute? answered) then,
+    ) start,
+  }) async {
+    final extension = await store.extensions.byNumber(number);
+    if (extension == null || !extension.enabled) {
+      throw const OriginateRefused(404, 'No Such Extension');
+    }
+    final (dialString, withheld) = dialplan.config.features.stripWithhold(
+      dial,
+    );
+    final origin = FromExtension(extension);
+    final decision = await dialplan.route(origin, dialString);
+    switch (decision) {
+      case Reject(:final status, :final reason):
+        throw OriginateRefused(status, reason);
+      case ToPickup() || ToParkSlot():
+        throw const OriginateRefused(403, 'Not Dialable');
+      default:
+        break;
+    }
+    final first = _ring(
+      await _devices(
+        extension,
+        _nameAddr(null, 'sip:$dialString@${config.domain}'),
+        {},
+      ),
+    );
+    if (first == null) {
+      throw const OriginateRefused(480, 'Temporarily Unavailable');
+    }
+    final privacy = withheld || extension.privacy;
+    final identity = privacy ? _anonymous : _extensionIdentity(extension);
+    late final String callId;
+    Future<B2buaRouteResult?> then(B2buaRoute? answered) async {
+      final targets = <B2buaRoute, ExtensionNumber>{};
+      final result = switch (decision) {
+        ToExtension(:final extension, :final dialString) => await _toExtension(
+            extension,
+            identity,
+            targets,
+            dialString: dialString,
+          ),
+        ToTrunk() => await _toTrunk(decision, origin, privacy: privacy),
+        ToRingGroup(:final group) =>
+          await _toRingGroup(group, origin, identity, null, targets),
+        Reject() ||
+        ToPickup() ||
+        ToParkSlot() =>
+          const B2buaReject(500, 'Server Error'),
+      };
+      activity.dialling(callId, targets);
+      return result;
+    }
+
+    callId = start(first, then);
+    events.emit(
+      CallStarted(
+        _clock(),
+        callId: callId,
+        from: 'sip:${extension.number}@${config.domain}',
+        to: dialString,
+        callerExtension: extension.number,
+        toTrunk: switch (decision) {
+          ToTrunk(:final trunk) => trunk.id,
+          _ => null,
+        },
+      ),
+    );
+    activity.routed(
+      callId,
+      caller: extension.number,
+      callerIdentity: identity,
+      callerCodecs: extension.codecs,
+      calleeCodecs: switch (decision) {
+        ToExtension(:final extension) => extension.codecs,
+        _ => null,
+      },
+      callerSrtp: extension.srtp,
+      calleeSrtp: _srtpOf(decision),
+    );
+    return callId;
+  }
+
   /// The carrier asked to hide the caller (RFC 3323 `Privacy: id`).
   static bool _privacyRequested(SipRequest req) {
     final privacy = req.firstHeader('privacy')?.value().toLowerCase() ?? '';
@@ -1023,4 +1120,16 @@ final class _SrtpOffer {
         SrtpPolicy.optional => true,
         SrtpPolicy.required => hasCrypto,
       };
+}
+
+/// [CallRouter.originate] could not place the call: [status] and
+/// [reason] as SIP would report them.
+final class OriginateRefused implements Exception {
+  const OriginateRefused(this.status, this.reason);
+
+  final int status;
+  final String reason;
+
+  @override
+  String toString() => 'OriginateRefused: $status $reason';
 }

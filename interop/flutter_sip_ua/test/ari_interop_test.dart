@@ -1,7 +1,6 @@
 @Tags(['interop'])
 library;
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -14,10 +13,13 @@ import 'package:pabx_interop_flutter_sip_ua/softphone.dart';
 const _domain = 'pbx.test';
 const _key = 'interop-ari-key-0123';
 
-/// The ARI read model (docs/plans/ARI.md, A1) watching real phones:
-/// registrations, a call's channels and bridge, busy lamps, the event
-/// stream and the call record. Runs in every CI interop configuration,
-/// so also with call workers (state merged from the workers).
+/// The ARI with real phones: the read model (docs/plans/ARI.md, A1)
+/// watching registrations, a call's channels and bridge, busy lamps, the
+/// event stream and the call record; and call control (A2): click-to-dial
+/// (the phone answers an INVITE without SDP and gets the answer in the
+/// ACK), with SRTP over TLS too, and hanging up or cancelling through
+/// the ARI. Runs in every CI interop configuration, so also with call
+/// workers (state merged from the workers, originate forwarded to one).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // The binding fakes HttpClient (every request gets 400); ARI needs the
@@ -40,16 +42,18 @@ void main() {
     pbx = await PbxProcess.start(
       workspace: Directory('../..').absolute.path,
       domain: _domain,
+      transports: const {'udp', 'tls'},
       configBody:
           '''
 ari:
   port: $ariPort
   tls: false
   keys:
-    - {name: interop, token: $_key, roles: [read, events]}
+    - {name: interop, token: $_key, roles: [read, events, calls]}
 extensions:
   - {number: '100', sipUser: alice, password: pw-alice, displayName: Alice}
   - {number: '101', sipUser: bob, password: pw-bob, displayName: Bob}
+  - {number: '102', sipUser: carol, password: pw-carol}
 ''',
     );
     ari = AriClient(Uri.parse('http://127.0.0.1:$ariPort/ari'), apiKey: _key);
@@ -60,18 +64,35 @@ extensions:
     await pbx.stop();
   });
 
+  late int since;
+  setUp(() => since = pbx.mark());
+
   tearDown(() async {
-    for (final p in phones) {
-      await p.stop();
+    printOnFailure('--- pabx_server ---\n${pbx.output.skip(since).join('\n')}');
+    try {
+      await pbx.expectNoOpenCalls(since: since);
+    } finally {
+      for (final p in phones) {
+        await p.stop();
+      }
+      phones.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    phones.clear();
   });
 
-  Future<Softphone> registered(String user) async {
+  Future<Softphone> registered(
+    String user, {
+    SrtpMode srtp = SrtpMode.off,
+  }) async {
     final p = Softphone(user, password: 'pw-$user');
     phones.add(p);
     p.ua.logStream.listen((line) => printOnFailure('[$user] $line'));
-    await p.start(domain: _domain, pbxPort: pbx.port);
+    await p.start(
+      domain: _domain,
+      pbxPort: pbx.port,
+      serverUri: srtp == SrtpMode.off ? null : pbx.serverUri('tls'),
+      srtp: srtp,
+    );
     expect(await p.registered(), RegistrationState.registered);
     return p;
   }
@@ -102,7 +123,7 @@ extensions:
     final bob = await registered('bob');
     final eps = await until(
       () => ari.endpoints(technology: 'extension'),
-      (List<AriEndpoint> e) => e.every((x) => x.state == 'online'),
+      (List<AriEndpoint> e) => e.where((x) => x.state == 'online').length == 2,
     );
     expect(eps.first.devices.single['transport'], 'udp');
     expect(await lamp('100'), 'NOT_INUSE');
@@ -154,5 +175,85 @@ extensions:
       everyElement(bridge.callId),
     );
     await sub.cancel();
+  });
+
+  Future<void> online(int count) => until<List<AriEndpoint>>(
+    () => ari.endpoints(technology: 'extension'),
+    (List<AriEndpoint> e) =>
+        e.where((x) => x.state == 'online').length == count,
+  );
+
+  for (final srtp in [SrtpMode.off, SrtpMode.required]) {
+    test('click-to-dial (SRTP ${srtp.name}): alice answers, bob is called '
+        'as her; ARI hangs up', () async {
+      final alice = await registered('alice', srtp: srtp);
+      final bob = await registered('bob', srtp: srtp);
+      await online(2);
+
+      final callId = await ari.originate(from: '100', dial: '101');
+      final atAlice = await alice.incoming();
+      expect(atAlice.remoteParty, contains('101'), reason: 'shows the number');
+      expect((await ari.channels(callId: callId)).single.state, 'Ring');
+      await alice.ua.answer(atAlice.id);
+
+      final atBob = await bob.incoming();
+      expect(atBob.remoteParty, contains('100'), reason: 'called as alice');
+      await bob.ua.answer(atBob.id);
+      await bob.expectState(atBob, CallState.active);
+      await alice.waitFor(
+        () => alice.log.any((l) => l.startsWith('media: the ACK answered')),
+        timeout: const Duration(seconds: 5),
+        what: 'the answer in the ACK',
+      );
+      if (srtp == SrtpMode.required) {
+        expect(alice.calls[atAlice.id]!.secure, isTrue);
+        expect(bob.calls[atBob.id]!.secure, isTrue);
+      }
+      final channels = await until(
+        () => ari.channels(callId: callId),
+        (List<AriChannel> c) => c.length == 2,
+      );
+      expect(channels.map((c) => (c.role, c.state, c.endpoint)), [
+        ('caller', 'Up', 'extension/100'),
+        ('callee', 'Up', 'extension/101'),
+      ]);
+      await until(() => lamp('101'), (String s) => s == 'INUSE');
+
+      await ari.hangup(channels.last.id);
+      await alice.expectState(atAlice, CallState.ended);
+      await bob.expectState(atBob, CallState.ended);
+      await until(() => ari.channels(), (List<AriChannel> c) => c.isEmpty);
+      final record = await until(
+        () => ari.cdrs(number: '100'),
+        (List<Map<String, Object?>> r) => r.any((x) => x['callId'] == callId),
+      );
+      expect(
+        record.firstWhere((x) => x['callId'] == callId)['answeredBy'],
+        '101',
+      );
+    });
+  }
+
+  test('click-to-dial cancelled while alice rings; refusals', () async {
+    final alice = await registered('alice');
+    await registered('bob');
+    await online(2);
+
+    final callId = await ari.originate(from: '100', dial: '101');
+    final atAlice = await alice.incoming();
+    final ch = (await ari.channels(callId: callId)).single;
+    await ari.hangup(ch.id);
+    await alice.expectState(atAlice, CallState.ended);
+    await until(() => ari.channels(), (List<AriChannel> c) => c.isEmpty);
+
+    // carol has no phone; 999 isn't an extension.
+    await expectLater(
+      ari.originate(from: '102', dial: '101'),
+      throwsA(isA<AriException>().having((e) => e.status, 'status', 409)),
+    );
+    await expectLater(
+      ari.originate(from: '999', dial: '101'),
+      throwsA(isA<AriException>().having((e) => e.status, 'status', 404)),
+    );
   });
 }

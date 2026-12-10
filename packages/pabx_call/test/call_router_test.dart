@@ -811,6 +811,82 @@ void main() {
     });
   });
 
+  group('originate (click-to-dial)', () {
+    final aliceDevice = _ep('10.0.0.10', 5060);
+    final carolDevice = _ep('10.0.0.30', 5064);
+    late B2buaRouteResult first;
+    late Future<B2buaRouteResult?> Function(B2buaRoute?) then;
+
+    setUp(() async {
+      await bind('alice', 'sip:alice@10.0.0.10:5060');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+    });
+
+    Future<String> originate(String from, String dial) => router.originate(
+          ExtensionNumber(from),
+          dial,
+          start: (f, t) {
+            first = f;
+            then = t;
+            return 'orig-1';
+          },
+        );
+
+    test('rings alice showing the number, then dials it as alice', () async {
+      expect(await originate('100', '102'), 'orig-1');
+      final toAlice = first as B2buaRoute;
+      expect(toAlice.destination, aliceDevice);
+      expect(toAlice.from!.uri.toString(), 'sip:102@$_domain');
+      final started = events.whereType<CallStarted>().single;
+      expect(started.callId, 'orig-1');
+      expect(started.callerExtension, ExtensionNumber('100'));
+      expect(started.to, '102');
+      expect(
+        router.activity.dialogsOf(ExtensionNumber('100')).single.outgoing,
+        isTrue,
+      );
+
+      final toCarol = (await then(toAlice))! as B2buaRoute;
+      expect(toCarol.destination, carolDevice);
+      expect(toCarol.from.toString(), '"Alice" <sip:100@$_domain>');
+      expect(
+        router.activity.dialogsOf(ExtensionNumber('102')),
+        hasLength(1),
+        reason: "carol's lamp rings",
+      );
+      expect(
+        router.activity.answered('orig-1', toCarol),
+        ExtensionNumber('102'),
+      );
+      expect(router.activity.isInCall(ExtensionNumber('100')), isTrue);
+    });
+
+    test('dials out through trunks as alice', () async {
+      await originate('100', '0977123456');
+      final out = (await then(first as B2buaRoute))! as B2buaRoute;
+      expect(out.requestUri.user, '+260977123456');
+      expect(
+          events.whereType<CallStarted>().single.toTrunk, TrunkId('carrier'));
+    });
+
+    test('refusals', () async {
+      Future<int> refused(String from, String dial) async {
+        try {
+          await originate(from, dial);
+          fail('placed a call');
+        } on OriginateRefused catch (e) {
+          return e.status;
+        }
+      }
+
+      expect(await refused('999', '102'), 404, reason: 'no such extension');
+      expect(await refused('101', '102'), 480, reason: 'bob has no device');
+      expect(await refused('100', '555'), 404, reason: 'not in the plan');
+      expect(await refused('100', '701'), 403, reason: 'park slot');
+      expect(events.whereType<CallStarted>(), isEmpty);
+    });
+  });
+
   group('caller ID', () {
     setUp(() => bind('bob', 'sip:bob@10.0.0.20:5062'));
 

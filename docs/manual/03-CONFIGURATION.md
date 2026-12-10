@@ -116,7 +116,7 @@ ari:
 | Key | Default | Notes |
 |---|---|---|
 | `port` | 8088 | Open it in the firewall only if programs outside the server use it |
-| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, later the read-only resources), `events` (the event stream), `calls`, `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
+| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, endpoints, channels, bridges, CDRs), `events` (the event stream), `calls` (click-to-dial and hang-up; each use is logged with the key's name), `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
 | `tokenSha256` | | `echo -n "$key" \| sha256sum` of a key from `openssl rand -hex 24`. `token: <plaintext>` also works but warns |
 | `tls` | `true` | Needs a `tls` or `wss` listener for the certificate |
 

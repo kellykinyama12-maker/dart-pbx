@@ -214,6 +214,16 @@ final class ExtensionActivity implements ActivityView {
     _changed();
   }
 
+  /// An originated call ([CallRouter.originate]): its caller answered
+  /// and the PBX now rings [targets].
+  void dialling(String callId, Map<B2buaRoute, ExtensionNumber> targets) {
+    final call = _calls[callId];
+    if (call == null) return;
+    call.targets.addAll(targets);
+    _touch(callId);
+    _changed();
+  }
+
   /// The codecs the caller's or the callee's side of [callId] may use
   /// ([Extension.codecs]); `null` for no restriction.
   List<String>? codecsFor(String callId, {required bool caller}) {

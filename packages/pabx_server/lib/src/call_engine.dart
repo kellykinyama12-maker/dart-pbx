@@ -183,6 +183,9 @@ final class PabxCallEngine {
             pickedUp: pickupCallId != null,
           ),
         );
+      case B2buaOriginatorAnswered():
+        // The router dials the second party ([CallRouter.originate]).
+        break;
       case B2buaCallParked(:final aCallId, :final callerParked):
         final parked = router.activity.parked(aCallId);
         if (parked == null) return;
@@ -234,6 +237,22 @@ final class PabxCallEngine {
     }
   }
 
+  /// Click-to-dial from [number] to [dial] ([CallRouter.originate]);
+  /// returns the call's A-leg Call-ID. Throws [OriginateRefused].
+  Future<String> originate(ExtensionNumber number, String dial) =>
+      router.originate(
+        number,
+        dial,
+        start: (first, then) =>
+            b2bua.originate(first: first, then: then).aCallId,
+      );
+
+  /// Ends the call with A-leg [callId]: hangs it up when answered or
+  /// parked, cancels it while it rings. `false` when there is no such
+  /// call.
+  Future<bool> hangup(String callId) async =>
+      await b2bua.hangup(callId) || await b2bua.cancelPending(callId);
+
   final Scheduler _scheduler;
   final Map<String, ScheduledTask> _parkTimers = {};
 
@@ -258,7 +277,7 @@ final class PabxCallEngine {
         ? null
         : await router.ringBackRoute(callId, parker);
     if (route == null) {
-      await b2bua.hangup(callId);
+      await hangup(callId);
       return;
     }
     final connected = await b2bua.ringBack(callId, route);

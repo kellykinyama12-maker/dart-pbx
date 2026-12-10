@@ -324,6 +324,30 @@ final class CallWorkerPool {
     _live(k % _workers.length)?.port?.send(('hangup', callId));
   }
 
+  /// Click-to-dial from [number] to [dial] on the worker with
+  /// [number]'s latest call (else the next in turn); returns the call's
+  /// A-leg Call-ID. Throws [OriginateRefused], or [StateError] when no
+  /// worker is alive or it failed.
+  Future<String> originate(ExtensionNumber number, String dial) async {
+    final k = activity.workerOf(number) ?? _nextOriginate++;
+    final port = _live(k % _workers.length)?.port;
+    if (port == null) throw StateError('no call worker is alive');
+    final reply = ReceivePort();
+    try {
+      port.send(('originate', number, dial, reply.sendPort));
+      return switch (await reply.first.timeout(const Duration(seconds: 10))) {
+        final String callId => callId,
+        (final int status, final String reason) =>
+          throw OriginateRefused(status, reason),
+        final other => throw StateError('originate: $other'),
+      };
+    } finally {
+      reply.close();
+    }
+  }
+
+  int _nextOriginate = 0;
+
   /// A trunk host went up or down (`TrunkMonitor.changes`).
   void trunkChanged(TrunkHostChange change) => _broadcast(('trunk', change));
 
@@ -614,7 +638,22 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
         final trunk = await store.trunks.byId(id);
         if (trunk != null) engine.router.trunkResolved(trunk, address);
       case ('hangup', final String callId):
-        unawaited(engine.b2bua.hangup(callId));
+        unawaited(engine.hangup(callId));
+      case (
+          'originate',
+          final ExtensionNumber number,
+          final String dial,
+          final SendPort reply,
+        ):
+        unawaited(() async {
+          try {
+            reply.send(await engine.originate(number, dial));
+          } on OriginateRefused catch (e) {
+            reply.send((e.status, e.reason));
+          } catch (e) {
+            reply.send(('error', '$e'));
+          }
+        }());
       case ('busy', final ExtensionNumber number, final bool busy):
         activity.setBusyElsewhere(number, busy: busy);
       case 'stop':

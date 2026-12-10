@@ -117,6 +117,25 @@ final class AriClient {
   Future<AriBridge> bridge(String id) async =>
       AriBridge(await _object(['bridges', id]));
 
+  /// Click-to-dial: rings extension [from]'s devices and, when one
+  /// answers, dials [dial] as that extension. Returns the call's A-leg
+  /// Call-ID (`channels(callId:)` lists its channels). Needs role
+  /// `calls`.
+  Future<String> originate({required String from, required String dial}) async {
+    final body = await _send('POST', [
+      'channels'
+    ], {
+      'endpoint': 'extension/$from',
+      'extension': dial,
+    });
+    return (jsonDecode(body) as Map<String, Object?>)['call_id']! as String;
+  }
+
+  /// Hangs up the call of channel [channelId] (both parties), or cancels
+  /// it while it rings. Needs role `calls`.
+  Future<void> hangup(String channelId) =>
+      _send('DELETE', ['channels', channelId]);
+
   /// Recent call records, newest first (the CDR webhook's format).
   Future<List<Map<String, Object?>>> cdrs({
     DateTime? since,
@@ -155,6 +174,24 @@ final class AriClient {
     final res = await req.close();
     final body = await utf8.decodeStream(res);
     if (res.statusCode != HttpStatus.ok) throw _problem(res.statusCode, body);
+    return body;
+  }
+
+  Future<String> _send(
+    String method,
+    List<String> path, [
+    Map<String, Object?>? json,
+  ]) async {
+    final req =
+        await _http.openUrl(method, baseUrl.resolve(_path(path, const {})));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+    if (json != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(json));
+    }
+    final res = await req.close();
+    final body = await utf8.decodeStream(res);
+    if (res.statusCode >= 300) throw _problem(res.statusCode, body);
     return body;
   }
 

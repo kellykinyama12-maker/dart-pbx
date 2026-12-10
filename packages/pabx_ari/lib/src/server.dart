@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:pabx_call/pabx_call.dart';
+import 'package:pabx_core/pabx_core.dart';
 import 'package:sip_transport/sip_transport.dart';
 
 import 'cdrs.dart';
@@ -10,10 +12,15 @@ import 'keys.dart';
 import 'metrics.dart';
 import 'resources.dart';
 
+/// A route's handler; the key is `null` on open routes.
+typedef Handler = Future<void> Function(HttpRequest req, AriKey? key);
+
 /// The ARI HTTP server (docs/api/openapi.yaml): `/ari/health`,
 /// `/ari/system`, `/ari/metrics`, the `/ari/events` WebSocket and, with
 /// [resources], the read-only `endpoints`, `deviceStates`, `channels`,
-/// `bridges` and (with [cdrs]) `cdrs`.
+/// `bridges` and (with [cdrs]) `cdrs`; and the call control of A2:
+/// `POST /ari/channels` (originate) and `DELETE /ari/channels/{id}`.
+/// Each write is logged (`ari: key "<name>" from <address>: ...`).
 ///
 /// Keys come as `Authorization: Bearer <key>` or `?api_key=<key>`. A
 /// request without a valid key is logged as
@@ -167,12 +174,31 @@ final class AriServer {
       ['cdrs'] when cdrs != null => (_cdrs, AriRoles.read),
       _ => null,
     };
-    if (route == null) return _problem(req, HttpStatus.notFound);
-    if (req.method != 'GET') {
-      req.response.headers.set(HttpHeaders.allowHeader, 'GET');
+    // Writes: the methods other than GET each path takes.
+    final writes = switch (segs.sublist(1)) {
+      ['channels'] when res != null => {
+          'POST': (_originate, AriRoles.calls),
+        },
+      ['channels', final id] when res != null => {
+          'DELETE': (
+            (HttpRequest r, AriKey? k) => _hangup(r, k, id),
+            AriRoles.calls,
+          ),
+        },
+      _ => const <String, (Handler, String?)>{},
+    };
+    if (route == null && writes.isEmpty) {
+      return _problem(req, HttpStatus.notFound);
+    }
+    final chosen = req.method == 'GET' ? route : writes[req.method];
+    if (chosen == null) {
+      req.response.headers.set(
+        HttpHeaders.allowHeader,
+        [if (route != null) 'GET', ...writes.keys].join(', '),
+      );
       return _problem(req, HttpStatus.methodNotAllowed);
     }
-    final (handler, role) = route;
+    final (handler, role) = chosen;
     if (role == null) return handler(req, null);
 
     if (_lockedOut(peer)) {
@@ -196,6 +222,103 @@ final class AriServer {
       return _problem(req, HttpStatus.forbidden, detail: 'needs role $role');
     }
     return handler(req, key);
+  }
+
+  /// `POST /channels`: click-to-dial.
+  Future<void> _originate(HttpRequest req, AriKey? key) async {
+    final Map<String, Object?> params;
+    try {
+      params = await _params(req);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
+    final endpoint = params['endpoint'];
+    final dial = params['extension'];
+    if (endpoint is! String || dial is! String) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'endpoint and extension are required strings');
+    }
+    final number = endpoint.startsWith('extension/')
+        ? ExtensionNumber.tryParse(endpoint.substring('extension/'.length))
+        : null;
+    if (number == null) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'endpoint must be extension/<number>');
+    }
+    if (!_dialable.hasMatch(dial)) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'extension must be 1-32 digits, *, # or +');
+    }
+    final res = resources!;
+    final String callId;
+    try {
+      callId = await res.pbx.originate(number, dial);
+    } on OriginateRefused catch (e) {
+      _audit(
+          req,
+          key,
+          'originate $endpoint to $dial refused: '
+          '${e.status} ${e.reason}');
+      return _problem(
+        req,
+        switch (e.status) {
+          404 => HttpStatus.notFound,
+          403 => HttpStatus.badRequest,
+          _ => HttpStatus.conflict,
+        },
+        detail: '${e.status} ${e.reason}',
+      );
+    }
+    _audit(req, key, 'originate $endpoint to $dial: $callId');
+    // The call's events reach [AriCalls] separately (from a call worker,
+    // through another port): wait briefly for its channel.
+    for (var i = 0; i < 20; i++) {
+      final ch = res.calls.channels(callId: callId).firstOrNull;
+      if (ch != null) return _json(req, ch, status: HttpStatus.created);
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    return _json(req, {'call_id': callId}, status: HttpStatus.accepted);
+  }
+
+  static final _dialable = RegExp(r'^[0-9*#+]{1,32}$');
+
+  /// `DELETE /channels/{id}`: ends the channel's call.
+  Future<void> _hangup(HttpRequest req, AriKey? key, String id) async {
+    final ch = resources!.calls.channel(id);
+    if (ch == null) {
+      return _problem(req, HttpStatus.notFound, detail: 'no such channel');
+    }
+    final callId = ch['call_id']! as String;
+    await resources!.pbx.hangup(callId);
+    _audit(req, key, 'hang up $id ($callId)');
+    req.response.statusCode = HttpStatus.noContent;
+    await req.response.close();
+  }
+
+  /// Query parameters, overridden by a JSON object body (at most 16 KiB).
+  static Future<Map<String, Object?>> _params(HttpRequest req) async {
+    final params = <String, Object?>{...req.uri.queryParameters};
+    final bytes = <int>[];
+    await for (final chunk in req) {
+      bytes.addAll(chunk);
+      if (bytes.length > 16384) throw const FormatException('body too large');
+    }
+    if (bytes.isEmpty) return params;
+    final Object? body;
+    try {
+      body = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      throw const FormatException('the body is not JSON');
+    }
+    if (body is! Map<String, Object?>) {
+      throw const FormatException('the body must be a JSON object');
+    }
+    return params..addAll(body);
+  }
+
+  void _audit(HttpRequest req, AriKey? key, String what) {
+    final peer = req.connectionInfo?.remoteAddress.address ?? '?';
+    onLog?.call('info', 'ari: key "${key?.name}" from $peer: $what');
   }
 
   Future<void> _cdrs(HttpRequest req, AriKey? key) {
@@ -361,9 +484,13 @@ final class AriServer {
     return true;
   }
 
-  static Future<void> _json(HttpRequest req, Object body) async {
+  static Future<void> _json(
+    HttpRequest req,
+    Object body, {
+    int status = HttpStatus.ok,
+  }) async {
     req.response
-      ..statusCode = HttpStatus.ok
+      ..statusCode = status
       ..headers.contentType = ContentType.json
       ..write(jsonEncode(body));
     await req.response.close();
@@ -393,6 +520,7 @@ final class AriServer {
     403: 'Forbidden',
     404: 'Not Found',
     405: 'Method Not Allowed',
+    409: 'Conflict',
     426: 'Upgrade Required',
     429: 'Too Many Requests',
     500: 'Internal Server Error',

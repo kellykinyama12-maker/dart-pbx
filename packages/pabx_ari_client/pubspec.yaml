@@ -9,6 +9,7 @@ environment:
 
 executables:
   ari_events:
+  ari_dial:
   ari_wallboard:
 
 dev_dependencies:

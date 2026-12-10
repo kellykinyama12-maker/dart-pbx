@@ -134,4 +134,11 @@ final class StackAriPbx implements AriPbx {
 
   @override
   Iterable<String> get parkSlots => stack.dialplanConfig.features.parkSlots;
+
+  @override
+  Future<String> originate(ExtensionNumber extension, String dial) =>
+      stack.originate(extension, dial);
+
+  @override
+  Future<void> hangup(String callId) => stack.hangup(callId);
 }
