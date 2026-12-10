@@ -1,0 +1,300 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:sip_transport/sip_transport.dart';
+
+import 'events.dart';
+import 'keys.dart';
+import 'metrics.dart';
+
+/// The ARI HTTP server (docs/api/openapi.yaml): `/ari/health`,
+/// `/ari/system`, `/ari/metrics` and the `/ari/events` WebSocket.
+///
+/// Keys come as `Authorization: Bearer <key>` or `?api_key=<key>`. A
+/// request without a valid key is logged as
+/// `ari: rejected <address> (bad or missing key)` (the `pabx-ari`
+/// fail2ban jail matches it); an address with [maxFailures] failures
+/// within [lockout] is refused for [lockout]. Each key may make [rate]
+/// requests a second on average, in bursts of up to [burst]. Errors are
+/// RFC 9457 problem details.
+///
+/// [system] and [metrics] describe the PBX; the server adds its own
+/// fields and metrics (boot ID, event clients, events sent).
+final class AriServer {
+  AriServer({
+    required this.keys,
+    required this.events,
+    required this.system,
+    required this.metrics,
+    this.maxClients = 16,
+    this.maxFailures = 5,
+    this.lockout = const Duration(minutes: 10),
+    this.rate = 20,
+    this.burst = 40,
+    this.onLog,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final AriKeyring keys;
+  final AriEventLog events;
+  final Map<String, Object?> Function() system;
+
+  /// Prometheus metrics of the PBX, appended to the server's own.
+  final void Function(PrometheusText out) metrics;
+  final int maxClients;
+  final int maxFailures;
+  final Duration lockout;
+  final double rate;
+  final int burst;
+  final void Function(String level, String message)? onLog;
+  final DateTime Function() _clock;
+
+  HttpServer? _server;
+  final Set<WebSocket> _clients = {};
+  final Map<String, List<DateTime>> _failures = {};
+  final Map<String, ({double tokens, DateTime at})> _buckets = {};
+  var _framesSent = 0;
+  var _requests = 0;
+
+  int get port => _server!.port;
+  int get clientCount => _clients.length;
+
+  /// Listens on [address]:[port], over TLS when [context] is given.
+  Future<void> start({
+    required InternetAddress address,
+    required int port,
+    SecurityContext? context,
+  }) async {
+    final server = await bindGuardedHttpServer(address, port, context: context);
+    _server = server;
+    server.listen(
+      (req) => unawaited(
+        _handle(req).catchError((Object e) {
+          onLog?.call('warn', 'ari: $e');
+          return _problem(req, HttpStatus.internalServerError).catchError(
+            (Object _) {},
+          );
+        }),
+      ),
+      onError: (Object e) => onLog?.call('warn', 'ari: $e'),
+    );
+  }
+
+  Future<void> close() async {
+    for (final c in _clients.toList()) {
+      await c.close(WebSocketStatus.goingAway);
+    }
+    await _server?.close(force: true);
+  }
+
+  Future<void> _handle(HttpRequest req) async {
+    _requests++;
+    final peer = req.connectionInfo?.remoteAddress.address ?? '?';
+    // Each route: its handler and the role it needs (none: open).
+    final route = switch (req.uri.path) {
+      '/ari/health' => (_health, null),
+      '/ari/system' => (_system, AriRoles.read),
+      '/ari/metrics' => (_metrics, AriRoles.read),
+      '/ari/events' => (_events, AriRoles.events),
+      _ => null,
+    };
+    if (route == null) return _problem(req, HttpStatus.notFound);
+    if (req.method != 'GET') {
+      req.response.headers.set(HttpHeaders.allowHeader, 'GET');
+      return _problem(req, HttpStatus.methodNotAllowed);
+    }
+    final (handler, role) = route;
+    if (role == null) return handler(req, null);
+
+    if (_lockedOut(peer)) {
+      return _problem(req, HttpStatus.tooManyRequests,
+          detail: 'too many failed attempts');
+    }
+    final presented = _presentedKey(req);
+    final key = presented == null ? null : keys.lookup(presented);
+    if (key == null) {
+      _failures.putIfAbsent(peer, () => []).add(_clock());
+      onLog?.call('warn', 'ari: rejected $peer (bad or missing key)');
+      req.response.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer');
+      return _problem(req, HttpStatus.unauthorized);
+    }
+    if (!_take(key.name)) {
+      return _problem(req, HttpStatus.tooManyRequests, detail: 'rate limit');
+    }
+    if (!key.allows(role)) {
+      onLog?.call('warn',
+          'ari: key "${key.name}" from $peer lacks role $role for ${req.uri.path}');
+      return _problem(req, HttpStatus.forbidden, detail: 'needs role $role');
+    }
+    return handler(req, key);
+  }
+
+  Future<void> _health(HttpRequest req, AriKey? key) =>
+      _json(req, {'status': 'ok'});
+
+  Future<void> _system(HttpRequest req, AriKey? key) => _json(req, {
+        ...system(),
+        'server': events.server,
+        'event_clients': _clients.length,
+      });
+
+  Future<void> _metrics(HttpRequest req, AriKey? key) async {
+    final out = PrometheusText()
+      ..gauge('pabx_ari_event_clients', 'Connected event stream clients.',
+          _clients.length)
+      ..counter('pabx_ari_events_total', 'Events published since start.',
+          events.lastSequence)
+      ..counter('pabx_ari_frames_sent_total',
+          'Event frames sent to clients since start.', _framesSent)
+      ..counter(
+          'pabx_ari_requests_total', 'API requests since start.', _requests);
+    metrics(out);
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType =
+          ContentType('text', 'plain', parameters: {'version': '0.0.4'})
+      ..write(out);
+    await req.response.close();
+  }
+
+  Future<void> _events(HttpRequest req, AriKey? key) async {
+    final q = req.uri.queryParameters;
+    final Set<String>? subscribe;
+    if (q['subscribe'] case final s?) {
+      subscribe = {
+        for (final c in s.split(',').map((c) => c.trim()))
+          if (c.isNotEmpty) c,
+      };
+      final unknown = subscribe.difference(AriCategories.all);
+      if (unknown.isNotEmpty) {
+        return _problem(req, HttpStatus.badRequest,
+            detail: 'unknown categories: ${unknown.join(', ')}');
+      }
+    } else {
+      subscribe = null;
+    }
+    final sinceText = q['since'];
+    final since = sinceText == null ? null : int.tryParse(sinceText);
+    if (sinceText != null && (since == null || since < 0)) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'since must be a sequence number');
+    }
+    if (!WebSocketTransformer.isUpgradeRequest(req)) {
+      return _problem(req, HttpStatus.upgradeRequired,
+          detail: 'connect with a WebSocket');
+    }
+    if (_clients.length >= maxClients) {
+      return _problem(req, HttpStatus.serviceUnavailable,
+          detail: 'too many event clients');
+    }
+    final name = key!.name;
+    final ws = await WebSocketTransformer.upgrade(req);
+    _clients.add(ws);
+    final peer = req.connectionInfo?.remoteAddress.address ?? '?';
+    onLog?.call(
+      'info',
+      'ari: events client "$name" from $peer connected'
+          '${subscribe == null ? '' : ' (${subscribe.join(',')})'}'
+          '${since == null ? '' : ' since $since'}',
+    );
+    bool wanted(AriFrame f) =>
+        subscribe == null ||
+        f.category == AriCategories.system ||
+        subscribe.contains(f.category);
+    var open = true;
+    void send(AriFrame f) {
+      if (!open || !wanted(f)) return;
+      try {
+        ws.add(f.json);
+        _framesSent++;
+      } on StateError {
+        // Closed under us (client gone, or the server closing): events
+        // are published on the PBX's own path, so never throw back.
+        open = false;
+      }
+    }
+
+    // Replay, then live, with nothing lost or repeated in between: both
+    // run in this turn of the event loop.
+    for (final f in events.replay(since: since, from: q['server'])) {
+      send(f);
+    }
+    final last = events.lastSequence;
+    final sub = events.live.listen((f) {
+      if (f.sequence > last) send(f);
+    });
+    await ws.drain<void>().catchError((Object _) {});
+    await sub.cancel();
+    _clients.remove(ws);
+    onLog?.call('info', 'ari: events client "$name" disconnected');
+  }
+
+  static String? _presentedKey(HttpRequest req) {
+    final auth = req.headers.value(HttpHeaders.authorizationHeader);
+    if (auth != null && auth.toLowerCase().startsWith('bearer ')) {
+      return auth.substring(7).trim();
+    }
+    return req.uri.queryParameters['api_key'];
+  }
+
+  bool _lockedOut(String peer) {
+    final now = _clock();
+    final list = _failures[peer];
+    list?.removeWhere((t) => now.difference(t) > lockout);
+    if (list != null && list.isEmpty) _failures.remove(peer);
+    return (list?.length ?? 0) >= maxFailures;
+  }
+
+  /// A token from [name]'s bucket ([rate] a second, up to [burst]).
+  bool _take(String name) {
+    final now = _clock();
+    final b = _buckets[name] ?? (tokens: burst.toDouble(), at: now);
+    final elapsed = now.difference(b.at).inMicroseconds / 1e6;
+    final tokens = (b.tokens + elapsed * rate).clamp(0, burst).toDouble();
+    if (tokens < 1) {
+      _buckets[name] = (tokens: tokens, at: now);
+      return false;
+    }
+    _buckets[name] = (tokens: tokens - 1, at: now);
+    return true;
+  }
+
+  static Future<void> _json(HttpRequest req, Object body) async {
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode(body));
+    await req.response.close();
+  }
+
+  static Future<void> _problem(
+    HttpRequest req,
+    int status, {
+    String? detail,
+  }) async {
+    req.response
+      ..statusCode = status
+      ..headers.contentType =
+          ContentType('application', 'problem+json', charset: 'utf-8')
+      ..write(jsonEncode({
+        'type': 'about:blank',
+        'title': _titles[status] ?? 'Error',
+        'status': status,
+        if (detail != null) 'detail': detail,
+      }));
+    await req.response.close();
+  }
+
+  static const _titles = {
+    400: 'Bad Request',
+    401: 'Unauthorized',
+    403: 'Forbidden',
+    404: 'Not Found',
+    405: 'Method Not Allowed',
+    426: 'Upgrade Required',
+    429: 'Too Many Requests',
+    500: 'Internal Server Error',
+    503: 'Service Unavailable',
+  };
+}

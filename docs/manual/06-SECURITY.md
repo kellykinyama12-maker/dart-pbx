@@ -18,6 +18,7 @@ and what to do when it locks out someone legitimate.
 | 443/tcp | WSS phones and browsers | |
 | 10000–20000/udp | Media relay (`rtpPorts`) | No |
 | 8089/tcp | Live SIP trace, only when enabled | To known addresses, or leave open (token required) |
+| 8088/tcp | ARI (REST and events), only when enabled and used from outside | To the addresses of the programs using it, or leave open (key required) |
 
 ```bash
 # ufw status numbered
@@ -62,6 +63,7 @@ included). Trunks are never reported.
 | `pabx-scan` | `guard sip scan from IP ...`: a request for a host that isn't this PBX (e.g. `OPTIONS sip:1@1`), or from a known scanner tool | First probe; 1 day, growing to 4 weeks |
 | `pabx-auth` | `guard sip auth-failure from IP ...`: credentials sent and rejected | 5 in 10 min; 1 hour, growing to 1 week |
 | `pabx-trace` | `sip-trace: rejected IP (bad or missing token)` | 5 in 10 min; 1 hour, growing to 1 week |
+| `pabx-ari` | `ari: rejected IP (bad or missing key)` | 5 in 10 min; 1 hour, growing to 1 week |
 | `sshd` | Failed SSH logins | 5 in 10 min; 1 hour, growing to 1 week |
 
 A phone's first unauthenticated request and an expired-nonce retry
@@ -84,7 +86,7 @@ ignoreip = 127.0.0.1/8 ::1 198.51.100.20 198.51.100.21
 **Check it:**
 
 ```bash
-# fail2ban-client status                       # jails: pabx-auth, pabx-scan, pabx-trace, sshd
+# fail2ban-client status                       # jails: pabx-ari, pabx-auth, pabx-scan, pabx-trace, sshd
 # fail2ban-client status pabx-scan             # banned addresses
 # iptables -L f2b-pabx-scan -n -v | head       # packets dropped per address
 # journalctl -u pabx -f | grep guard           # detections as they happen
@@ -93,7 +95,7 @@ ignoreip = 127.0.0.1/8 ::1 198.51.100.20 198.51.100.21
 **Unban** someone:
 
 ```bash
-# fail2ban-client set pabx-auth unbanip 198.51.100.7    # or pabx-scan, pabx-trace, sshd
+# fail2ban-client set pabx-auth unbanip 198.51.100.7    # or pabx-scan, pabx-trace, pabx-ari, sshd
 ```
 
 ## 🔭 Trace tokens

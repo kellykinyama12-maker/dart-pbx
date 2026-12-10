@@ -1,4 +1,5 @@
 import 'package:pabx_admin/pabx_admin.dart';
+import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
 import 'package:pabx_store/pabx_store.dart';
@@ -28,6 +29,10 @@ import 'package:yaml/yaml.dart';
 /// sipTrace:                        # live SIP messages over WebSocket
 ///   port: 8089                     # wss://host:8089/sip-trace
 ///   tokenSha256: [<64 hex>]        # sha256 of each accepted token
+/// ari:                             # REST + events (docs/api/openapi.yaml)
+///   port: 8088                     # https://host:8088/ari/
+///   keys:
+///     - {name: wallboard, tokenSha256: <64 hex>, roles: [read, events]}
 /// dialplan:
 ///   emergencyNumbers: ['112']
 ///   emergencyTrunk: carrier
@@ -53,6 +58,7 @@ final class PabxServerConfig {
     this.snapshotPath,
     this.cdr = const CdrConfig(),
     this.sipTrace,
+    this.ari,
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
@@ -87,6 +93,8 @@ final class PabxServerConfig {
     final traceJson = _section(doc, 'sipTrace');
     final sipTrace =
         traceJson == null ? null : SipTraceConfig.fromJson(traceJson, warnings);
+    final ariJson = _section(doc, 'ari');
+    final ari = ariJson == null ? null : AriConfig.fromJson(ariJson, warnings);
     final extensions = [
       for (final (i, json) in _list(doc, 'extensions').indexed)
         _extension(json, pbx.domain, 'extensions[$i]', warnings),
@@ -98,6 +106,7 @@ final class PabxServerConfig {
       snapshotPath: snapshot as String?,
       cdr: cdr,
       sipTrace: sipTrace,
+      ari: ari,
       extensions: extensions,
       trunks: [for (final t in _list(doc, 'trunks')) Trunk.fromJson(t)],
       inboundRoutes: [
@@ -118,6 +127,9 @@ final class PabxServerConfig {
 
   /// The authenticated SIP trace WebSocket; off when null.
   final SipTraceConfig? sipTrace;
+
+  /// The ARI (REST and events); off when null.
+  final AriConfig? ari;
   final List<Extension> extensions;
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
@@ -332,5 +344,117 @@ final class SipTraceConfig {
   final Set<String> tokenHashes;
   final bool tls;
   final bool redact;
+  final int maxClients;
+}
+
+/// The `ari:` section: the REST and WebSocket interface
+/// (docs/plans/ARI.md, docs/api/openapi.yaml).
+///
+/// ```yaml
+/// ari:
+///   port: 8088                # https://host:8088/ari/
+///   tls: true                 # default; uses the tls/wss listener's cert
+///   keys:                     # at least one
+///     - name: wallboard       # for logs and the audit trail
+///       tokenSha256: <64 hex> # or token: <plaintext>, which warns
+///       roles: [read, events] # read, events, calls, provision, admin
+///   replayBuffer: 10000       # events kept for clients that reconnect
+///   maxClients: 16            # event stream connections
+/// ```
+final class AriConfig {
+  const AriConfig({
+    required this.keys,
+    this.port = 8088,
+    this.tls = true,
+    this.replayBuffer = 10000,
+    this.maxClients = 16,
+  });
+
+  factory AriConfig.fromJson(
+    Map<String, Object?> json,
+    List<String> warnings,
+  ) {
+    final port = json['port'] ?? 8088;
+    if (port is! int || port < 1 || port > 65535) {
+      throw const FormatException('ari.port must be a port number');
+    }
+    final tls = json['tls'] ?? true;
+    if (tls is! bool) throw const FormatException('ari.tls must be true/false');
+    final buffer = json['replayBuffer'] ?? 10000;
+    final maxClients = json['maxClients'] ?? 16;
+    if (buffer is! int || buffer < 1) {
+      throw const FormatException('ari.replayBuffer must be at least 1');
+    }
+    if (maxClients is! int || maxClients < 1) {
+      throw const FormatException('ari.maxClients must be at least 1');
+    }
+    final list = json['keys'];
+    if (list is! List<Object?> || list.isEmpty) {
+      throw const FormatException('ari.keys must list at least one key');
+    }
+    final keys = [
+      for (final (i, k) in list.indexed) _key(k, 'ari.keys[$i]', warnings),
+    ];
+    try {
+      AriKeyring(keys);
+    } on ArgumentError catch (e) {
+      throw FormatException('ari.keys: ${e.message}');
+    }
+    return AriConfig(
+      keys: keys,
+      port: port,
+      tls: tls,
+      replayBuffer: buffer,
+      maxClients: maxClients,
+    );
+  }
+
+  static AriKey _key(Object? json, String where, List<String> warnings) {
+    if (json is! Map<String, Object?>) {
+      throw FormatException('$where must be a mapping');
+    }
+    final name = json['name'];
+    if (name is! String || name.isEmpty) {
+      throw FormatException('$where.name is required');
+    }
+    var hash = json['tokenSha256'];
+    final token = json['token'];
+    if (hash != null &&
+        (hash is! String || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash))) {
+      throw FormatException('$where.tokenSha256 must be 64 hex digits');
+    }
+    if (token != null) {
+      if (token is! String || token.length < 16) {
+        throw FormatException('$where.token must be at least 16 characters');
+      }
+      hash = hashAriKey(token);
+      warnings.add(
+        'ari: plaintext token for key "$name" in config; '
+        'replace it with "tokenSha256: $hash"',
+      );
+    }
+    if (hash == null) {
+      throw FormatException('$where needs tokenSha256 or token');
+    }
+    final roles = json['roles'];
+    if (roles is! List<Object?> ||
+        roles.isEmpty ||
+        roles.any((r) => r is! String || !AriRoles.isValid(r))) {
+      throw FormatException(
+        '$where.roles must list roles: ${AriRoles.fixed.join(', ')}, '
+        'apps:<name>',
+      );
+    }
+    return AriKey(
+      name: name,
+      sha256: hash as String,
+      roles: roles.cast<String>().toSet(),
+    );
+  }
+
+  final List<AriKey> keys;
+  final int port;
+  final bool tls;
+  final int replayBuffer;
   final int maxClients;
 }

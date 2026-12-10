@@ -12,6 +12,8 @@ dependencies:
     path: ../pabx_admin
   pabx_apps:
     path: ../pabx_apps
+  pabx_ari:
+    path: ../pabx_ari
   pabx_call:
     path: ../pabx_call
   pabx_cdr:
@@ -54,6 +56,8 @@ executables:
 
 dev_dependencies:
   lints: ^5.0.0
+  pabx_ari_client:
+    path: ../pabx_ari_client
   pabx_testkit:
     path: ../pabx_testkit
   sip_testnet:

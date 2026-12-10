@@ -7,12 +7,16 @@
 //
 // Loads the YAML config, seeds the store (and its JSON snapshot when
 // configured), opens every SIP listener (UDP, TCP, TLS, WS, WSS), and runs
-// the registrar and B2BUA on them until SIGINT/SIGTERM.
+// the registrar and B2BUA on them until SIGINT/SIGTERM. With an `ari:`
+// section it serves the REST and event interface (docs/api/openapi.yaml).
+//
+// Build with -DPABX_VERSION=<git describe> to report the version.
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:pabx_admin/pabx_admin.dart';
+import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
@@ -40,6 +44,12 @@ Future<void> main(List<String> args) async {
   for (final w in config.warnings) {
     _log('warn', w);
   }
+  final startedAt = DateTime.now();
+  // Every event for ARI clients, numbered and kept for replay.
+  final ariLog = switch (config.ari) {
+    final a? => AriEventLog(capacity: a.replayBuffer),
+    null => null,
+  };
 
   final snapshot = config.snapshotPath == null
       ? null
@@ -100,7 +110,15 @@ Future<void> main(List<String> args) async {
     },
     isTrusted: (address) => stackRef?.router.trunkAt(address) != null,
   );
-  guard.events.listen((e) => _log('guard', '$e'));
+  guard.events.listen((e) {
+    _log('guard', '$e');
+    ariLog?.add(AriEvent.guard(
+      kind: e.kind,
+      address: e.source.address.address,
+      port: e.source.port,
+      detail: e.detail,
+    ));
+  });
   final MultiSipTransport transport;
   try {
     transport = await openSipTransports(
@@ -173,6 +191,7 @@ Future<void> main(List<String> args) async {
     events,
     sinks: [
       CallbackCdrSink((r) => _log('cdr', '$r')),
+      if (ariLog != null) CallbackCdrSink((r) => ariLog.add(AriEvent.cdr(r))),
       if (cdr.csvPath case final csv?)
         CsvCdrSink(File(p.normalize(p.join(configDir, csv)))),
       if (cdr.webhook case final url?)
@@ -193,14 +212,16 @@ Future<void> main(List<String> args) async {
   );
   events.events.listen((event) {
     _log('event', _describe(event));
+    ariLog?.add(AriEvent.of(event));
     if (event is CallEnded && anchor != null) {
       unawaited(_endMedia(mediaClient!, anchor, event.callId));
     }
   });
   stackRef = stack;
-  stack.trunks.changes.listen(
-    (c) => _log(c.up ? 'info' : 'warn', '$c'),
-  );
+  stack.trunks.changes.listen((c) {
+    _log(c.up ? 'info' : 'warn', '$c');
+    ariLog?.add(AriEvent.trunk(c));
+  });
   await stack.start();
   if (stack.workers case final w?) {
     _log(
@@ -247,6 +268,60 @@ Future<void> main(List<String> args) async {
     );
   });
 
+  AriServer? ariServer;
+  if ((config.ari, ariLog) case (final a?, final log?)) {
+    final context = a.tls
+        ? listenerTlsContext(pbx,
+            baseDir: File(configPath).absolute.parent.path)
+        : null;
+    final mediaWorkers = engine is MediaWorkerPool ? engine.workerCount : 0;
+    final sipWorkers = stack.workers?.workerCount ?? 0;
+    if (a.tls && context == null) {
+      _log('error', '$configPath: ari.tls needs a tls or wss listener');
+    } else {
+      ariServer = AriServer(
+        keys: AriKeyring(a.keys),
+        events: log,
+        maxClients: a.maxClients,
+        system: () => ariSystemInfo(
+          pbx: pbx,
+          startedAt: startedAt,
+          activeCalls: stack.activeCalls,
+          ringingCalls: stack.ringingCalls,
+          mediaWorkers: mediaWorkers,
+          sipWorkers: sipWorkers,
+        ),
+        metrics: (out) => ariPbxMetrics(
+          out,
+          startedAt: startedAt,
+          activeCalls: stack.activeCalls,
+          ringingCalls: stack.ringingCalls,
+          relayedCalls: engine?.callIds.length,
+          loopLag: loopLag.snapshot(),
+          rssBytes: ProcessInfo.currentRss,
+          mediaWorkers: mediaWorkers,
+          sipWorkers: sipWorkers,
+        ),
+        onLog: _log,
+      );
+      try {
+        await ariServer.start(
+          address: InternetAddress(pbx.bindAddress),
+          port: a.port,
+          context: context,
+        );
+        _log(
+          'info',
+          'ARI on ${a.tls ? 'https' : 'http'}://${pbx.bindAddress}:${a.port}'
+              '/ari/ (${a.keys.length} key${a.keys.length == 1 ? '' : 's'})',
+        );
+      } on Object catch (e) {
+        _log('error', 'cannot open ARI port ${a.port}: $e');
+        ariServer = null;
+      }
+    }
+  }
+
   // Registrar bindings expire lazily; sweeping publishes the expiries.
   final sweeper = Timer.periodic(
     const Duration(seconds: 30),
@@ -285,6 +360,7 @@ Future<void> main(List<String> args) async {
   for (final s in subs) {
     await s.cancel();
   }
+  await ariServer?.close();
   await stack.stop();
   await engine?.close();
   await traceServer?.close();
@@ -294,6 +370,7 @@ Future<void> main(List<String> args) async {
   await snapshot?.save(store);
   await recorder.close();
   await events.close();
+  await ariLog?.close();
   _log('info', 'stopped');
 }
 

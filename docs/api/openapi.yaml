@@ -1,0 +1,286 @@
+openapi: 3.1.0
+info:
+  title: dart_pabx ARI
+  version: 0.1.0
+  description: |
+    REST and WebSocket interface of dart_pabx, modelled on the Asterisk
+    REST Interface (ARI): ARI's resource and event names and core fields,
+    not its exact wire format (docs/plans/ARI.md). JSON field names are
+    snake_case, as in ARI.
+
+    Authenticate with `Authorization: Bearer <key>` or, where headers
+    can't be set (browser WebSockets), `?api_key=<key>`. Each key has
+    roles; `admin` has them all. Errors are RFC 9457 problem details.
+
+    Stage A0: health, system information, metrics and the event stream.
+servers:
+  - url: https://{host}:8088/ari
+    variables:
+      host:
+        default: pbx.example.com
+security:
+  - bearer: []
+  - apiKey: []
+paths:
+  /health:
+    get:
+      summary: Liveness for load balancers and monitors; no key needed.
+      security: []
+      responses:
+        '200':
+          description: The PBX is running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /system:
+    get:
+      summary: Version, uptime, listeners and load. Role `read`.
+      responses:
+        '200':
+          description: System information.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/System'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /metrics:
+    get:
+      summary: Prometheus text exposition. Role `read`.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /events:
+    get:
+      summary: |
+        WebSocket upgrade: a stream of events, one JSON object per text
+        frame. Role `events`.
+
+        Every event has a `sequence`, increasing by one, and the `server`
+        boot ID. A client that reconnects with `since` (the last sequence
+        it saw) and `server` (the boot ID it saw it from) first gets the
+        events it missed from a bounded buffer, then live ones. Missed
+        events no longer in the buffer, or lost to a PBX restart, are
+        reported by one `EventsLost` event.
+      parameters:
+        - name: subscribe
+          in: query
+          description: Comma-separated categories; all when omitted.
+          schema:
+            type: string
+            example: calls,registrations
+        - name: since
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: server
+          in: query
+          schema: {type: string}
+      responses:
+        '101':
+          description: Switching protocols; events follow.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '426':
+          description: Not a WebSocket upgrade request.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Too many event clients.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    apiKey:
+      type: apiKey
+      in: query
+      name: api_key
+  responses:
+    BadRequest:
+      description: A parameter is malformed.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unauthorized:
+      description: Missing or unknown key.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Forbidden:
+      description: The key lacks the role.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    TooManyRequests:
+      description: Rate limit, or the address is locked out after failures.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+    System:
+      type: object
+      required: [name, version, server, started_at, uptime_seconds, domain]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        server: {type: string, description: Boot ID, as in events.}
+        started_at: {type: string, format: date-time}
+        uptime_seconds: {type: integer}
+        domain: {type: string}
+        listeners:
+          type: array
+          items:
+            type: object
+            required: [transport, port]
+            properties:
+              transport: {type: string}
+              port: {type: integer}
+        media: {type: string}
+        media_workers: {type: integer}
+        sip_workers: {type: integer}
+        calls:
+          type: object
+          properties:
+            active: {type: integer}
+            ringing: {type: integer}
+        event_clients: {type: integer}
+    Event:
+      description: Envelope of every event; `type` selects the schema.
+      type: object
+      required: [type, timestamp, sequence, server, category]
+      properties:
+        type: {type: string}
+        timestamp: {type: string, format: date-time}
+        sequence: {type: integer}
+        server: {type: string}
+        category:
+          type: string
+          enum: [registrations, calls, cdr, trunks, security, system]
+      discriminator:
+        propertyName: type
+      oneOf:
+        - $ref: '#/components/schemas/DeviceRegistered'
+        - $ref: '#/components/schemas/DeviceUnregistered'
+        - $ref: '#/components/schemas/CallStarted'
+        - $ref: '#/components/schemas/CallAnswered'
+        - $ref: '#/components/schemas/CallTransferred'
+        - $ref: '#/components/schemas/CallParked'
+        - $ref: '#/components/schemas/CallEnded'
+        - $ref: '#/components/schemas/CallRecord'
+        - $ref: '#/components/schemas/TrunkHostChanged'
+        - $ref: '#/components/schemas/GuardDetection'
+        - $ref: '#/components/schemas/EventsLost'
+    DeviceRegistered:
+      type: object
+      required: [extension, contact, expires_seconds]
+      properties:
+        extension: {type: string}
+        contact: {type: string}
+        expires_seconds: {type: integer}
+    DeviceUnregistered:
+      type: object
+      required: [extension, contact]
+      properties:
+        extension: {type: string}
+        contact: {type: string}
+    CallStarted:
+      type: object
+      required: [call_id, from, to]
+      properties:
+        call_id: {type: string}
+        from: {type: string}
+        to: {type: string}
+        caller_extension: {type: string}
+        from_trunk: {type: string}
+        to_trunk: {type: string}
+    CallAnswered:
+      type: object
+      required: [call_id, picked_up]
+      properties:
+        call_id: {type: string}
+        answered_by: {type: string}
+        picked_up: {type: boolean}
+    CallTransferred:
+      type: object
+      required: [call_id, caller_replaced]
+      properties:
+        call_id: {type: string}
+        caller_replaced: {type: boolean}
+        connected_to: {type: string}
+        joined_call_id: {type: string}
+    CallParked:
+      type: object
+      required: [call_id, slot, caller_parked]
+      properties:
+        call_id: {type: string}
+        slot: {type: string}
+        caller_parked: {type: boolean}
+        parked_by: {type: string}
+    CallEnded:
+      type: object
+      required: [call_id, disposition]
+      properties:
+        call_id: {type: string}
+        disposition:
+          type: string
+          enum: [answered, busy, noAnswer, cancelled, rejected, failed]
+        sip_status: {type: integer}
+    CallRecord:
+      description: A finished call's record, in the CDR webhook's format.
+      type: object
+      required: [cdr]
+      properties:
+        cdr: {type: object}
+    TrunkHostChanged:
+      type: object
+      required: [trunk, host, up]
+      properties:
+        trunk: {type: string}
+        host: {type: string}
+        up: {type: boolean}
+        reason: {type: string}
+    GuardDetection:
+      description: The SIP guard saw a scanner or a failed authentication.
+      type: object
+      required: [kind, address, port, detail]
+      properties:
+        kind: {type: string, enum: [scan, auth-failure]}
+        address: {type: string}
+        port: {type: integer}
+        detail: {type: string}
+    EventsLost:
+      description: |
+        Events the client missed that can't be replayed. `first_lost` and
+        `last_lost` give the range when known (same boot).
+      type: object
+      properties:
+        first_lost: {type: integer}
+        last_lost: {type: integer}

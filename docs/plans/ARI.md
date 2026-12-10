@@ -171,7 +171,7 @@ streams).
 Each stage: OpenAPI first, server, client, at least one app or example
 using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
 
-### A0. Foundations (M) ⬜
+### A0. Foundations (M) ✅
 
 - `pabx_ari`: HTTPS server (the guarded server from `pabx_admin`),
   `api:` config, API keys and roles, audit log, problem details, rate
@@ -182,6 +182,16 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
 - `pabx_ari_client`: transport, auth, events with reconnect/replay.
 - **Exit:** a CLI (`ari_events`) tails live events from the reference
   server; a reconnect after a dropped connection loses no event.
+- **Done:** `pabx_ari` (server), `pabx_ari_client` (client, `ari_events`),
+  `docs/api/openapi.yaml` with a contract test (every event the server
+  can send is checked against its schema; the test fails on drift either
+  way), the `pabx-ari` fail2ban jail, `-DPABX_VERSION` builds. Tests:
+  keys, roles, lockout, rate limit, problem details, metrics, filtering,
+  replay, `EventsLost` (buffer overrun and PBX restart), a client riding
+  out a server restart with no event lost or repeated, and the real
+  executable over loopback. Found on the way: a client disconnecting
+  while an event was sent made the send throw back into the PBX's event
+  path; guarded and covered by the restart test.
 
 ### A1. Read model (M) ⬜
 

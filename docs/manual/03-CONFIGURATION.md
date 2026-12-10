@@ -26,6 +26,7 @@ pbx:            # identity, listeners, media              (required)
 store:          # where extensions and trunks are persisted
 cdr:            # call detail records
 sipTrace:       # live SIP trace over WebSocket
+ari:            # REST + events for your own apps (ARI)
 dialplan:       # outbound rules, ring groups, features, PBX routes
 extensions:     # phones (and PBXs registering as trunks)
 trunks:         # carriers, Microsoft Teams
@@ -94,6 +95,30 @@ sipTrace:
   # redact: true     default: hide SRTP keys and digest responses
   # maxClients: 4
 ```
+
+## 🔌 `ari`
+
+The REST and WebSocket interface for monitoring and for writing your own
+applications, modelled on Asterisk's ARI. Off unless present. The API is
+described in [docs/api](../api/README.md).
+
+```yaml
+ari:
+  port: 8088                       # https://host:8088/ari/
+  keys:
+    - {name: wallboard, tokenSha256: <sha256 of the key>, roles: [read, events]}
+    - {name: ops, tokenSha256: <sha256 of another key>, roles: [admin]}
+  # tls: true          default: https with the tls/wss listener's certificate
+  # replayBuffer: 10000  events kept for clients that reconnect
+  # maxClients: 16       event stream connections
+```
+
+| Key | Default | Notes |
+|---|---|---|
+| `port` | 8088 | Open it in the firewall only if programs outside the server use it |
+| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, later the read-only resources), `events` (the event stream), `calls`, `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
+| `tokenSha256` | | `echo -n "$key" \| sha256sum` of a key from `openssl rand -hex 24`. `token: <plaintext>` also works but warns |
+| `tls` | `true` | Needs a `tls` or `wss` listener for the certificate |
 
 ## ☎️ `extensions`
 

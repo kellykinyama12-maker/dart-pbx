@@ -4,6 +4,7 @@
 /// records. The executable is `bin/pabx_server.dart`.
 library;
 
+export 'src/ari.dart';
 export 'src/call_engine.dart';
 export 'src/call_workers.dart';
 export 'src/media.dart';

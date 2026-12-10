@@ -29,7 +29,7 @@ The service runs unprivileged, with a read-only system apart from
 On your PC, from `dart_pabx`:
 
 ```bash
-$ dart compile exe --target-os=linux --target-arch=x64 \
+$ dart compile exe --target-os=linux --target-arch=x64 -DPABX_VERSION="$(git describe --always --dirty)" \
     packages/pabx_server/bin/pabx_server.dart -o build/linux/pabx_server
 $ scp -r deploy build/linux/pabx_server root@sbc.example.com:/tmp/
 ```

@@ -28,6 +28,13 @@ cdr:
 # sipTrace:
 #   port: 8089
 #   tokenSha256: [<sha256 of the token, 64 hex>]
+# ARI: REST and events for monitoring and your own apps (docs/DEPLOY.md).
+# One key per program: `openssl rand -hex 24`, its sha256 here; open the
+# port (`ufw allow 8088/tcp`) only for programs outside the server.
+# ari:
+#   port: 8088
+#   keys:
+#     - {name: wallboard, tokenSha256: <sha256, 64 hex>, roles: [read, events]}
 dialplan:
   features: {parkSlots: '701-705'}
   # outboundRules:

@@ -49,3 +49,18 @@ findtime = 10m
 bantime = 1h
 bantime.increment = true
 bantime.maxtime = 1w
+
+[pabx-ari]
+# API key guessing at the ARI (port 8088). The PBX also refuses an
+# address for 10 min after 5 failures; this bans it for longer.
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=pabx.service
+filter = pabx-ari
+banaction = iptables-allports
+protocol = all
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
