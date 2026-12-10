@@ -28,8 +28,11 @@ final class Stall {
   /// Why the loop stalled, from [sched]: `waiting` when the process was
   /// ready to run but other processes had the CPU for at least half the
   /// stall, else `cpu` when it was busy for half the stall (its own code
-  /// or garbage collection), else `blocked` (e.g. the VM paused, or a
-  /// blocking call); `unknown` without scheduler data.
+  /// or garbage collection), else `blocked`: the process was neither
+  /// running nor runnable, because it was blocked (e.g. on disk) or the
+  /// whole virtual machine was paused by its host (common on shared-CPU
+  /// cloud servers; see docs/phases/C.md); `unknown` without scheduler
+  /// data.
   String get cause {
     final s = sched;
     if (s == null) return 'unknown';

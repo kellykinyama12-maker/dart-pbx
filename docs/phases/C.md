@@ -80,6 +80,8 @@ Findings:
   fixed (the cause of a consistent pickup failure, see below);
   `pabx_server --sip-log`.
 - ⬜ GC pause measurement; `/metrics` endpoint (with REST R1).
+- ✅ Stall diagnosis: stalls logged with their cause; the reference
+  server's stalls are host pauses of the shared-CPU VM (below).
 - 🟨 Reference server baseline. From 2026-12-10 the reference server
   runs `dev` (deployed only after `ci.dart --full` passes; the previous
   binary is kept as `/opt/pabx/pabx_server.prev` for rollback). First
@@ -88,6 +90,38 @@ Findings:
   floor is timer granularity, not load; the 26 ms max is worth watching
   (a GC or a burst of scanner traffic). Collect a day of lines before
   C1.
+
+### The reference server's stalls are the VM, not the PBX
+
+The first day of `stats` lines (idle: no calls) showed the event loop
+more than 20 ms late in 113 of 156 minutes, up to 179 ms. To find out
+why, the PBX now classifies each stall from Linux scheduler statistics
+(`/proc/self/task/*/schedstat`): busy on the CPU (our code, GC),
+waiting for the CPU (other processes), or neither.
+
+1. **All stalls were "blocked".** During each 20–50 ms stall the PBX
+   was on the CPU for 1–2 ms and waited for it under 3 ms; the PBX uses
+   ~2 % CPU overall. Not our code, not GC, not other processes.
+2. **A Python sleep loop on the same server stalls at the same
+   moments.** Over 10 minutes, all 8 PBX stalls coincided with a Python
+   stall within 1 ms, of the same size (e.g. 08:10:20.68: PBX 49.7 ms,
+   Python 49.5 ms; 08:05:16.78: 27.0 vs 26.9 ms).
+
+**Conclusion:** the hypervisor pauses the whole shared-CPU VM (1 vCPU,
+"DO-Regular") a few times a minute for 10–50 ms. Nothing inside the VM
+runs then, so no change to dart_pabx can help, and C1 (a media isolate)
+would not help on this server. Phone and Teams jitter buffers absorb
+most such pauses; the longest may cause a brief audio glitch.
+
+**Action:** run production on dedicated vCPUs (DigitalOcean General
+Purpose or CPU-Optimized), then repeat this test (PBX stall lines next
+to a Python sleep loop) to confirm. Concurrency work continues on the
+benchmark (where it does matter), with C1's server measurements taken on
+a dedicated-CPU host.
+
+The stall classifier costs little: one scheduler sample is ~170 µs on
+this server, so it samples every 10th tick (and at each stall), ~0.2 %
+of a core.
 
 ### Found on the way: interop test isolation
 
