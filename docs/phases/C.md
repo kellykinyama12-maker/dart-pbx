@@ -145,7 +145,10 @@ gained `pool4` and `pool4+sip20k` (`perf_regress.dart --add` records
 new scenarios without touching existing baselines).
 
 On the 1-vCPU reference server `auto` is 1 worker: media is off the
-signalling loop, but shares the one core.
+signalling loop, but shares the one core. Deployed 2026-12-10 (`media
+relayed on 1 worker isolate (1 CPUs)`); the remote smoke test passed
+through it with real audio: TLS ⇄ WSS with SRTP required, and UDP ⇄ UDP
+(both sides heard 3–3.6 s of a ~4 s call; relay counters 0 dropped).
 
 ### The reference server's stalls are the VM, not the PBX
 
