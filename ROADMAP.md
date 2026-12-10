@@ -8,6 +8,9 @@ A PABX written entirely in Dart. SIP signalling comes from
 packages that glue those together and add call control, media processing
 and applications.
 
+Proposals beyond this roadmap (Asterisk comparison, concurrency, a REST
+interface, SIP over QUIC) are in [docs/plans/](docs/plans/README.md).
+
 Status legend: ⬜ not started · 🟨 in progress · ✅ done
 
 ---
