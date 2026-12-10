@@ -49,24 +49,34 @@ Future<void> main(List<String> args) async {
   await snapshot?.save(store);
 
   final pbx = config.pbx;
-  InProcessMediaEngine? engine;
+  MediaEngine? engine;
   // Set once the stack exists; the engine asks it for each call's codecs.
   PabxSipStack? stackRef;
   if (pbx.media == MediaMode.inprocess) {
     try {
-      engine = inProcessMediaEngine(
+      engine = await startMediaEngine(
         pbx,
         advertiseAddress: config.advertiseAddress,
         codecsFor: (callId, {required caller}) =>
             stackRef?.router.activity.codecsFor(callId, caller: caller),
         srtpFor: (callId, {required caller}) =>
             stackRef?.router.activity.srtpFor(callId, caller: caller),
+        onLog: _log,
       );
     } on FormatException catch (e) {
-      _log('error', '$configPath: ${e.message} (${e.source})');
+      _log('error',
+          '$configPath: ${e.message}${e.source == null ? '' : ' (${e.source})'}');
       exitCode = 2;
       return;
     }
+    final workers = engine is MediaWorkerPool ? engine.workerCount : 0;
+    _log(
+      'info',
+      workers == 0
+          ? 'media relayed on the main isolate'
+          : 'media relayed on $workers worker isolate${workers == 1 ? '' : 's'} '
+              '(${Platform.numberOfProcessors} CPUs)',
+    );
   }
 
   // Traced per listener, so messages appear exactly as on the wire.

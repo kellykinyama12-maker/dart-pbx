@@ -2,6 +2,8 @@
 //
 //   dart run tool/perf_regress.dart            compare with tool/perf_baseline.json
 //   dart run tool/perf_regress.dart --update   record a new baseline (median of 3 runs)
+//   dart run tool/perf_regress.dart --add      record only scenarios the baseline
+//                                              lacks, keeping the others
 //
 // Builds packages/pabx_media_engine/benchmark/relay_bench.dart as a Linux
 // AOT binary and runs each baseline scenario. On Windows it runs the
@@ -39,6 +41,22 @@ const _defaultScenarios = [
     'seconds': 10,
     'load': 0,
   },
+  {
+    'name': 'pool4',
+    'mode': 'pool',
+    'workers': 4,
+    'calls': 200,
+    'seconds': 10,
+    'load': 0,
+  },
+  {
+    'name': 'pool4+sip20k',
+    'mode': 'pool',
+    'workers': 4,
+    'calls': 200,
+    'seconds': 10,
+    'load': 20000,
+  },
 ];
 
 final class Run {
@@ -69,11 +87,20 @@ final class Run {
 
 Future<void> main(List<String> args) async {
   final update = args.contains('--update');
+  final add = args.contains('--add');
   await _build();
 
-  if (update) {
-    final scenarios = <Map<String, Object?>>[];
+  if (update || add) {
+    final existing = add && File(_baselineFile).existsSync()
+        ? (jsonDecode(File(_baselineFile).readAsStringSync())
+            as Map<String, Object?>)['scenarios']! as List
+        : const <Object?>[];
+    final scenarios = [
+      for (final s in existing) (s as Map).cast<String, Object?>(),
+    ];
+    final have = {for (final s in scenarios) s['name']};
     for (final s in _defaultScenarios) {
+      if (have.contains(s['name'])) continue;
       final runs = [for (var i = 0; i < 3; i++) await _run(s)];
       int median(int Function(Run) f) => (runs.map(f).toList()..sort())[1];
       final m = Run(
@@ -174,6 +201,8 @@ Future<Run> _run(Map<String, Object?> s) async {
     '${s['seconds']}',
     '--load',
     '${s['load']}',
+    '--workers',
+    '${s['workers'] ?? 2}',
   ];
   final ProcessResult r;
   if (Platform.isLinux) {

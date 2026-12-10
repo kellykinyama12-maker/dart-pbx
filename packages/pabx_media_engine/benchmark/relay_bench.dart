@@ -6,6 +6,9 @@
 //   dart run benchmark/relay_bench.dart --mode direct   # no relay
 //   dart run benchmark/relay_bench.dart --load 2000     # + SIP parsing on
 //                                                       #   the relay's isolate
+//   dart run benchmark/relay_bench.dart --mode pool --workers 4
+//                                       # relay on MediaWorkerPool isolates;
+//                                       # --load then runs beside them
 //
 // AOT on Linux, cross-compiled from any host:
 //
@@ -39,12 +42,15 @@ enum BenchMode {
   /// Through the engine, callers on PCMU and callees on PCMA: every
   /// packet is translated.
   transcode,
+
+  /// Through a [MediaWorkerPool]: the relay on worker isolates.
+  pool,
 }
 
 final class BenchResult {
   BenchResult(this.mode, this.calls, this.seconds, this.sent, this.received,
       List<int> latencies,
-      {this.load = 0, this.loopLag = LatencySnapshot.empty})
+      {this.load = 0, this.workers = 0, this.loopLag = LatencySnapshot.empty})
       : latencies = List.unmodifiable(latencies.toList()..sort());
 
   final BenchMode mode;
@@ -53,8 +59,11 @@ final class BenchResult {
   final int sent;
   final int received;
 
-  /// SIP messages parsed per second on the relay's isolate.
+  /// SIP messages parsed per second on the bench's main isolate.
   final int load;
+
+  /// Worker isolates in [BenchMode.pool].
+  final int workers;
 
   /// Event-loop lag on the relay's isolate during the run.
   final LatencySnapshot loopLag;
@@ -67,7 +76,8 @@ final class BenchResult {
   int percentile(double p) => latencies[(latencies.length * p).floor()];
 
   @override
-  String toString() => 'relay bench (${mode.name}): $calls calls, '
+  String toString() => 'relay bench (${mode.name}'
+      '${workers == 0 ? '' : ', $workers workers'}): $calls calls, '
       '${packetsPerSecond.round()} packets/s, '
       'loss ${(loss * 100).toStringAsFixed(3)} %, latency Âµs '
       'p50 ${percentile(0.5)} p90 ${percentile(0.9)} '
@@ -117,16 +127,25 @@ Future<BenchResult> runRelayBench({
   int seconds = 10,
   BenchMode mode = BenchMode.engine,
   int load = 0,
+  int workers = 2,
 }) async {
   final lo = InternetAddress.loopbackIPv4;
-  final engine = InProcessMediaEngine(
-    pool: RtpPortPool(bindAddress: lo, minPort: 44000, maxPort: 47999),
-    advertisedAddress: lo,
-    codecPolicy: mode == BenchMode.transcode
-        ? (_, {required caller}) =>
-            [if (caller) AudioCodec.pcmu else AudioCodec.pcma]
-        : null,
-  );
+  final MediaEngine engine = mode == BenchMode.pool
+      ? await MediaWorkerPool.start(
+          workers: workers,
+          bindAddress: lo,
+          advertisedAddress: lo,
+          minPort: 44000,
+          maxPort: 47999,
+        )
+      : InProcessMediaEngine(
+          pool: RtpPortPool(bindAddress: lo, minPort: 44000, maxPort: 47999),
+          advertisedAddress: lo,
+          codecPolicy: mode == BenchMode.transcode
+              ? (_, {required caller}) =>
+                  [if (caller) AudioCodec.pcmu else AudioCodec.pcma]
+              : null,
+        );
   final client = RtpengineClient(transport: engine);
   final bare = <RawDatagramSocket>[];
   final fromPhones = ReceivePort();
@@ -155,7 +174,7 @@ Future<BenchResult> runRelayBench({
           });
           targets.add(s.port);
         }
-      case BenchMode.engine || BenchMode.transcode:
+      case BenchMode.engine || BenchMode.transcode || BenchMode.pool:
         final bobPt = mode == BenchMode.transcode ? 8 : 0;
         for (var i = 0; i < calls; i++) {
           String sdp(int port, [int pt = 0]) =>
@@ -192,7 +211,9 @@ Future<BenchResult> runRelayBench({
     lag.stop();
     final r = messages.current as (int, int, Uint32List);
     return BenchResult(mode, calls, seconds, r.$1, r.$2, r.$3,
-        load: load, loopLag: lag.snapshot());
+        load: load,
+        workers: mode == BenchMode.pool ? workers : 0,
+        loopLag: lag.snapshot());
   } finally {
     fromPhones.close();
     for (final s in bare) {
@@ -277,6 +298,7 @@ Future<void> main(List<String> args) async {
     seconds: int.parse(opt('seconds') ?? '10'),
     mode: BenchMode.values.byName(opt('mode') ?? 'engine'),
     load: int.parse(opt('load') ?? '0'),
+    workers: int.parse(opt('workers') ?? '2'),
   );
   stdout.writeln(result);
 }

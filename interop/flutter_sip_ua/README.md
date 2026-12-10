@@ -36,6 +36,9 @@ flutter test integration_test/audio_call_test.dart -d windows \
 # Every suite with the PBX relaying media (PowerShell: $env:PBX_MEDIA=...)
 PBX_MEDIA=inprocess flutter test
 
+# In-process media on the main isolate instead of worker isolates
+PBX_MEDIA=inprocess PBX_MEDIA_WORKERS=0 flutter test
+
 # Debug a failure: the PBX logs every SIP message (printed with failing tests)
 PBX_SIP_LOG=1 flutter test test/pickup_park_interop_test.dart
 ```

@@ -24,6 +24,8 @@ pbx:
   # media: inprocess     # the PBX relays RTP itself (NAT-safe, no rtpengine);
   #                      # SDP points phones at advertiseAddress
   # rtpPorts: 10000-20000
+  # mediaWorkers: auto   # inprocess media on worker isolates (cores - 1,
+  #                      # 1..8); 0 = on the main isolate
   # mediaTimeoutSeconds: 60   # hang up answered calls whose media stopped
   # media: rtpengine
   # rtpengineUrl: http://127.0.0.1:2223

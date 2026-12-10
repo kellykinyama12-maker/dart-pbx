@@ -91,6 +91,62 @@ Findings:
   (a GC or a burst of scanner traffic). Collect a day of lines before
   C1.
 
+## C1 + C2 — Media worker isolates ✅
+
+`pbx.mediaWorkers` (default `auto`): `media: inprocess` runs on worker
+isolates started with the server, like Asterisk's thread pools sized at
+start-up. `auto` is one per CPU core but one (left to signalling), 1 to
+8; `0` keeps the relay on the main isolate.
+
+- `MediaWorkerPool` implements `RtpengineTransport`, like the single
+  engine, so `MediaAnchor` and the B2BUA are unchanged. Each worker runs
+  an `InProcessMediaEngine` on its own slice of `rtpPorts`
+  (`splitPortRange`: whole RTP/RTCP pairs).
+- A call's first offer goes to the worker with the fewest calls; every
+  later request for that Call-ID to the same worker. No packet crosses
+  isolates; only offer/answer/delete messages do.
+- The per-call codec and SRTP policies (from the call router on the main
+  isolate) are evaluated when an offer is sent and travel with it.
+- Media timeouts come back as events; `/stats` and `/calls` aggregate.
+- Workers survive errors (an exception becomes a 500 reply). A worker
+  that dies anyway is logged, its calls get 503 and new calls go to the
+  others. **Found by testing:** a killed isolate's UDP sockets stay
+  bound until garbage collected, so a dead worker's port slice is lost
+  until restart; documented on the class.
+
+**Found by the interop suite with workers: a pickup race in dart_sip**
+(U-040, `5b24eb2`). With the media rewrite on another isolate, the rung
+phone's 487 (its answer to the pickup's CANCEL) reached the hunt before
+the pickup's answer was ready, and the caller was answered 487 while the
+picker got 200. Latent with any slow media engine (an external
+rtpengine, a loaded server). Fixed; regression test holds the rewrite
+until after the 487.
+
+**Tests:** `port_split_test` (7), `worker_pool_test` (8, loopback: relay
+through a worker, spreading and stickiness, stats, policies across
+isolates, timeouts, a dead worker, close), config parsing, engine
+selection; the interop suite now runs in-process media both on workers
+(`auto`) and on the main isolate (`0`), 47/47 each.
+
+**Results** (`relay_bench`, Linux AOT in WSL2, 16 vCPU, 200 calls,
+20 000 packets/s; µs):
+
+| Relay | SIP load on the main isolate | p50 | p99 |
+|---|---|---|---|
+| main isolate | 20 000 msg/s | 2359 | 7933 |
+| 1 worker | 20 000 msg/s | 2060 | 6139 |
+| **4 workers** | 20 000 msg/s | **969** | **3034** |
+| main isolate | 50 000 msg/s | 3516 | 11471 |
+| **4 workers** | 50 000 msg/s | **916** | **3410** |
+
+With 4 workers the relay's median is below 1 ms for the first time (the
+open P2 target), and signalling load no longer moves it. The perf gate
+gained `pool4` and `pool4+sip20k` (`perf_regress.dart --add` records
+new scenarios without touching existing baselines).
+
+On the 1-vCPU reference server `auto` is 1 worker: media is off the
+signalling loop, but shares the one core.
+
 ### The reference server's stalls are the VM, not the PBX
 
 The first day of `stats` lines (idle: no calls) showed the event loop

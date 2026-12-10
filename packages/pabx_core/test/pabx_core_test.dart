@@ -301,6 +301,23 @@ void main() {
       );
     });
 
+    test('media workers: auto by default, a count, or 0', () {
+      PabxConfig parse(Object? workers) => PabxConfig.fromJson({
+            'domain': 'pbx.test',
+            if (workers != null) 'mediaWorkers': workers,
+          });
+      expect(parse(null).mediaWorkers, isNull);
+      expect(parse('auto').mediaWorkers, isNull);
+      expect(parse(4).mediaWorkers, 4);
+      expect(parse(0).mediaWorkers, 0);
+      expect(parse(4).toJson()['mediaWorkers'], 4);
+      expect(parse(null).toJson()['mediaWorkers'], 'auto');
+      expect(PabxConfig.fromJson(parse(3).toJson()).mediaWorkers, 3);
+      expect(() => parse('many'), throwsFormatException);
+      expect(() => parse(-1), throwsArgumentError);
+      expect(() => parse(65), throwsArgumentError);
+    });
+
     test('rtpengine media requires a URL', () {
       expect(
         () => PabxConfig(domain: 'pbx.example', media: MediaMode.rtpengine),

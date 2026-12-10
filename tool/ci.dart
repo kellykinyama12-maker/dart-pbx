@@ -2,8 +2,9 @@
 //
 //   dart run tool/ci.dart             format check, analyze, unit tests
 //   dart run tool/ci.dart --all       also loopback tests
-//   dart run tool/ci.dart --interop   also the flutter_sip_ua interop suite,
-//                                     with direct and in-process media
+//   dart run tool/ci.dart --interop   also the flutter_sip_ua interop suite:
+//                                     direct media, and in-process media on
+//                                     worker isolates and on the main one
 //                                     (needs the Flutter SDK)
 //   dart run tool/ci.dart --perf      also the relay performance gate
 //                                     (tool/perf_regress.dart; Linux or WSL)
@@ -59,11 +60,17 @@ Future<void> main(List<String> args) async {
   }
   if (interop) {
     // Real flutter_sip_ua phones against the real server; needs Flutter.
-    // Both media modes: the PBX out of the media path, and relaying it.
-    for (final media in ['direct', 'inprocess']) {
-      await _step('interop flutter_sip_ua (media $media)', 'flutter', ['test'],
+    // The PBX out of the media path; relaying it on worker isolates
+    // (mediaWorkers: auto); relaying it on the main isolate.
+    for (final (media, workers) in [
+      ('direct', 'auto'),
+      ('inprocess', 'auto'),
+      ('inprocess', '0'),
+    ]) {
+      await _step('interop flutter_sip_ua (media $media, workers $workers)',
+          'flutter', ['test'],
           workingDirectory: 'interop/flutter_sip_ua',
-          environment: {'PBX_MEDIA': media});
+          environment: {'PBX_MEDIA': media, 'PBX_MEDIA_WORKERS': workers});
     }
   }
   if (perf) {

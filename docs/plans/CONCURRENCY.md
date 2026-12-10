@@ -69,7 +69,7 @@ messages rather than shared objects.
 - **Exit:** a dashboard-ready baseline for the reference server and for
   the 200-call benchmark.
 
-### C1. Media in its own isolate
+### C1. Media in its own isolate ✅
 
 - Run `InProcessMediaEngine` in a **media isolate**. The main isolate
   keeps a thin `RtpengineTransport` proxy that sends offer, answer,
@@ -82,7 +82,7 @@ messages rather than shared objects.
   registration storm (SIPp, 500 REGISTER/s) during 200 relayed calls no
   longer moves the relay's p99; the 1-vCPU server shows no regression.
 
-### C2. Several media workers
+### C2. Several media workers ✅
 
 - `pbx.mediaWorkers: N` (default 1; `auto` = cores − 1). Each worker
   owns a slice of `rtpPorts` and a set of calls. New calls go to the

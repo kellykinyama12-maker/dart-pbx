@@ -60,6 +60,7 @@ pbx:
 | `media` | `direct` | See [Concepts](00-CONCEPTS.md#-media). `inprocess` for anything on the internet and for Teams |
 | `rtpengineUrl` | | With `media: rtpengine`, e.g. `http://127.0.0.1:2223` |
 | `rtpPorts` | `10000-20000` | Each call uses a few ports |
+| `mediaWorkers` | `auto` | `inprocess` media runs on this many worker isolates, started with the server, each on its own slice of `rtpPorts`. `auto` = one per CPU core but one (for signalling), 1 to 8; `0` relays on the main isolate. The start-up log says how many |
 | `tlsTrustedCertificates` | none | PEM files trusted on top of the system roots when the PBX connects out over TLS |
 
 ## 💾 `store` and 🧾 `cdr`

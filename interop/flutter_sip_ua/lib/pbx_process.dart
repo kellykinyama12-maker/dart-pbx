@@ -114,6 +114,7 @@ pbx:
 $listeners
   ringTimeoutSeconds: $ringTimeoutSeconds
   media: $media
+  mediaWorkers: ${Platform.environment['PBX_MEDIA_WORKERS'] ?? 'auto'}
 $configBody
 ''');
     final process = await Process.start(

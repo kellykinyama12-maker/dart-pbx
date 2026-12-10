@@ -98,6 +98,7 @@ final class PabxConfig {
     this.rtpPortMin = 10000,
     this.rtpPortMax = 20000,
     this.mediaTimeout = const Duration(seconds: 60),
+    this.mediaWorkers,
     List<String> tlsTrustedCertificates = const [],
   })  : tlsTrustedCertificates = List.unmodifiable(tlsTrustedCertificates),
         listeners = List.unmodifiable(
@@ -130,6 +131,10 @@ final class PabxConfig {
     }
     if (mediaTimeout <= Duration.zero) {
       throw ArgumentError.value(mediaTimeout, 'mediaTimeout', 'must be > 0');
+    }
+    final workers = mediaWorkers;
+    if (workers != null && (workers < 0 || workers > 64)) {
+      throw ArgumentError.value(workers, 'mediaWorkers', 'must be 0..64');
     }
   }
 
@@ -168,9 +173,19 @@ final class PabxConfig {
       mediaTimeout: Duration(
         seconds: readInt(json, 'mediaTimeoutSeconds', fallback: 60),
       ),
+      mediaWorkers: _readWorkers(json['mediaWorkers']),
       tlsTrustedCertificates: readStringList(json, 'tlsTrustedCertificates'),
     );
   }
+
+  /// `mediaWorkers: auto` (or absent) is `null`; else a count.
+  static int? _readWorkers(Object? value) => switch (value) {
+        null || 'auto' => null,
+        final int n => n,
+        _ => throw const FormatException(
+            '"mediaWorkers": expected auto or a number of workers',
+          ),
+      };
 
   /// `rtpPorts: 10000-20000`.
   static (int, int) _readPortRange(Object? value) {
@@ -207,6 +222,12 @@ final class PabxConfig {
   /// this long (calls on hold excepted).
   final Duration mediaTimeout;
 
+  /// `media: inprocess` relays media on this many worker isolates started
+  /// with the server, each on a slice of [rtpPortMin]..[rtpPortMax]; 0
+  /// relays on the main isolate. `null` (`auto`) sizes it to the server:
+  /// one worker per CPU core but one, 1 to 8.
+  final int? mediaWorkers;
+
   /// PEM files of extra root CAs outbound TLS trusts besides the
   /// platform's, e.g. the DigiCert roots Microsoft Teams Direct Routing
   /// chains to, which current Linux CA bundles may no longer carry.
@@ -224,6 +245,7 @@ final class PabxConfig {
         'listeners': [for (final l in listeners) l.toJson()],
         'rtpPorts': '$rtpPortMin-$rtpPortMax',
         'mediaTimeoutSeconds': mediaTimeout.inSeconds,
+        'mediaWorkers': mediaWorkers ?? 'auto',
         if (tlsTrustedCertificates.isNotEmpty)
           'tlsTrustedCertificates': tlsTrustedCertificates,
       };
