@@ -234,6 +234,8 @@ is the new perf gate scenario `sip1000cps+w4` (0 loss, p50 4.2 ms, p99
 calls/s on a **4-core server**, where the main isolate and workers share
 4 cores) still has to be measured on such a machine.
 
+Deployed `8c27661` to the reference server 2026-12-10 with `sipWorkers: 0` (the default; it brings the PabxCallEngine refactor and U-042). The remote smoke test passed: TLS ⇄ WSS with SRTP required and UDP ⇄ UDP, audio both ways, relay counters 0 dropped, CDRs written.
+
 ### Found on the way: a 500 for retransmitted BYEs (dart_sip U-042)
 
 The real-UDP test failed now and then **with and without workers**: a
