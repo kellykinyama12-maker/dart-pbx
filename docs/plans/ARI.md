@@ -192,6 +192,12 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   executable over loopback. Found on the way: a client disconnecting
   while an event was sent made the send throw back into the PBX's event
   path; guarded and covered by the restart test.
+- **Verified on the reference server** (2026-12-10, `2bd4aa4`): `/health`,
+  `/system`, `/metrics` and a wrong key (401) over the internet;
+  `ari_events` showed real calls' registrations, `CallStarted`,
+  `CallAnswered`, `CallEnded` and `CallRecord`, and rode out a PBX
+  restart on its own (one `EventsLost` for the new boot, then the new
+  boot's events from sequence 1).
 
 ### A1. Read model (M) ⬜
 
