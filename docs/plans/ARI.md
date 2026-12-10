@@ -217,6 +217,10 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   undocumented fields). An interop test watches two real phones
   register, ring, talk and hang up through the read model, the event
   stream and the CDR, in every CI configuration including call workers.
+- **Verified on the reference server** (`788f104`): `ari_wallboard`,
+  run live from the dev PC, redrew on events during real calls and showed
+  both extensions busy with their devices, the trunk's three Teams hosts
+  up, and `100 -> 101 talking`.
 
 ### A2. Control of normal calls (M) ⬜
 
