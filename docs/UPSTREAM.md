@@ -9,6 +9,7 @@ made locally and pushed by the owner.
 
 | Commit | Item | Change |
 |---|---|---|
+| `2ac3e07` | U-046 | `sip_transaction`: RFC 6026 Accepted state — after a 2xx the INVITE server transaction absorbs retransmitted INVITEs (re-sending the 2xx) until Timer L, instead of passing them to the TU as new calls (which re-ran digest auth with a used nonce and ended an answered call; found with an ARI park retrieve over the internet) |
 | `9fdf54f` | U-045 | `sip_transport`: TCP/TLS connections no longer end the process when a peer resets them after a write (the error, reported only on `Socket.done`, was unhandled) or hangs up while being accepted (`remoteAddress` threw); found as hundreds of crashes a day on the reference server, triggered by a TLS trunk's connection |
 | `5da2c2c` | U-044 | `sip_b2bua`: `redirect` and `park` — the PBX transfers or parks one party of an answered call itself (no REFER, no NOTIFYs), reusing the blind-transfer and park machinery; the peer's BYE goes out in the background |
 | `007695a` | U-043 | `sip_b2bua`: `originate` — third-party call control (RFC 3725 flow I, click-to-dial): rings the first party without SDP, sends its offer from the 200 to the second party, answers in the first party's ACK; failures ACK with a port-0 answer and BYE |

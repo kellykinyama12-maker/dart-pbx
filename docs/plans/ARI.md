@@ -306,10 +306,10 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
 - `POST /bridges` (`mixing` of two legs = today's relay), add and
   remove channels, `Dial` (originate a channel and bridge it on answer,
   events `Dial` with progress).
-- dart_sip: **U-046** B2BUA legs as first-class objects: answer a UAS
+- dart_sip: **U-047** B2BUA legs as first-class objects: answer a UAS
   leg locally, hold legs unbridged, bridge and unbridge any two legs
   (re-INVITE to re-point media, generalising today's park, retrieve
-  and transfer code); **U-047** hand an inbound call to a controller
+  and transfer code); **U-048** hand an inbound call to a controller
   instead of routing it (`B2buaRouteResult` for Stasis).
 - Media engine: a leg that terminates at the PBX (answered, silence),
   relay between any two legs on demand.
