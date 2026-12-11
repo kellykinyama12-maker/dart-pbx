@@ -294,6 +294,14 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   - A2b verified on the reference server (`aaa4b13`): DND and
     forward-on-busy set over the internet survived a restart
     (`store.state`) and were cleared.
+  - A2d verified on the reference server (`9d93b3e`) with
+    `integration_test/remote_park_test.dart`: the ARI parked a real
+    call, its caller dialled the slot and they talked again (audio both
+    ways), UDP and TLS/WSS with SRTP. That test found two dart_sip
+    bugs, both fixed first: TLS peers resetting connections crashed the
+    PBX (U-045; hundreds of crashes a day on the server since 7 Dec,
+    hidden by systemd restarts), and INVITEs retransmitted while their
+    2xx was in flight were taken for new calls (U-046, RFC 6026).
   - **A2e. Originate options.** `timeout` (ring time of the first
     party) and `caller_id` shown to the first party; `variables` are
     left for A3.
