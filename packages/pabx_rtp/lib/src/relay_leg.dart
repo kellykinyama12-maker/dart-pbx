@@ -107,6 +107,19 @@ final class RelayLeg {
   /// replays (also counted in [LegCounters.packetsDropped]).
   int srtpRejected = 0;
 
+  /// Datagrams on the RTP socket that aren't media (RFC 7983: STUN,
+  /// first byte 0-3; DTLS, 20-63) go here instead of being relayed, when
+  /// set: a WebRTC party's ICE checks and DTLS handshake.
+  void Function(Datagram datagram)? onControl;
+
+  /// RTCP shares the RTP port with the party (RFC 5761): it arrives and
+  /// is sent there.
+  bool rtcpMux = false;
+
+  /// No media to or from the party until its SRTP keys are set (DTLS-SRTP
+  /// before the handshake): nothing goes out unencrypted.
+  bool keysPending = false;
+
   MediaTarget? _target;
   MediaTarget? _signalled;
 
@@ -138,6 +151,19 @@ final class RelayLeg {
     _rtcpLatched = false;
   }
 
+  /// Makes [address]:[port] where the party gets media (its ICE check
+  /// came from there), as if it had latched.
+  void latchTo(InternetAddress address, int port) {
+    _target = MediaTarget(address, port, rtcpMux ? port : port + 1);
+    _rtpLatched = true;
+    _rtcpLatched = rtcpMux;
+  }
+
+  /// Sends [data] from the RTP socket: answers to [onControl] datagrams.
+  void sendControl(Uint8List data, InternetAddress address, int port) {
+    if (!_closed) _rtpOut.send(data, address, port);
+  }
+
   /// Datagrams lost in the send queues.
   int get sendDropped => _rtpOut.dropped + _rtcpOut.dropped;
 
@@ -158,6 +184,11 @@ final class RelayLeg {
 
   void _onDatagram(Datagram dg, {required bool rtcp}) {
     if (_closed) return;
+    final control = onControl;
+    if (control != null && !rtcp && dg.data.isNotEmpty) {
+      final b = dg.data[0];
+      if (b < 4 || (b >= 20 && b <= 63)) return control(dg);
+    }
     counters
       ..packetsIn += 1
       ..bytesIn += dg.data.length;
@@ -174,11 +205,18 @@ final class RelayLeg {
       counters.packetsDropped++;
       return;
     }
+    if (keysPending) {
+      counters.packetsDropped++;
+      return;
+    }
     var data = dg.data;
+    // RTCP muxed on the RTP port: payload type byte 192-223 (RFC 5761).
+    final isRtcp = rtcp ||
+        (rtcpMux && data.length >= 8 && data[1] >= 192 && data[1] <= 223);
     final inbound = srtpIn;
     if (inbound != null) {
       final clear =
-          rtcp ? inbound.unprotectRtcp(data) : inbound.unprotectRtp(data);
+          isRtcp ? inbound.unprotectRtcp(data) : inbound.unprotectRtp(data);
       if (clear == null) {
         srtpRejected++;
         counters.packetsDropped++;
@@ -193,7 +231,7 @@ final class RelayLeg {
       counters.packetsDropped++;
       return;
     }
-    final transform = rtcp ? null : rtpTransform;
+    final transform = isRtcp ? null : rtpTransform;
     if (transform != null) {
       final out = transform(data);
       if (out == null) {
@@ -202,7 +240,7 @@ final class RelayLeg {
       }
       data = out;
     }
-    if (!p._send(data, rtcp: rtcp)) counters.packetsDropped++;
+    if (!p._send(data, rtcp: isRtcp)) counters.packetsDropped++;
   }
 
   void _latch(Datagram dg, {required bool rtcp}) {
@@ -216,23 +254,27 @@ final class RelayLeg {
       _target = MediaTarget(
         dg.address,
         dg.port,
-        _rtcpLatched || (t != null && t.address == dg.address)
-            ? t!.rtcpPort
-            // Behind NAT the SDP port means nothing: guess RTP + 1 until
-            // RTCP latches.
-            : dg.port + 1,
+        rtcpMux
+            ? dg.port
+            : _rtcpLatched || (t != null && t.address == dg.address)
+                ? t!.rtcpPort
+                // Behind NAT the SDP port means nothing: guess RTP + 1
+                // until RTCP latches.
+                : dg.port + 1,
       );
     }
   }
 
   bool _send(Uint8List data, {required bool rtcp}) {
     final t = _target;
-    if (_closed || t == null) return false;
+    if (_closed || t == null || keysPending) return false;
     final outbound = srtpOut;
     if (outbound != null) {
       data = rtcp ? outbound.protectRtcp(data) : outbound.protectRtp(data);
     }
-    if (rtcp) {
+    if (rtcp && rtcpMux) {
+      _rtpOut.send(data, t.address, t.rtpPort);
+    } else if (rtcp) {
       _rtcpOut.send(data, t.address, t.rtcpPort);
     } else {
       _rtpOut.send(data, t.address, t.rtpPort);

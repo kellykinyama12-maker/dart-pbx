@@ -24,9 +24,9 @@ Status legend: ✅ have it · 🟨 partly · ⬜ not yet · ➖ out of scope
 | Teams Direct Routing | Possible with careful manual configuration; not certified | Built in: `type: teams` ✅ (not certified either) | Ahead |
 | Security | Manual; fail2ban via its logs; ACLs | Scanner guard + fail2ban jails, trunk trust per transport ✅ | Level; in-process rate limiting ⬜ |
 | Media relay | Core bridging, `direct_media` | In-process relay ✅ | Level for audio |
-| SRTP | SDES and DTLS | SDES ✅, DTLS ⬜ (P3) | DTLS-SRTP for WebRTC |
+| SRTP | SDES and DTLS | SDES ✅, DTLS ✅ (`media: inprocess`, `srtp: dtls`) | DTLS-SRTP for WebRTC |
 | Codecs | G.711, G.722, G.729, GSM, iLBC, Opus (module), many more | G.711 µ/A, G.722 translation ✅; Opus ⬜ | Opus (U-015); G.729 now royalty-free, low priority |
-| WebRTC | `res_pjsip` + DTLS + ICE | Signalling over WSS ✅; DTLS-SRTP/ICE ⬜ | P3 |
+| WebRTC | `res_pjsip` + DTLS + ICE | Signalling over WSS ✅; DTLS-SRTP + ICE-lite ✅ (engine); browser interop ⬜ | P3 |
 | Video | Pass-through, ConfBridge SFU mode | ➖ (v1 non-goal) | Later: dart-webrtc SFU |
 | Call features | Everything | Transfer, forward, DND, waiting, groups, pickup, park, BLF, caller ID ✅ | Music on hold, paging, intercom, follow-me |
 | Applications | Voicemail, ConfBridge, Queue, IVR via dialplan, MixMonitor | ⬜ (P6) | **Biggest gap** |

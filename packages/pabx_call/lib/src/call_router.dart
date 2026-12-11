@@ -1171,6 +1171,7 @@ final class _Rejected extends _Origin {
 final class _SrtpOffer {
   const _SrtpOffer({
     required this.secureProfile,
+    required this.dtlsProfile,
     required this.hasCrypto,
     required this.converted,
   });
@@ -1179,6 +1180,7 @@ final class _SrtpOffer {
   factory _SrtpOffer.of(SipRequest req, {required bool converted}) {
     var inAudio = false;
     var secureProfile = false;
+    var dtlsProfile = false;
     var hasCrypto = false;
     for (final raw
         in utf8.decode(req.bodyBytes(), allowMalformed: true).split('\n')) {
@@ -1188,6 +1190,7 @@ final class _SrtpOffer {
         if (inAudio) {
           final fields = line.split(RegExp(r'\s+'));
           secureProfile = fields.length > 2 && fields[2].contains('SAVP');
+          dtlsProfile = fields.length > 2 && fields[2].startsWith('UDP/TLS/');
         }
       } else if (inAudio && line.startsWith('a=crypto:')) {
         hasCrypto = true;
@@ -1195,6 +1198,7 @@ final class _SrtpOffer {
     }
     return _SrtpOffer(
       secureProfile: secureProfile,
+      dtlsProfile: dtlsProfile,
       hasCrypto: hasCrypto,
       converted: converted,
     );
@@ -1202,6 +1206,9 @@ final class _SrtpOffer {
 
   /// `RTP/SAVP` (or `SAVPF`): the offerer accepts SRTP only.
   final bool secureProfile;
+
+  /// WebRTC's DTLS-SRTP (`UDP/TLS/RTP/SAVPF`).
+  final bool dtlsProfile;
 
   /// SDES keys (`a=crypto`) are offered.
   final bool hasCrypto;
@@ -1214,6 +1221,7 @@ final class _SrtpOffer {
         SrtpPolicy.off => !secureProfile,
         SrtpPolicy.optional => true,
         SrtpPolicy.required => hasCrypto,
+        SrtpPolicy.dtls => dtlsProfile,
       };
 }
 

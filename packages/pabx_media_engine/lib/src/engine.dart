@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
+import 'package:pabx_webrtc/pabx_webrtc.dart';
 import 'package:sip_media/sip_media.dart';
 
 import 'sdp.dart';
@@ -24,6 +25,10 @@ enum MediaSecurity {
 
   /// SDES-SRTP (`RTP/SAVP` with `a=crypto`).
   srtp,
+
+  /// WebRTC: DTLS-SRTP with ICE-lite and rtcp-mux (`UDP/TLS/RTP/SAVPF`).
+  /// The engine always terminates it (the party's DTLS server).
+  dtls,
 }
 
 /// The [MediaSecurity] a call party must use; `null` takes what the other
@@ -67,6 +72,15 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 /// is answered with an engine key of the suite it chose. Engine keys stay
 /// the same across re-INVITEs. Terminated streams may be transcoded.
 ///
+/// **WebRTC.** A party whose SDP is DTLS-SRTP (`UDP/TLS/RTP/SAVPF`), or
+/// whose policy is [MediaSecurity.dtls], is a browser: the engine is its
+/// ICE-lite agent and DTLS server ([WebRtcLeg]) and gives it its own
+/// fingerprint, ICE credentials and host candidate; the other party sees
+/// plain `RTP/AVP` (or SDES-SRTP, by its own policy), never the browser's
+/// transport. The browser must prove it holds the certificate its SDP
+/// announced before any media flows. `a=setup:passive` from a browser
+/// (asking the engine to be the DTLS client) gets 501.
+///
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
 /// [mediaTimeouts].
@@ -79,7 +93,9 @@ final class InProcessMediaEngine implements MediaEngine {
     DateTime Function()? clock,
     this.codecPolicy,
     this.srtpPolicy,
-  }) : _clock = clock ?? DateTime.now {
+    DtlsIdentity? dtlsIdentity,
+  })  : _dtlsIdentity = dtlsIdentity,
+        _clock = clock ?? DateTime.now {
     _timer = Timer.periodic(checkInterval, (_) => checkTimeouts());
   }
 
@@ -92,6 +108,11 @@ final class InProcessMediaEngine implements MediaEngine {
   final MediaSecurityPolicy? srtpPolicy;
   final DateTime Function() _clock;
   late final Timer _timer;
+
+  DtlsIdentity? _dtlsIdentity;
+
+  /// The engine's DTLS certificate toward browsers (made on first use).
+  DtlsIdentity get dtlsIdentity => _dtlsIdentity ??= DtlsIdentity();
 
   final Map<String, _Call> _calls = {};
   final StreamController<String> _timeouts = StreamController.broadcast();
@@ -208,7 +229,19 @@ final class InProcessMediaEngine implements MediaEngine {
     }
 
     final media = parseSdpMedia(sdp);
+    final protos = sdpProtos(sdp);
+    for (var i = 0; i < media.length; i++) {
+      if (media[i].port != 0 &&
+          isDtlsProto(protos[i]) &&
+          sdpAttribute(sdp, i, 'setup') == 'passive') {
+        return _error(501, 'a=setup:passive: the engine is a DTLS server');
+      }
+    }
     final ports = <(int, int)?>[];
+    // Streams to rewrite for a browser peer, after rewriteSdp: index and
+    // the WebRTC leg facing it.
+    final toWebRtc = <(int, WebRtcLeg)>[];
+    var fromWebRtc = false;
     final security = <String Function(String)>[];
     final terminated = <int>{};
     if (op == 'offer') call.pendingSrtp.clear();
@@ -221,11 +254,45 @@ final class InProcessMediaEngine implements MediaEngine {
       final mine = await sender.leg(i, pool, _clock);
       final theirs = await peer.leg(i, pool, _clock);
       bridgeLegs(mine, theirs);
+
+      // A browser sending: the engine terminates its DTLS and ICE.
+      WebRtcLeg? webrtc;
+      if (isDtlsProto(protos[i])) {
+        fromWebRtc = true;
+        webrtc = sender.webrtc[i] ??= WebRtcLeg(mine, dtlsIdentity);
+        webrtc.remote(fingerprint: sdpAttribute(sdp, i, 'fingerprint'));
+        sender
+          ..protos[i] = protos[i]
+          ..mids[i] = sdpAttribute(sdp, i, 'mid') ?? '$i'
+          ..bundle = sdpSessionHas(sdp, 'a=group:BUNDLE');
+      } else {
+        sender.webrtc.remove(i)?.close();
+      }
+      // A browser receiving: offers by its policy, answers to its offer.
+      final peerWebRtc = op == 'offer'
+          ? srtpPolicy?.call(callId, caller: peer.tag == call.callerTag) ==
+                  MediaSecurity.dtls ||
+              (srtpPolicy?.call(callId, caller: peer.tag == call.callerTag) ==
+                      null &&
+                  peer.webrtc.containsKey(i))
+          : peer.webrtc.containsKey(i);
+      if (peerWebRtc) {
+        toWebRtc.add((i, peer.webrtc[i] ??= WebRtcLeg(theirs, dtlsIdentity)));
+      } else if (op == 'offer') {
+        peer.webrtc.remove(i)?.close();
+      }
+
       final address = m.address;
-      mine.setTarget(
-        address == null ? null : MediaTarget(address, m.port, m.rtcpPort),
+      // ICE chose where a browser is; its SDP address (often 0.0.0.0 or
+      // an mDNS name) means nothing then.
+      if (webrtc?.selectedAddress == null) {
+        mine.setTarget(
+          address == null ? null : MediaTarget(address, m.port, m.rtcpPort),
+        );
+      }
+      ports.add(
+        (theirs.rtpPort, peerWebRtc ? theirs.rtpPort : theirs.rtcpPort),
       );
-      ports.add((theirs.rtpPort, theirs.rtcpPort));
       if (srtpPolicy != null) {
         final rewrite = op == 'offer'
             ? _securityOffer(callId, call, sender, peer, sdp, i, mine, theirs)
@@ -246,25 +313,62 @@ final class InProcessMediaEngine implements MediaEngine {
     }
 
     var negotiated = sdp;
+    if (fromWebRtc) {
+      for (var i = 0; i < media.length; i++) {
+        if (media[i].port != 0 && isDtlsProto(protos[i])) {
+          negotiated = stripWebRtc(negotiated, i);
+        }
+      }
+    }
     final audio = media.indexWhere((m) => m.kind == 'audio' && m.port != 0);
     if (audio >= 0) {
       negotiated = op == 'offer'
-          ? _negotiateOffer(callId, call, sender, peer, sdp, audio,
+          ? _negotiateOffer(callId, call, sender, peer, negotiated, audio,
               secure: media[audio].hasCrypto && !terminated.contains(audio))
-          : _negotiateAnswer(call, sender, peer, sdp, audio);
+          : _negotiateAnswer(call, sender, peer, negotiated, audio);
     }
     for (final rewrite in security) {
       negotiated = rewrite(negotiated);
     }
 
-    return _json({
-      'sdp': rewriteSdp(
-        negotiated,
-        address: advertisedAddress,
-        ports: ports,
-        replaceOrigin: flags['replaceOrigin'] != false,
-      ),
-    });
+    var out = rewriteSdp(
+      negotiated,
+      address: advertisedAddress,
+      ports: ports,
+      replaceOrigin: flags['replaceOrigin'] != false,
+    );
+    // Toward a browser: the engine's own WebRTC transport.
+    final bundled = [
+      for (final (i, _) in toWebRtc)
+        if (op == 'answer' && peer.bundle) peer.mids[i] ?? '$i',
+    ];
+    for (final (i, webrtc) in toWebRtc) {
+      out = setSdpWebRtc(
+        out,
+        i,
+        proto: op == 'offer'
+            ? 'UDP/TLS/RTP/SAVPF'
+            : peer.protos[i] ?? 'UDP/TLS/RTP/SAVPF',
+        mid: op == 'offer'
+            ? (sdpAttribute(out, i, 'mid') ?? '$i')
+            : peer.mids[i] ?? '$i',
+        lines: [
+          'a=ice-ufrag:${webrtc.ice.ufrag}',
+          'a=ice-pwd:${webrtc.ice.pwd}',
+          'a=fingerprint:${dtlsIdentity.fingerprint}',
+          'a=setup:${op == 'offer' ? 'actpass' : 'passive'}',
+          'a=rtcp-mux',
+          'a=candidate:1 1 UDP 2130706431 ${advertisedAddress.address} '
+              '${webrtc.leg.rtpPort} typ host',
+          'a=end-of-candidates',
+        ],
+        session: [
+          'a=ice-lite',
+          if (bundled.isNotEmpty) 'a=group:BUNDLE ${bundled.join(' ')}',
+        ],
+      );
+    }
+    return _json({'sdp': out});
   }
 
   /// SRTP termination for stream [i] of [sender]'s offer to [peer]: the
@@ -288,7 +392,8 @@ final class InProcessMediaEngine implements MediaEngine {
       caller: peer.tag == call.callerTag,
     )) {
       MediaSecurity.srtp => true,
-      MediaSecurity.rtp => false,
+      // DTLS is the WebRTC leg's own business: plain for SDES purposes.
+      MediaSecurity.rtp || MediaSecurity.dtls => false,
       null => peer.secure(i) ?? senderSecure,
     };
     if (senderSecure && !peerSecure) {
@@ -395,9 +500,13 @@ final class InProcessMediaEngine implements MediaEngine {
     }
   }
 
-  static void _plain(RelayLeg leg) => leg
-    ..srtpIn = null
-    ..srtpOut = null;
+  static void _plain(RelayLeg leg) {
+    // A browser's keys come from its DTLS handshake.
+    if (leg.onControl != null) return;
+    leg
+      ..srtpIn = null
+      ..srtpOut = null;
+  }
 
   /// The offer [sender] makes to [peer], limited to [peer]'s codecs.
   String _negotiateOffer(
@@ -633,6 +742,11 @@ final class _Call {
       };
 
   Future<void> close() async {
+    for (final p in [...parties.values, if (pending != null) pending!]) {
+      for (final w in p.webrtc.values) {
+        w.close();
+      }
+    }
     for (final leg in _legs.toList()) {
       await leg.close();
     }
@@ -648,6 +762,13 @@ final class _Party {
   final List<RelayLeg?> legs = [];
   bool held = false;
   bool srtp = false;
+
+  /// Per stream: the engine's WebRTC termination toward this party (a
+  /// browser), and what its own SDP said: protocol, `a=mid`, BUNDLE.
+  final Map<int, WebRtcLeg> webrtc = {};
+  final Map<int, String> protos = {};
+  final Map<int, String> mids = {};
+  bool bundle = false;
 
   /// The codec and telephone-event PT this party's leg uses, once
   /// negotiated through a [CodecPolicy].
@@ -702,7 +823,8 @@ final class _Party {
       if (first != null) 'peerRtpPort': first.rtpPort,
       if (first != null) 'peerRtcpPort': first.rtcpPort,
       if (last != null) 'lastPacketAt': last.toUtc().toIso8601String(),
-      'srtp': srtp,
+      'srtp': srtp || webrtc.isNotEmpty,
+      if (webrtc.values.firstOrNull case final w?) ...w.toJson(),
       if (codec != null) 'codec': codec!.encodingName,
     };
   }

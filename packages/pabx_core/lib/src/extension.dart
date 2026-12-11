@@ -16,7 +16,14 @@ enum SrtpPolicy {
   /// Calls from and to the extension must offer SRTP (`a=crypto`), else
   /// 488; plain RTP offers to it are converted to SRTP with
   /// `media: inprocess`.
-  required;
+  required,
+
+  /// A WebRTC browser: its media is DTLS-SRTP with ICE
+  /// (`UDP/TLS/RTP/SAVPF`). With `media: inprocess` the PBX terminates it
+  /// (ICE-lite, DTLS server, the browser's certificate checked against
+  /// its SDP fingerprint) and converts for the other party; otherwise
+  /// only DTLS offers reach it.
+  dtls;
 
   /// The `srtp` field of [json]; [optional] when absent.
   static SrtpPolicy read(Map<String, Object?> json) {
@@ -25,7 +32,8 @@ enum SrtpPolicy {
     for (final p in SrtpPolicy.values) {
       if (p.name == name) return p;
     }
-    throw FormatException('srtp must be off, optional or required: $name');
+    throw FormatException(
+        'srtp must be off, optional, required or dtls: $name');
   }
 }
 

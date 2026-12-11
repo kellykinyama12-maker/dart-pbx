@@ -191,6 +191,19 @@ void main() {
     expect(offer.sdp, contains('a=crypto:'));
   });
 
+  test('a dtls policy reaches the worker: the browser gets WebRTC SDP',
+      () async {
+    security[false] = MediaSecurity.dtls;
+    final offer = await client.offer(OfferRequest(
+      callId: 'c1',
+      fromTag: 'a-leg',
+      sdp: _sdp('alice', alice.port),
+    ));
+    expect(offer.sdp, contains('UDP/TLS/RTP/SAVPF'));
+    expect(offer.sdp, contains('a=fingerprint:sha-256 '));
+    expect(offer.sdp, contains('a=ice-lite'));
+  });
+
   test('media timeouts come back from the worker', () async {
     final timedOut = pool.mediaTimeouts.first;
     await connect('quiet');

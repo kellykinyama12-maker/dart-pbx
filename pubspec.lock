@@ -367,6 +367,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  media_termination:
+    dependency: transitive
+    description:
+      path: "../dart-webrtc/media_termination"
+      relative: true
+    source: path
+    version: "0.1.0"
   meta:
     dependency: transitive
     description:
@@ -453,7 +460,7 @@ packages:
       path: "../dart-webrtc"
       relative: true
     source: path
-    version: "1.0.3"
+    version: "1.1.0"
   quiver:
     dependency: transitive
     description:

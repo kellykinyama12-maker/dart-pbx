@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
@@ -18,6 +19,19 @@ final class UdpSendQueue {
 
   final Queue<(List<int>, InternetAddress, int)> _queue = Queue();
 
+  /// Windows doesn't always report [RawSocketEvent.write] for a socket
+  /// that is writable again, so a short timer retries as well; without
+  /// it the last datagrams of a burst (a DTLS flight) could wait forever.
+  Timer? _retry;
+
+  void _waitForSocket() {
+    socket.writeEventsEnabled = true;
+    _retry ??= Timer(const Duration(milliseconds: 2), () {
+      _retry = null;
+      flush();
+    });
+  }
+
   /// Datagrams dropped because the queue was full or the send failed.
   int dropped = 0;
 
@@ -33,8 +47,8 @@ final class UdpSendQueue {
         dropped++;
         return;
       }
-      socket.writeEventsEnabled = true;
       _queue.add((data, address, port));
+      _waitForSocket();
       return;
     }
     _queue.add((data, address, port));
@@ -57,12 +71,16 @@ final class UdpSendQueue {
         continue;
       }
       if (written == 0) {
-        socket.writeEventsEnabled = true;
+        _waitForSocket();
         return;
       }
       _queue.removeFirst();
     }
   }
 
-  void clear() => _queue.clear();
+  void clear() {
+    _queue.clear();
+    _retry?.cancel();
+    _retry = null;
+  }
 }

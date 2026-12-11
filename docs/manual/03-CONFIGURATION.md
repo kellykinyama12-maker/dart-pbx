@@ -135,7 +135,7 @@ extensions:
     ha1: 0123456789abcdef0123456789abcdef   # md5(ext100:sbc.example.com:password)
     displayName: Reception
     callerId: '+15550100'      # number shown on trunk calls (Teams, carriers)
-    srtp: optional             # off | optional | required
+    srtp: optional             # off | optional | required | dtls
     maxDevices: 3              # phones that may register at once
     pickupGroup: office        # *8 picks up calls ringing in the group
     codecs: [g722, pcmu]       # allowed codecs, preferred first
@@ -156,7 +156,7 @@ extensions:
 | `number` | required | What others dial. Quote it so YAML keeps it a string |
 | `sipUser` | required | The user name the phone authenticates with; unique |
 | `ha1` / `password` | one required | Prefer `ha1`. A `password` works and logs the HA1 to paste instead |
-| `srtp` | `optional` | `required` refuses phones that don't offer SRTP (488) |
+| `srtp` | `optional` | `required` refuses phones that don't offer SRTP (488). `dtls`: a WebRTC browser (DTLS-SRTP, ICE); with `media: inprocess` the PBX terminates its media and converts for the other party, checking the browser's certificate against its SDP fingerprint |
 | `trunk` | `false` | The "phone" is another PBX or IVR: see [chapter 5](05-TEAMS-DIRECT-ROUTING.md#-another-pbx-or-ivr-behind-the-sbc) |
 
 **Make an HA1** (on the server, or any shell):

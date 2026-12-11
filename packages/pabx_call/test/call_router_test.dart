@@ -391,6 +391,7 @@ void main() {
     final plain = offer('RTP/AVP');
     final optional = offer('RTP/AVP', crypto: true);
     final secure = offer('RTP/SAVP', crypto: true);
+    final webrtc = offer('UDP/TLS/RTP/SAVPF');
 
     Future<void> policy(String number, SrtpPolicy srtp) async {
       final ext = (await store.extensions.byNumber(ExtensionNumber(number)))!;
@@ -407,9 +408,18 @@ void main() {
       (SrtpPolicy.off, optional, true),
       (SrtpPolicy.optional, secure, true),
       (SrtpPolicy.optional, plain, true),
+      (SrtpPolicy.dtls, webrtc, true),
+      (SrtpPolicy.dtls, plain, false),
+      (SrtpPolicy.dtls, secure, false),
+      (SrtpPolicy.off, webrtc, false),
     ]) {
-      final kind =
-          sdp == plain ? 'plain' : (sdp == secure ? 'SAVP' : 'AVP+crypto');
+      final kind = sdp == plain
+          ? 'plain'
+          : sdp == secure
+              ? 'SAVP'
+              : sdp == webrtc
+                  ? 'DTLS'
+                  : 'AVP+crypto';
       test(
           'a ${callee.name} callee ${routed ? 'takes' : 'refuses'} a $kind offer',
           () async {
@@ -449,6 +459,15 @@ void main() {
       expect(((await routeAs('9123', sdp: plain))! as B2buaReject).statusCode,
           488);
       expect(await routeAs('9123', sdp: optional), isA<B2buaRoute>());
+    });
+
+    test('media inprocess: a dtls callee takes a plain offer', () async {
+      media = MediaMode.inprocess;
+      buildRouter({TransportProtocol.udp});
+      await policy('101', SrtpPolicy.dtls);
+
+      expect(await routeAs('101', sdp: plain), isA<B2buaRoute>());
+      expect(router.activity.srtpFor('call-1', caller: false), SrtpPolicy.dtls);
     });
 
     test('media inprocess converts instead, recording both policies', () async {

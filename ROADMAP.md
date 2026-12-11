@@ -179,6 +179,15 @@ above.
 - TURN: document coturn deployment. Native TURN remains upstream work.
 - Upstream `dart-webrtc`: forward remote trickle candidates to the agent;
   add DTLS client role.
+- **Media done (Dec 2026):** with `media: inprocess` the engine
+  terminates browsers itself (`srtp: dtls` extensions, or any
+  `UDP/TLS/RTP/SAVPF` offer): `pabx_webrtc`'s `WebRtcLeg` on a
+  `RelayLeg` is the browser's ICE-lite agent and DTLS server (dart-webrtc's
+  `media_termination`, shared with rtpengine_dart), checks its certificate
+  against its SDP fingerprint, and keys the leg's own SRTP
+  (`SRTP_AES128_CM_HMAC_SHA1_80`); rtcp-mux; the other party sees plain RTP
+  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. Left: real
+  browsers (the exit), Opus transcoding, trickle ICE, TURN.
 
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
