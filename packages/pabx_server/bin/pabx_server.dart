@@ -245,6 +245,16 @@ Future<void> main(List<String> args) async {
     }
   });
   stackRef = stack;
+  if (state != null) {
+    state.lamps.forEach(stack.lamps.set);
+    stack.lamps.changes.listen(
+      (_) => unawaited(
+        state
+            .recordLamps(stack.lamps.all)
+            .catchError((Object e) => _log('error', 'state: $e')),
+      ),
+    );
+  }
   stack.trunks.changes.listen((c) {
     _log(c.up ? 'info' : 'warn', '$c');
     ariLog?.add(AriEvent.trunk(c));

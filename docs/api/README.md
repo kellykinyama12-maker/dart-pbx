@@ -7,7 +7,7 @@ specification; CI checks the server against it.
 Status: stages **A0** (health, system information, metrics, the event
 stream), **A1** (read-only endpoints, device states, channels,
 bridges, recent CDRs) and most of **A2** (click-to-dial, hang-up,
-redirect, park, DND and forwarding). More call control, apps and media follow in A2–A7.
+redirect, park, DND and forwarding, custom lamps). More call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -124,6 +124,20 @@ Fields left out stay as they are; inside `forward` a `null` clears that
 forward. New calls follow the change at once; it survives restarts when
 the PBX has `store.state` set. Subscribers to the `endpoints` category get
 `EndpointChanged`.
+
+Light phones' busy lamp keys from an app (role `calls`). A key
+subscribed to `night` (`sip:night@<domain>`) follows `custom:night`:
+
+```bash
+curl -s -H "$H" -H 'Content-Type: application/json' -X PUT \
+    $B/deviceStates/custom:night -d '{"state": "INUSE"}'   # lit
+#   BUSY and ONHOLD are lit too, RINGING flashes, NOT_INUSE and UNAVAILABLE are dark
+curl -s -H "$H" -X DELETE $B/deviceStates/custom:night      # dark, removed
+```
+
+Names start with a letter (letters, digits, `.`, `_`, `-`; at most 40).
+Lamps survive restarts with `store.state`; subscribers to `endpoints`
+get `DeviceStateChanged`.
 
 ## Calls as channels and bridges
 

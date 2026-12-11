@@ -123,6 +123,19 @@ final class AriEvent {
         'forward': forward,
       });
 
+  /// A custom lamp was set ([state]) or removed.
+  factory AriEvent.deviceState(
+    String name,
+    String state, {
+    bool removed = false,
+    required DateTime at,
+  }) =>
+      AriEvent('DeviceStateChanged', AriCategories.endpoints, at, {
+        'name': name,
+        'state': state,
+        if (removed) 'removed': true,
+      });
+
   /// A finished call's record, in the CDR webhook's format.
   factory AriEvent.cdr(CdrRecord r) =>
       AriEvent('CallRecord', AriCategories.cdr, r.endedAt, {'cdr': r.toJson()});

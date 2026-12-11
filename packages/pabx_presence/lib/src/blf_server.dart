@@ -13,7 +13,7 @@ import 'package:sip_transaction/sip_transaction.dart';
 import 'package:sip_transport/sip_transport.dart';
 
 /// Busy lamp fields: the dialog event package (RFC 4235) for
-/// extensions and park slots.
+/// extensions, park slots and custom lamps.
 ///
 /// A device SUBSCRIBEs (`Event: dialog`, digest-authenticated like
 /// REGISTER) to `sip:<number>@<domain>`, where the number is an
@@ -21,7 +21,9 @@ import 'package:sip_transport/sip_transport.dart';
 /// `dialog-info` at once and after every change [ActivityView]
 /// reports. An extension shows `early` while ringing or calling out
 /// and `confirmed` in a call; a slot is `confirmed` while a call is
-/// parked there. Subscriptions end on expiry, on `Expires: 0`, or when a
+/// parked there. Any other name starting with a letter is a custom lamp
+/// ([lamps]): `confirmed` when `INUSE`, `BUSY` or `ONHOLD`, `early` when
+/// `RINGING`, dark otherwise (also before an app sets it). Subscriptions end on expiry, on `Expires: 0`, or when a
 /// NOTIFY gets 481 or no answer.
 ///
 /// Runs on its own lane of the PBX socket ([PabxLane.presence]) with its
@@ -36,10 +38,12 @@ final class BlfServer {
     required DigestChallenger authenticator,
     required this.contact,
     this.parkSlots = const [],
+    CustomLamps? lamps,
     Scheduler scheduler = const SystemScheduler(),
     DateTime Function()? clock,
     this.onError,
-  })  : _scheduler = scheduler,
+  })  : lamps = lamps ?? CustomLamps(),
+        _scheduler = scheduler,
         _clock = clock ?? DateTime.now {
     _registry.register(
       const StaticEventPackage(
@@ -76,6 +80,9 @@ final class BlfServer {
   /// The PBX's Contact for the subscription dialogs.
   final NameAddr contact;
   final List<String> parkSlots;
+
+  /// Lamps apps set (ARI `custom:<name>`).
+  final CustomLamps lamps;
   final void Function(Object error, StackTrace stack)? onError;
   final Scheduler _scheduler;
   final DateTime Function() _clock;
@@ -88,6 +95,7 @@ final class BlfServer {
   final Map<SubscriptionId, _Watch> _watches = {};
   StreamSubscription<InboundSipMessage>? _incoming;
   StreamSubscription<void>? _changes;
+  StreamSubscription<String>? _lampChanges;
   ScheduledTask? _sweep;
 
   static const _event = EventHeader(packageName: 'dialog');
@@ -120,12 +128,14 @@ final class BlfServer {
       }
     });
     _changes = activity.changes.listen((_) => unawaited(_refresh()));
+    _lampChanges = lamps.changes.listen((_) => unawaited(_refresh()));
     _armSweep();
   }
 
   Future<void> stop() async {
     _sweep?.cancel();
     await _changes?.cancel();
+    await _lampChanges?.cancel();
     await _incoming?.cancel();
     _watches.clear();
   }
@@ -210,12 +220,35 @@ final class BlfServer {
       final sipUser = SipUser.tryParse(user);
       if (sipUser != null) ext = await store.extensions.bySipUser(sipUser);
     }
-    return ext == null ? null : _Resource.extension(ext.number, domain);
+    if (ext != null) return _Resource.extension(ext.number, domain);
+    return CustomLamps.isValidName(user) ? _Resource.lamp(user, domain) : null;
   }
 
   // ---------------- NOTIFY ----------------
 
   DialogInfo _infoFor(_Resource r, int version) {
+    if (r.lamp case final name?) {
+      final state = switch (lamps[name]) {
+        LampState.inUse ||
+        LampState.busy ||
+        LampState.onHold =>
+          DialogInfoState.confirmed,
+        LampState.ringing => DialogInfoState.early,
+        _ => null,
+      };
+      return DialogInfo(
+        entity: r.entity,
+        version: version,
+        dialogs: [
+          if (state != null)
+            DialogInfoEntry(
+              id: _id('lamp:$name'),
+              state: state,
+              direction: DialogDirection.recipient,
+            ),
+        ],
+      );
+    }
     if (r.slot case final slot?) {
       final callId = activity.parkedAt(slot);
       return DialogInfo(
@@ -424,13 +457,20 @@ final class BlfServer {
 final class _Resource {
   _Resource.extension(ExtensionNumber this.extension, String domain)
       : slot = null,
+        lamp = null,
         entity = 'sip:${extension.value}@$domain';
   _Resource.slot(String this.slot, String domain)
       : extension = null,
+        lamp = null,
         entity = 'sip:$slot@$domain';
+  _Resource.lamp(String this.lamp, String domain)
+      : extension = null,
+        slot = null,
+        entity = 'sip:$lamp@$domain';
 
   final ExtensionNumber? extension;
   final String? slot;
+  final String? lamp;
   final String entity;
 }
 

@@ -70,7 +70,7 @@ pbx:
 ```yaml
 store:
   snapshot: /var/lib/pabx/pbx.json     # saved on start and stop
-  state: /var/lib/pabx/state.json      # DND and forwarding set through the ARI
+  state: /var/lib/pabx/state.json      # DND, forwarding and lamps set through the ARI
 cdr:
   csv: /var/lib/pabx/cdr.csv           # one line per call
   webhook: https://billing.example.com/cdr      # optional: JSON POST per call, retried
@@ -80,7 +80,8 @@ cdr:
 Extensions, trunks and inbound routes in the config **replace** stored
 entries with the same key on every start; entries only in the store are
 kept. `state` keeps what is changed while the PBX runs (an extension's
-DND, call waiting and forwarding set through the ARI) and applies it
+DND, call waiting and forwarding, and custom lamps, set through the
+ARI) and applies it
 after the config on the next start, so it wins over the config for those
 fields; without it such changes last until the restart. Use absolute
 paths on a server. The CSV columns are listed in
@@ -121,7 +122,7 @@ ari:
 | Key | Default | Notes |
 |---|---|---|
 | `port` | 8088 | Open it in the firewall only if programs outside the server use it |
-| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, endpoints, channels, bridges, CDRs), `events` (the event stream), `calls` (click-to-dial, hang-up, redirect, park, DND and forwarding; each use is logged with the key's name), `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
+| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, endpoints, channels, bridges, CDRs), `events` (the event stream), `calls` (click-to-dial, hang-up, redirect, park, DND and forwarding, custom lamps; each use is logged with the key's name), `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
 | `tokenSha256` | | `echo -n "$key" \| sha256sum` of a key from `openssl rand -hex 24`. `token: <plaintext>` also works but warns |
 | `tls` | `true` | Needs a `tls` or `wss` listener for the certificate |
 

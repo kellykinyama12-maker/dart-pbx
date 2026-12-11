@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_ari_client/pabx_ari_client.dart';
+import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:test/test.dart';
 
@@ -376,6 +377,74 @@ void main() {
       addTearDown(client.close);
       expect(await client.redirect('ch1a', dial: '102'), 'c1');
       expect(await client.park('ch1a'), '701');
+    });
+  });
+
+  group('custom lamps', () {
+    test('set, read, remove, as documented', () async {
+      final events = <String>[];
+      server.events.live.listen((f) => events.add(f.json));
+      final (s, body, _) = await send('PUT', 'deviceStates/custom%3Anight',
+          json: {'state': 'INUSE'});
+      expect(s, 200);
+      expect(body, {'name': 'custom:night', 'state': 'INUSE'});
+      expect(
+        api.validate(body,
+            api.responseSchema('/deviceStates/{name}', 'put', '200'), 'r'),
+        isEmpty,
+      );
+      expect(pbx.lamps['night'], LampState.inUse);
+      expect(log.last, contains('set custom:night to INUSE'));
+
+      final (_, all, _) = await send('GET', 'deviceStates', key: _read);
+      expect(all, contains(equals({'name': 'custom:night', 'state': 'INUSE'})));
+      expect((await send('GET', 'deviceStates/custom%3Anight', key: _read)).$2,
+          {'name': 'custom:night', 'state': 'INUSE'});
+
+      expect((await send('DELETE', 'deviceStates/custom%3Anight')).$1, 204);
+      expect(pbx.lamps['night'], isNull);
+      expect((await send('GET', 'deviceStates/custom%3Anight', key: _read)).$1,
+          404);
+      expect((await send('DELETE', 'deviceStates/custom%3Anight')).$1, 404);
+
+      final sent = [for (final e in events) jsonDecode(e) as Map];
+      expect(sent.map((e) => (e['type'], e['state'], e['removed'])), [
+        ('DeviceStateChanged', 'INUSE', null),
+        ('DeviceStateChanged', 'NOT_INUSE', true),
+      ]);
+      for (final e in sent) {
+        expect(api.validate(e, api.schema('Event'), 'event'), isEmpty);
+      }
+    });
+
+    test('refusals', () async {
+      for (final (name, json, status) in [
+        ('extension%3A100', {'state': 'INUSE'}, 400),
+        ('custom%3A9lives', {'state': 'INUSE'}, 400),
+        ('custom%3Anight', {'state': 'GLOWING'}, 400),
+        ('custom%3Anight', <String, Object?>{}, 400),
+      ]) {
+        final (s, _, _) = await send('PUT', 'deviceStates/$name', json: json);
+        expect(s, status, reason: '$name $json');
+      }
+      expect(
+        (await send('PUT', 'deviceStates/custom%3Anight',
+                json: {'state': 'INUSE'}, key: _read))
+            .$1,
+        403,
+      );
+      expect(pbx.lamps.all, isEmpty);
+    });
+
+    test('the typed client', () async {
+      final client = AriClient(
+        Uri.parse('http://127.0.0.1:${server.port}/ari'),
+        apiKey: _calls,
+      );
+      addTearDown(client.close);
+      expect((await client.setLamp('queue-full', 'RINGING')).state, 'RINGING');
+      await client.removeLamp('queue-full');
+      expect(pbx.lamps.all, isEmpty);
     });
   });
 }

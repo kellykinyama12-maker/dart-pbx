@@ -128,10 +128,14 @@ final class PabxSipStack {
       authenticator: digest,
       contact: contact,
       parkSlots: dialplanConfig.features.parkSlots,
+      lamps: lamps,
       scheduler: scheduler,
       onError: onError,
     );
   }
+
+  /// Lamps apps set (ARI `custom:<name>`), shown on busy lamp keys.
+  final CustomLamps lamps = CustomLamps();
 
   final PabxConfig config;
   final DialplanConfig dialplanConfig;

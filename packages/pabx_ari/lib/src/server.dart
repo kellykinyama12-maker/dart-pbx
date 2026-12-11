@@ -197,6 +197,16 @@ final class AriServer {
             AriRoles.calls,
           ),
         },
+      ['deviceStates', final name] when res != null => {
+          'PUT': (
+            (HttpRequest r, AriKey? k) => _setLamp(r, k, name),
+            AriRoles.calls,
+          ),
+          'DELETE': (
+            (HttpRequest r, AriKey? k) => _removeLamp(r, k, name),
+            AriRoles.calls,
+          ),
+        },
       ['endpoints', 'extension', final id] when res != null => {
           'PATCH': (
             (HttpRequest r, AriKey? k) => _setFeatures(r, k, id),
@@ -406,6 +416,57 @@ final class AriServer {
     final callId = ch['call_id']! as String;
     await resources!.pbx.hangup(callId);
     _audit(req, key, 'hang up $id ($callId)');
+    req.response.statusCode = HttpStatus.noContent;
+    await req.response.close();
+  }
+
+  /// The lamp a `custom:<name>` device state names; `null` otherwise.
+  static String? _lampName(String deviceState) {
+    if (!deviceState.startsWith('custom:')) return null;
+    final name = deviceState.substring('custom:'.length);
+    return CustomLamps.isValidName(name) ? name : null;
+  }
+
+  /// `PUT /deviceStates/custom:{name}`.
+  Future<void> _setLamp(HttpRequest req, AriKey? key, String id) async {
+    final name = _lampName(id);
+    if (name == null) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'only custom:<name> lamps can be set (a letter, then '
+              'letters, digits, ., _ or -; at most 40)');
+    }
+    final Map<String, Object?> params;
+    try {
+      params = await _params(req);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
+    final raw = params['state'];
+    final state = raw is String ? LampState.fromWire(raw) : null;
+    if (state == null) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'state is one of '
+              '${LampState.values.map((s) => s.wire).join(', ')}');
+    }
+    resources!.pbx.lamps.set(name, state);
+    _audit(req, key, 'set $id to ${state.wire}');
+    events.add(AriEvent.deviceState(id, state.wire, at: _clock()));
+    return _json(req, {'name': id, 'state': state.wire});
+  }
+
+  /// `DELETE /deviceStates/custom:{name}`.
+  Future<void> _removeLamp(HttpRequest req, AriKey? key, String id) async {
+    final name = _lampName(id);
+    if (name == null || !resources!.pbx.lamps.remove(name)) {
+      return _problem(req, HttpStatus.notFound, detail: 'no such lamp');
+    }
+    _audit(req, key, 'remove $id');
+    events.add(AriEvent.deviceState(
+      id,
+      LampState.notInUse.wire,
+      removed: true,
+      at: _clock(),
+    ));
     req.response.statusCode = HttpStatus.noContent;
     await req.response.close();
   }

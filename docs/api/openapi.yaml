@@ -17,7 +17,7 @@ info:
     recent call records.
     Stage A2: call control: originate (click-to-dial), hang up,
     redirect and park; extension features (DND, call waiting,
-    forwarding).
+    forwarding); custom lamps.
     Writes need role `calls` and are logged with the key's name.
 servers:
   - url: https://{host}:8088/ari
@@ -204,7 +204,7 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /deviceStates:
     get:
-      summary: 'Busy-lamp states: `extension:<number>` and `park:<slot>`. Role `read`.'
+      summary: 'Busy-lamp states: `extension:<number>`, `park:<slot>` and `custom:<name>`. Role `read`.'
       responses:
         '200':
           description: OK.
@@ -223,7 +223,7 @@ paths:
         - name: name
           in: path
           required: true
-          description: e.g. `extension:100`, `park:701`.
+          description: e.g. `extension:100`, `park:701`, `custom:night`.
           schema: {type: string}
       responses:
         '200':
@@ -232,6 +232,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeviceState'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      summary: Set a custom lamp. Role `calls`.
+      description: |
+        Phones' busy lamp keys subscribed to `sip:<name>@<domain>` show
+        it: lit (`INUSE`, `BUSY`, `ONHOLD`), flashing (`RINGING`) or dark.
+        Kept across restarts when the PBX has a state file.
+        `DeviceStateChanged` follows on the event stream.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: '`custom:<name>`: a letter, then letters, digits, `.`, `_`, `-` (at most 40).'
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceStateUpdate'}
+      responses:
+        '200':
+          description: The lamp as it is now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceState'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      summary: Remove a custom lamp (its keys go dark). Role `calls`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: '`custom:<name>`: a letter, then letters, digits, `.`, `_`, `-` (at most 40).'
+          schema: {type: string}
+      responses:
+        '204': {description: Removed.}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -543,6 +585,21 @@ components:
             no_answer: {type: [string, 'null']}
             no_answer_after_seconds: {type: integer, minimum: 1}
             unreachable: {type: [string, 'null']}
+    DeviceStateUpdate:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [NOT_INUSE, INUSE, BUSY, RINGING, ONHOLD, UNAVAILABLE]
+    DeviceStateChanged:
+      type: object
+      description: A custom lamp was set or removed through the ARI.
+      required: [name, state]
+      properties:
+        name: {type: string, description: '`custom:<name>`.'}
+        state: {type: string}
+        removed: {type: boolean}
     EndpointChanged:
       type: object
       description: An extension's features were changed through the ARI.
@@ -639,6 +696,7 @@ components:
         - $ref: '#/components/schemas/GuardDetection'
         - $ref: '#/components/schemas/EventsLost'
         - $ref: '#/components/schemas/EndpointChanged'
+        - $ref: '#/components/schemas/DeviceStateChanged'
     DeviceRegistered:
       type: object
       required: [extension, contact, expires_seconds]
@@ -799,7 +857,7 @@ components:
         name: {type: string}
         state:
           type: string
-          enum: [NOT_INUSE, INUSE, RINGING, RINGINUSE, UNAVAILABLE]
+          enum: [NOT_INUSE, INUSE, BUSY, RINGING, RINGINUSE, ONHOLD, UNAVAILABLE]
     Channel:
       description: |
         One side of a call in progress. Caller channels exist from the

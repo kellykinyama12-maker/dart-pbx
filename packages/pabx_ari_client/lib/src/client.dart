@@ -159,6 +159,22 @@ final class AriClient {
     return (jsonDecode(body) as Map<String, Object?>)['slot']! as String;
   }
 
+  /// Sets custom lamp [name] (`custom:<name>`) to [state] (`INUSE`,
+  /// `BUSY`, `RINGING`, `ONHOLD`, `NOT_INUSE`, `UNAVAILABLE`); phones'
+  /// busy lamp keys on `<name>` follow. Role `calls`.
+  Future<AriDeviceState> setLamp(String name, String state) async =>
+      AriDeviceState(
+        jsonDecode(await _send(
+          'PUT',
+          ['deviceStates', 'custom:$name'],
+          {'state': state},
+        )) as Map<String, Object?>,
+      );
+
+  /// Removes custom lamp [name]; its keys go dark. Role `calls`.
+  Future<void> removeLamp(String name) =>
+      _send('DELETE', ['deviceStates', 'custom:$name']);
+
   /// Changes extension [number]'s DND, call waiting or forwarding
   /// (role `calls`). In [forward] (`always`, `busy`, `no_answer`,
   /// `no_answer_after_seconds`, `unreachable`) a `null` value clears

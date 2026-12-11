@@ -2,16 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_store/pabx_store.dart';
 
 /// What the PBX changes at run time and keeps across restarts
-/// (`store.state`): extension features set through the ARI (DND, call
-/// waiting, forwarding).
+/// (`store.state`): extension features (DND, call waiting, forwarding)
+/// and custom lamps set through the ARI.
 ///
 /// ```json
 /// {"version": 1, "extensions": {"100": {"dnd": true, "callWaiting": true,
-///   "forward": {"busy": "101", "noAnswerSeconds": 20}}}}
+///   "forward": {"busy": "101", "noAnswerSeconds": 20}}},
+///  "lamps": {"night": "INUSE"}}
 /// ```
 ///
 /// Applied after the config seeds the store, so these values win over
@@ -24,11 +26,16 @@ final class PabxStateFile {
   static const version = 1;
 
   final Map<String, Map<String, Object?>> _extensions = {};
+  final Map<String, LampState> _lamps = {};
   Future<void> _writing = Future.value();
+
+  /// The custom lamps saved.
+  Map<String, LampState> get lamps => Map.unmodifiable(_lamps);
 
   /// Reads the file (a missing one is empty). Throws [FormatException].
   Future<void> load() async {
     _extensions.clear();
+    _lamps.clear();
     if (!await file.exists()) return;
     final doc = jsonDecode(await file.readAsString());
     if (doc is! Map<String, Object?> || doc['version'] != version) {
@@ -43,6 +50,17 @@ final class PabxStateFile {
         throw FormatException('${file.path}: extensions.$key: not an object');
       }
       _extensions[key] = value;
+    }
+    final lamps = doc['lamps'] ?? const <String, Object?>{};
+    if (lamps is! Map<String, Object?>) {
+      throw FormatException('${file.path}: "lamps" must be an object');
+    }
+    for (final MapEntry(:key, :value) in lamps.entries) {
+      final state = value is String ? LampState.fromWire(value) : null;
+      if (state == null || !CustomLamps.isValidName(key)) {
+        throw FormatException('${file.path}: lamps.$key: bad lamp');
+      }
+      _lamps[key] = state;
     }
   }
 
@@ -77,9 +95,22 @@ final class PabxStateFile {
       'callWaiting': e.callWaiting,
       'forward': e.forward.toJson(),
     };
+    return _save();
+  }
+
+  /// Remembers the custom lamps as [lamps] has them and writes the file.
+  Future<void> recordLamps(Map<String, LampState> lamps) {
+    _lamps
+      ..clear()
+      ..addAll(lamps);
+    return _save();
+  }
+
+  Future<void> _save() {
     final doc = const JsonEncoder.withIndent('  ').convert({
       'version': version,
       'extensions': _extensions,
+      'lamps': {for (final e in _lamps.entries) e.key: e.value.wire},
     });
     return _writing = _writing.then((_) async {
       await file.parent.create(recursive: true);

@@ -93,6 +93,7 @@ void main() {
         forward: {'busy': '101'},
         at: at,
       ),
+      AriEvent.deviceState('custom:night', 'INUSE', at: at),
     ];
     final log = AriEventLog(capacity: 1, server: 'b');
     final documented = {

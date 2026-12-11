@@ -98,6 +98,8 @@ final class AriResources {
   Future<List<Map<String, Object?>>> deviceStates() async => [
         for (final e in await pbx.extensions()) await _extensionState(e),
         for (final s in pbx.parkSlots) _parkState(s),
+        for (final MapEntry(:key, :value) in pbx.lamps.all.entries)
+          {'name': 'custom:$key', 'state': value.wire},
       ];
 
   Future<Map<String, Object?>?> deviceState(String name) async {
@@ -112,6 +114,10 @@ final class AriResources {
         }
       case 'park':
         if (pbx.parkSlots.contains(id)) return _parkState(id);
+      case 'custom':
+        if (pbx.lamps[id] case final state?) {
+          return {'name': name, 'state': state.wire};
+        }
     }
     return null;
   }

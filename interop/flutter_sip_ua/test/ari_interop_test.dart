@@ -355,4 +355,26 @@ dialplan:
     await carol.expectState(atCarol, CallState.ended);
     await until(() => ari.channels(), (List<AriChannel> c) => c.isEmpty);
   });
+
+  test(
+    'a phone\'s busy lamp key follows a custom lamp set through the ARI',
+    () async {
+      final alice = await registered('alice');
+      Future<void> lamp(BlfState state) => alice.waitFor(
+        () => alice.ua.blfStatus('night')?.state == state,
+        timeout: const Duration(seconds: 5),
+        what: 'the night lamp to be ${state.name}',
+      );
+      alice.ua.watch('night');
+      await lamp(BlfState.idle);
+      await ari.setLamp('night', 'INUSE');
+      await lamp(BlfState.busy);
+      await ari.setLamp('night', 'RINGING');
+      await lamp(BlfState.ringing);
+      expect((await ari.deviceState('custom:night')).state, 'RINGING');
+      await ari.removeLamp('night');
+      await lamp(BlfState.idle);
+      alice.ua.unwatch('night');
+    },
+  );
 }

@@ -269,13 +269,18 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
     forward-on-busy through the ARI and checks real calls, in every CI
     configuration including call workers (the new extension is sent to
     each worker).
-  - **A2c. Custom lamps.** `PUT /deviceStates/custom:{name}` with
+  - **A2c. Custom lamps** ✅. `PUT /deviceStates/custom:{name}` with
     `NOT_INUSE`, `INUSE`, `BUSY`, `RINGING`, `ONHOLD` or
     `UNAVAILABLE`, `DELETE` to remove; persisted in the state file;
     phones' BLF keys subscribed to `{name}` light up (dialog event
     package: INUSE/BUSY as confirmed, RINGING as early);
     `DeviceStateChanged` events. Exit: a phone's BLF key follows an
     app-driven lamp ("night mode").
+    Done: `CustomLamps` (pabx_call) shared by the BLF server and the
+    ARI; a BLF subscription to any name starting with a letter that
+    isn't an extension is a lamp (dark until set). Interop: a
+    flutter_sip_ua key on `night` goes lit, flashing and dark as the
+    ARI sets it, with and without call workers.
   - **A2d. Redirect and park (dart_sip U-044)** ✅. `B2bua.redirect`
     (the same machinery as a blind transfer, with no REFER and no
     NOTIFYs: the channel's party is connected to a new route, its

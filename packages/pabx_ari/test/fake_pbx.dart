@@ -91,6 +91,9 @@ final class FakePbx implements AriPbx {
   @override
   Iterable<String> get parkSlots => const ['701', '702'];
 
+  @override
+  final CustomLamps lamps = CustomLamps();
+
   /// Originations ([originate]); each is `orig-<n>`, and [onOriginate]
   /// sees it (to feed the call's events).
   final originated = <(ExtensionNumber, String)>[];

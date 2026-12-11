@@ -47,6 +47,9 @@ abstract interface class AriPbx {
   /// Configured park slots.
   Iterable<String> get parkSlots;
 
+  /// Lamps apps set (`custom:<name>`), shown on phones' busy lamp keys.
+  CustomLamps get lamps;
+
   /// Click-to-dial: rings [extension]'s devices, then dials [dial] as it
   /// (`CallRouter.originate`); returns the call's A-leg Call-ID. Throws
   /// [OriginateRefused].
