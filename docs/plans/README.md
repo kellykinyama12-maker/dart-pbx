@@ -9,7 +9,7 @@ the usual status markers.
 |---|---|
 | [ASTERISK-COMPARISON.md](ASTERISK-COMPARISON.md) | How does dart_pabx compare with Asterisk, and in what order do we close the gaps? |
 | [CONCURRENCY.md](CONCURRENCY.md) | How do we go from one isolate to many cores, several processes and HA? |
-| [REST-INTERFACE.md](REST-INTERFACE.md) | How do other programs watch, provision and control the PBX, ARI-style? |
+| [ARI.md](ARI.md) | How do other programs watch, provision and control the PBX (REST + events, ARI-style), and how do we write our own call apps, including Asterisk-style apps, on that API? |
 | [SIP-OVER-QUIC.md](SIP-OVER-QUIC.md) | Should we carry SIP (and media) over QUIC, and how? |
 
 ## Other tracks
@@ -34,7 +34,7 @@ Smaller items the plans above refer to, kept here so nothing is lost:
  now ──────────────────────────────────────────────────────────────────────► later
  Teams production ─ Carrier trunks ─ Media termination (P4) ─ Applications (P6)
         │                                   │
-        ├─ REST R1 (read + events) ─ R2 (call control) ─ R3 (provisioning) ─ R4 (apps with media)
+        ├─ ARI A0 (events) ─ A1 (read) ─ A2 (call control) ─ A3 (Stasis) ─ A4 (media apps) ─ A5/A6 (queues, conf, voicemail)
         │
         └─ Concurrency C0 (metrics) ─ C1 (media isolate) ─ C2/C3 (workers, batched I/O) ─ C4/C5 (scale, HA)
 
@@ -42,6 +42,6 @@ Smaller items the plans above refer to, kept here so nothing is lost:
  SIP over QUIC: Q0 spike only when a mobile client needs it
 ```
 
-**Next three, in parallel with Teams testing:** REST R1 (live calls and
+**Next three, in parallel with Teams testing:** ARI A0–A1 (live calls and
 trunk state without SSH), concurrency C0 (numbers before any
 redesign), and carrier trunks (PSTN without Teams).

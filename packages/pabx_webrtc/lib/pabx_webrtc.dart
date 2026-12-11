@@ -1,5 +1,7 @@
-/// WebRTC media legs for dart_pabx built on dart-webrtc: ICE-lite, DTLS-SRTP, RTCP feedback.
-///
-/// Skeleton package. See `dart_pabx/ROADMAP.md` for the milestones that
-/// populate this library.
+/// WebRTC media legs for dart_pabx: ICE-lite and DTLS-SRTP termination
+/// on a [RelayLeg] (dart-webrtc's `media_termination`).
 library;
+
+import 'package:pabx_rtp/pabx_rtp.dart' show RelayLeg;
+
+export 'src/webrtc_leg.dart';

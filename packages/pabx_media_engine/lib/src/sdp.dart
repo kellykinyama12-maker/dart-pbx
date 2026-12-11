@@ -330,3 +330,120 @@ String setSdpSecurity(
   }
   return '${out.join('\r\n')}\r\n';
 }
+
+/// The transport profile of each `m=` section (`RTP/AVP`,
+/// `UDP/TLS/RTP/SAVPF`, ...).
+List<String> sdpProtos(String sdp) => [
+      for (final line in _lines(sdp))
+        if (line.startsWith('m='))
+          line.split(RegExp(r'\s+')).elementAtOrNull(2) ?? '',
+    ];
+
+/// WebRTC's DTLS-SRTP profile (`UDP/TLS/RTP/SAVP` or `SAVPF`).
+bool isDtlsProto(String proto) => proto.startsWith('UDP/TLS/RTP/SAVP');
+
+/// The value of the first `a=[name]:` of `m=` section [index] of [sdp],
+/// else of the session (for attributes that may be either).
+String? sdpAttribute(String sdp, int index, String name) {
+  var i = -1;
+  String? session;
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+    } else if (line.startsWith('a=$name:')) {
+      final value = line.substring(name.length + 3).trim();
+      if (i == index) return value;
+      if (i < 0) session ??= value;
+    }
+  }
+  return session;
+}
+
+/// [sdp] has a session-level line starting with [prefix].
+bool sdpSessionHas(String sdp, String prefix) {
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) return false;
+    if (line.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+/// What a WebRTC party's SDP says about its own transport: ICE, DTLS,
+/// bundling, header extensions. None of it may reach the other side.
+const _webRtcAttributes = [
+  'ice-ufrag', 'ice-pwd', 'ice-options', 'ice-lite', 'candidate', //
+  'end-of-candidates', 'fingerprint', 'setup', 'tls-id', 'mid', 'group',
+  'msid', 'msid-semantic', 'ssrc', 'ssrc-group', 'extmap',
+  'extmap-allow-mixed', 'rtcp-fb', 'rtcp-rsize', 'rtcp-mux', 'crypto',
+];
+
+bool _isWebRtcLine(String line) => _webRtcAttributes.any(
+      (a) =>
+          line == 'a=$a' ||
+          line.startsWith('a=$a:') ||
+          line.startsWith('a=$a '),
+    );
+
+/// Removes the WebRTC transport of [sdp]'s session and of `m=` section
+/// [index], which becomes plain `RTP/AVP` (the engine terminates it).
+String stripWebRtc(String sdp, int index) {
+  final out = <String>[];
+  var i = -1;
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+      if (i == index) {
+        final f = line.split(' ');
+        if (f.length > 2) f[2] = 'RTP/AVP';
+        out.add(f.join(' '));
+        continue;
+      }
+    } else if ((i < 0 || i == index) && _isWebRtcLine(line)) {
+      continue;
+    }
+    out.add(line);
+  }
+  return '${out.join('\r\n')}\r\n';
+}
+
+/// Makes `m=` section [index] of [sdp] a WebRTC one toward a party the
+/// engine terminates: [proto], `a=mid:`[mid] and the [lines] (ICE,
+/// fingerprint, setup, rtcp-mux, candidate) replace its own; [session]
+/// lines go at the end of the session part (once, when not there yet).
+String setSdpWebRtc(
+  String sdp,
+  int index, {
+  required String proto,
+  required String mid,
+  required List<String> lines,
+  List<String> session = const [],
+}) {
+  final out = <String>[];
+  var i = -1;
+  void endSession() {
+    for (final l in session) {
+      if (!out.contains(l)) out.add(l);
+    }
+  }
+
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      if (i < 0) endSession();
+      i++;
+      if (i == index) {
+        final f = line.split(' ');
+        if (f.length > 2) f[2] = proto;
+        out
+          ..add(f.join(' '))
+          ..add('a=mid:$mid')
+          ..addAll(lines);
+        continue;
+      }
+    } else if (i == index && _isWebRtcLine(line)) {
+      continue;
+    }
+    out.add(line);
+  }
+  if (i < 0) endSession();
+  return '${out.join('\r\n')}\r\n';
+}

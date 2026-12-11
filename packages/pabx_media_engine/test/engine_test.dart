@@ -10,6 +10,9 @@ import 'package:media_codecs/media_codecs.dart';
 import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
+import 'package:pabx_webrtc/pabx_webrtc.dart';
+// ignore: implementation_imports
+import 'package:pure_dart_webrtc/src/dtls/client/dtls_client.dart';
 import 'package:sip_media/sip_media.dart';
 import 'package:test/test.dart';
 
@@ -66,6 +69,8 @@ final class _Phone {
 int _audioPort(String sdp) => parseSdpMedia(sdp).first.port;
 
 Uint8List _b(String s) => Uint8List.fromList(utf8.encode(s));
+
+late Future<void> Function(Uint8List) sendFromBrowser;
 
 void main() {
   late RtpPortPool pool;
@@ -673,5 +678,207 @@ void main() {
           isA<RtpengineException>().having((e) => e.statusCode, 'code', 501)),
     );
     expect(await client.ping(), 'pong');
+  });
+
+  group('WebRTC (DTLS-SRTP)', () {
+    final security = <bool, MediaSecurity?>{};
+    const suite = SrtpSuite.aesCm128HmacSha1_80;
+
+    setUp(() async {
+      await engine.close();
+      security.clear();
+      engine = InProcessMediaEngine(
+        pool: pool,
+        advertisedAddress: InternetAddress('192.0.2.10'),
+        clock: () => now,
+        srtpPolicy: (_, {required caller}) => security[caller],
+      );
+      client = RtpengineClient(transport: engine);
+    });
+
+    /// A browser's SDP: Chrome-like, its address hidden (mDNS candidate,
+    /// c=0.0.0.0), so the engine finds it by its packets.
+    String browserSdp(DtlsIdentity id, {String setup = 'actpass'}) =>
+        'v=0\r\no=- 46117 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+        'a=group:BUNDLE 0\r\na=extmap-allow-mixed\r\n'
+        'a=msid-semantic: WMS stream\r\n'
+        'm=audio 9 UDP/TLS/RTP/SAVPF 111 0 101\r\n'
+        'c=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\n'
+        'a=candidate:1 1 udp 2113937151 1f3d.local 50000 typ host\r\n'
+        'a=ice-ufrag:brws\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
+        'a=ice-options:trickle\r\n'
+        'a=fingerprint:${id.fingerprint}\r\na=setup:$setup\r\n'
+        'a=mid:0\r\n'
+        'a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\n'
+        'a=sendrecv\r\na=msid:stream track\r\na=rtcp-mux\r\n'
+        'a=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\n'
+        'a=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\n'
+        'a=ssrc:1001 cname:browser\r\n';
+
+    String phoneSdp(String user, int port, {SrtpKeyMaterial? key}) =>
+        'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+        'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+        'm=audio $port RTP/${key == null ? 'AVP' : 'SAVP'} 0 101\r\n'
+        'a=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\n'
+        '${key == null ? '' : 'a=crypto:1 ${suite.sdpName} inline:${key.inline}\r\n'}';
+
+    String? attr(String sdp, String name) =>
+        RegExp('^a=$name:(.*)\$', multiLine: true)
+            .firstMatch(sdp.replaceAll('\r', ''))?[1];
+
+    Uint8List rtp(int seq, List<int> payload) => Uint8List.fromList(
+        [0x80, 0, 0, seq, 0, 0, 0, 160, 1, 2, 3, 4, ...payload]);
+
+    /// Connects a browser holding [id] to the engine port in [toBrowser];
+    /// returns its SRTP (out, in) and what it receives.
+    Future<(SrtpContext, SrtpContext, StreamController<Uint8List>)> dial(
+      DtlsIdentity id,
+      String toBrowser,
+    ) async {
+      final dtls =
+          DtlsClient(_lo, _audioPort(toBrowser), certificate: id.certificate);
+      addTearDown(dtls.close);
+      await dtls.connect().timeout(const Duration(seconds: 20));
+      final got = StreamController<Uint8List>.broadcast();
+      dtls.onApplicationDatagram = (d) => got.add(d.data);
+      expect(dtls.srtpProfile, 0x0001);
+      final m = dtls.exportKeyingMaterial(60);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      Future<void> send(Uint8List d) async {
+        while (dtls.socket.send(d, _lo, _audioPort(toBrowser)) == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+      }
+
+      sendFromBrowser = send;
+      return (
+        SrtpContext(
+            suite, SrtpKeyMaterial(m.sublist(0, 16), m.sublist(32, 46))),
+        SrtpContext(
+            suite, SrtpKeyMaterial(m.sublist(16, 32), m.sublist(46, 60))),
+        got,
+      );
+    }
+
+    test('a browser calls a phone: neither sees the other transport', () async {
+      final browser = DtlsIdentity();
+      final toBob = (await client.offer(OfferRequest(
+              callId: 'c1', fromTag: 'a-leg', sdp: browserSdp(browser))))
+          .sdp;
+      expect(toBob, contains(' RTP/AVP 111 0 101\r\n'));
+      for (final a in [
+        'ice-', 'candidate', 'fingerprint', 'setup', 'mid', 'group', //
+        'rtcp-mux', 'extmap', 'msid', 'ssrc', 'rtcp-fb',
+      ]) {
+        expect(toBob, isNot(contains('a=$a')), reason: a);
+      }
+      final toBrowser = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: phoneSdp('bob', bob.port))))
+          .sdp;
+      final port = _audioPort(toBrowser);
+      expect(toBrowser, contains('m=audio $port UDP/TLS/RTP/SAVPF 0 101'));
+      expect(attr(toBrowser, 'fingerprint'), engine.dtlsIdentity.fingerprint);
+      expect(attr(toBrowser, 'setup'), 'passive');
+      expect(attr(toBrowser, 'mid'), '0');
+      expect(attr(toBrowser, 'group'), 'BUNDLE 0');
+      expect(toBrowser, contains('a=ice-lite\r\n'));
+      expect(toBrowser, contains('a=rtcp-mux\r\n'));
+      expect(attr(toBrowser, 'candidate'),
+          '1 1 UDP 2130706431 192.0.2.10 $port typ host');
+      expect(attr(toBrowser, 'ice-pwd'), hasLength(24));
+
+      final (out, into, got) = await dial(browser, toBrowser);
+      final atBob = bob.next();
+      await sendFromBrowser(out.protectRtp(rtp(1, [1, 2])));
+      expect((await atBob).data, rtp(1, [1, 2]));
+      final atBrowser = got.stream.first.timeout(const Duration(seconds: 2));
+      bob.send(rtp(2, [3]), _audioPort(toBob));
+      expect(into.unprotectRtp(await atBrowser), rtp(2, [3]));
+
+      final call = jsonDecode(utf8.decode((await engine.request(
+              const RtpengineRequest(method: 'GET', path: '/calls/c1')))
+          .bodyBytes)) as Map<String, Object?>;
+      final stats = (call['legStats']! as Map)['a-leg'] as Map;
+      expect(stats['dtlsConnected'], isTrue);
+      expect(stats['srtp'], isTrue);
+    });
+
+    test('a phone calls a browser (policy dtls)', () async {
+      security[false] = MediaSecurity.dtls;
+      final browser = DtlsIdentity();
+      final toBrowser = (await client.offer(OfferRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              sdp: phoneSdp('alice', alice.port))))
+          .sdp;
+      expect(toBrowser, contains(' UDP/TLS/RTP/SAVPF 0 101\r\n'));
+      expect(attr(toBrowser, 'setup'), 'actpass');
+      expect(attr(toBrowser, 'mid'), '0');
+      expect(toBrowser, contains('a=ice-lite'));
+      final toAlice = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: browserSdp(browser, setup: 'active'))))
+          .sdp;
+      expect(toAlice, contains(' RTP/AVP 111 0 101\r\n'));
+      expect(toAlice, isNot(contains('a=fingerprint')));
+      expect(toAlice, isNot(contains('a=ice-')));
+
+      final (out, into, got) = await dial(browser, toBrowser);
+      final atAlice = alice.next();
+      await sendFromBrowser(out.protectRtp(rtp(1, [9])));
+      expect((await atAlice).data, rtp(1, [9]));
+      final atBrowser = got.stream.first.timeout(const Duration(seconds: 2));
+      alice.send(rtp(2, [8]), _audioPort(toAlice));
+      expect(into.unprotectRtp(await atBrowser), rtp(2, [8]));
+    });
+
+    test('an SDES phone and a browser', () async {
+      security[false] = MediaSecurity.dtls;
+      final browser = DtlsIdentity();
+      final aliceKey = SrtpKeyMaterial.random();
+      final toBrowser = (await client.offer(OfferRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              sdp: phoneSdp('alice', alice.port, key: aliceKey))))
+          .sdp;
+      expect(toBrowser, contains(' UDP/TLS/RTP/SAVPF 0 101\r\n'));
+      expect(toBrowser, isNot(contains('a=crypto')));
+      final toAlice = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: browserSdp(browser, setup: 'active'))))
+          .sdp;
+      expect(toAlice, contains(' RTP/SAVP 111 0 101\r\n'));
+      final engineKey =
+          SrtpKeyMaterial.fromInline(sdpCryptos(toAlice, 0).single.inlineKey)!;
+
+      final (out, into, got) = await dial(browser, toBrowser);
+      final atAlice = alice.next();
+      await sendFromBrowser(out.protectRtp(rtp(1, [7])));
+      expect(SrtpContext(suite, engineKey).unprotectRtp((await atAlice).data),
+          rtp(1, [7]));
+      final atBrowser = got.stream.first.timeout(const Duration(seconds: 2));
+      alice.send(SrtpContext(suite, aliceKey).protectRtp(rtp(2, [6])),
+          _audioPort(toAlice));
+      expect(into.unprotectRtp(await atBrowser), rtp(2, [6]));
+    });
+
+    test('a browser that wants the engine as DTLS client: 501', () async {
+      final r = await engine.request(RtpengineRequest(
+        method: 'POST',
+        path: '/calls/c1/offer',
+        body: {
+          'fromTag': 'a-leg',
+          'sdp': browserSdp(DtlsIdentity(), setup: 'passive'),
+        },
+      ));
+      expect(r.statusCode, 501);
+    });
   });
 }

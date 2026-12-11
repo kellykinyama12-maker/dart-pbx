@@ -1,0 +1,28 @@
+name: pabx_ari
+description: 'ARI for dart_pabx: REST and WebSocket events (docs/plans/ARI.md).'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  crypto: ^3.0.3
+  pabx_call:
+    path: ../pabx_call
+  pabx_cdr:
+    path: ../pabx_cdr
+  pabx_core:
+    path: ../pabx_core
+  sip_transport:
+    path: ../../../dart_sip/packages/sip_transport
+
+dev_dependencies:
+  lints: ^5.0.0
+  pabx_ari_client:
+    path: ../pabx_ari_client
+  sip_core:
+    path: ../../../dart_sip/packages/sip_core
+  test: ^1.25.0
+  yaml: ^3.1.2

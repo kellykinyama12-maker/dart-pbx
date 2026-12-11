@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pabx_admin/pabx_admin.dart';
+import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_server/pabx_server.dart';
@@ -95,6 +96,46 @@ sipTrace:
         'sipTrace: {port: 8089, token: short}',
         'sipTrace: {port: 8089, tokenSha256: [abc]}',
         'sipTrace: {port: 8089, token: a-long-enough-token, tls: yes-please}',
+      ]) {
+        expect(
+          () => PabxServerConfig.parseYaml('pbx: {domain: pbx.test}\n$bad'),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+    });
+
+    test('reads the ari section: keys, roles, defaults', () {
+      final config = PabxServerConfig.parseYaml('''
+pbx: {domain: pbx.test}
+ari:
+  keys:
+    - {name: wallboard, tokenSha256: ${'a' * 64}, roles: [read, events]}
+    - {name: ivr, token: a-long-enough-token, roles: ['apps:main-ivr']}
+''');
+      final a = config.ari!;
+      expect(a.port, 8088);
+      expect(a.tls, isTrue);
+      expect(a.replayBuffer, 10000);
+      expect(a.keys.map((k) => k.name), ['wallboard', 'ivr']);
+      expect(a.keys.first.roles, {'read', 'events'});
+      expect(a.keys.last.sha256, hashAriKey('a-long-enough-token'));
+      expect(config.warnings.single, contains('plaintext token for key "ivr"'));
+      expect(
+        PabxServerConfig.parseYaml('pbx: {domain: pbx.test}').ari,
+        isNull,
+      );
+      for (final bad in [
+        'ari: {port: 8088}',
+        'ari: {keys: []}',
+        'ari: {keys: [{name: a, token: short, roles: [read]}]}',
+        'ari: {keys: [{name: a, token: a-long-enough-token, roles: [root]}]}',
+        'ari: {keys: [{name: a, token: a-long-enough-token}]}',
+        'ari: {keys: [{name: a, roles: [read]}]}',
+        'ari: {keys: [{name: a, token: a-long-enough-token, roles: [read]}, '
+            '{name: a, token: another-long-token, roles: [read]}]}',
+        'ari: {port: 0, keys: [{name: a, token: a-long-enough-token, '
+            'roles: [read]}]}',
       ]) {
         expect(
           () => PabxServerConfig.parseYaml('pbx: {domain: pbx.test}\n$bad'),

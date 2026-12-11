@@ -7,6 +7,8 @@ environment:
 workspace:
   - packages/pabx_admin
   - packages/pabx_apps
+  - packages/pabx_ari
+  - packages/pabx_ari_client
   - packages/pabx_call
   - packages/pabx_cdr
   - packages/pabx_core

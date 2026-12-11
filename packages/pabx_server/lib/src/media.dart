@@ -45,7 +45,8 @@ B2buaBodyRewriter anchorBodyRewriter(MediaAnchor anchor) {
 /// names (`ExtensionActivity.codecsFor`); the engine translates between
 /// them when needed. [srtpFor] gives each party's [SrtpPolicy]
 /// (`ExtensionActivity.srtpFor`); the engine converts between RTP and
-/// SRTP for `off` and `required` parties.
+/// SRTP for `off` and `required` parties, and terminates WebRTC
+/// (DTLS-SRTP) for `dtls` ones.
 Future<MediaEngine> startMediaEngine(
   PabxConfig pbx, {
   String? advertiseAddress,
@@ -146,5 +147,6 @@ MediaSecurityPolicy? _srtpPolicy(
             switch (srtpFor(callId, caller: caller)) {
               SrtpPolicy.required => MediaSecurity.srtp,
               SrtpPolicy.off => MediaSecurity.rtp,
+              SrtpPolicy.dtls => MediaSecurity.dtls,
               SrtpPolicy.optional || null => null,
             };

@@ -41,7 +41,7 @@ EOF
 # SIP: the PBX logs scanners and rejected passwords ("guard" lines); ban
 # scanners on the first probe and guessers after 5 failures, all ports.
 install -m 0644 "$HERE/fail2ban/pabx-scan.conf" "$HERE/fail2ban/pabx-auth.conf" \
-  "$HERE/fail2ban/pabx-trace.conf" /etc/fail2ban/filter.d/
+  "$HERE/fail2ban/pabx-trace.conf" "$HERE/fail2ban/pabx-ari.conf" /etc/fail2ban/filter.d/
 install -m 0644 "$HERE/fail2ban/pabx.local" /etc/fail2ban/jail.d/pabx.local
 systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban
 # RSA 2048: Microsoft's Direct Routing guidance assumes an RSA key of at

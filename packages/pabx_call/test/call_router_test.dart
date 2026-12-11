@@ -391,6 +391,7 @@ void main() {
     final plain = offer('RTP/AVP');
     final optional = offer('RTP/AVP', crypto: true);
     final secure = offer('RTP/SAVP', crypto: true);
+    final webrtc = offer('UDP/TLS/RTP/SAVPF');
 
     Future<void> policy(String number, SrtpPolicy srtp) async {
       final ext = (await store.extensions.byNumber(ExtensionNumber(number)))!;
@@ -407,9 +408,18 @@ void main() {
       (SrtpPolicy.off, optional, true),
       (SrtpPolicy.optional, secure, true),
       (SrtpPolicy.optional, plain, true),
+      (SrtpPolicy.dtls, webrtc, true),
+      (SrtpPolicy.dtls, plain, false),
+      (SrtpPolicy.dtls, secure, false),
+      (SrtpPolicy.off, webrtc, false),
     ]) {
-      final kind =
-          sdp == plain ? 'plain' : (sdp == secure ? 'SAVP' : 'AVP+crypto');
+      final kind = sdp == plain
+          ? 'plain'
+          : sdp == secure
+              ? 'SAVP'
+              : sdp == webrtc
+                  ? 'DTLS'
+                  : 'AVP+crypto';
       test(
           'a ${callee.name} callee ${routed ? 'takes' : 'refuses'} a $kind offer',
           () async {
@@ -449,6 +459,15 @@ void main() {
       expect(((await routeAs('9123', sdp: plain))! as B2buaReject).statusCode,
           488);
       expect(await routeAs('9123', sdp: optional), isA<B2buaRoute>());
+    });
+
+    test('media inprocess: a dtls callee takes a plain offer', () async {
+      media = MediaMode.inprocess;
+      buildRouter({TransportProtocol.udp});
+      await policy('101', SrtpPolicy.dtls);
+
+      expect(await routeAs('101', sdp: plain), isA<B2buaRoute>());
+      expect(router.activity.srtpFor('call-1', caller: false), SrtpPolicy.dtls);
     });
 
     test('media inprocess converts instead, recording both policies', () async {
@@ -764,6 +783,70 @@ void main() {
       );
     });
 
+    test('redirect: dialled as the party replaced, seen as the one staying',
+        () async {
+      await aliceTalksToBob();
+      // alice stays; bob is replaced and dials 102 for her.
+      final route = (await router.redirectRoute(
+        'call-1',
+        callerStays: true,
+        dial: '102',
+      ))! as B2buaRoute;
+      expect(route.destination, carolDevice);
+      expect(route.from.toString(), '"Alice" <sip:100@$_domain>');
+      expect(
+        router.activity
+            .transferred('call-1', callerReplaced: false, target: route),
+        ExtensionNumber('102'),
+      );
+
+      expect(
+        ((await router.redirectRoute('call-1', callerStays: true, dial: '701'))!
+                as B2buaReject)
+            .statusCode,
+        403,
+        reason: 'park codes are not redirect targets',
+      );
+      expect(
+        await router.redirectRoute('nope', callerStays: true, dial: '102'),
+        isNull,
+      );
+    });
+
+    test('park slots for call control', () async {
+      await aliceTalksToBob();
+      expect(router.reserveParkSlot('call-1', parkCaller: true), '701');
+      expect(router.activity.parkedAt('701'), 'call-1');
+      router.activity.notParking('call-1');
+      expect(router.activity.parkedAt('701'), isNull);
+
+      expect(
+        router.reserveParkSlot('call-1', parkCaller: true, slot: '702'),
+        '702',
+      );
+      expect(router.activity.parked('call-1')!.parker, ExtensionNumber('101'),
+          reason: 'bob, the other party, rings back');
+      int refused(void Function() f) {
+        try {
+          f();
+          return 0;
+        } on CallControlRefused catch (e) {
+          return e.status;
+        }
+      }
+
+      expect(
+        refused(() => router.reserveParkSlot('x', parkCaller: true)),
+        481,
+      );
+      expect(
+        refused(() =>
+            router.reserveParkSlot('call-1', parkCaller: true, slot: '799')),
+        404,
+        reason: 'no such slot',
+      );
+    });
+
     test('only answered calls of extensions can transfer', () async {
       expect(await router.onRefer(refer('102')), isNull, reason: 'no call');
       await routeAs('101');
@@ -808,6 +891,101 @@ void main() {
       router.activity.ended('call-2');
       expect(router.activity.isInCall(ExtensionNumber('101')), isFalse);
       expect(router.activity.isInCall(ExtensionNumber('102')), isTrue);
+    });
+  });
+
+  group('originate (click-to-dial)', () {
+    final aliceDevice = _ep('10.0.0.10', 5060);
+    final carolDevice = _ep('10.0.0.30', 5064);
+    late B2buaRouteResult first;
+    late Future<B2buaRouteResult?> Function(B2buaRoute?) then;
+
+    setUp(() async {
+      await bind('alice', 'sip:alice@10.0.0.10:5060');
+      await bind('carol', 'sip:carol@10.0.0.30:5064');
+    });
+
+    Future<String> originate(String from, String dial) => router.originate(
+          ExtensionNumber(from),
+          dial,
+          start: (f, t) {
+            first = f;
+            then = t;
+            return 'orig-1';
+          },
+        );
+
+    test('rings alice showing the number, then dials it as alice', () async {
+      expect(await originate('100', '102'), 'orig-1');
+      final toAlice = first as B2buaRoute;
+      expect(toAlice.destination, aliceDevice);
+      expect(toAlice.from!.uri.toString(), 'sip:102@$_domain');
+      final started = events.whereType<CallStarted>().single;
+      expect(started.callId, 'orig-1');
+      expect(started.callerExtension, ExtensionNumber('100'));
+      expect(started.to, '102');
+      expect(
+        router.activity.dialogsOf(ExtensionNumber('100')).single.outgoing,
+        isTrue,
+      );
+
+      final toCarol = (await then(toAlice))! as B2buaRoute;
+      expect(toCarol.destination, carolDevice);
+      expect(toCarol.from.toString(), '"Alice" <sip:100@$_domain>');
+      expect(
+        router.activity.dialogsOf(ExtensionNumber('102')),
+        hasLength(1),
+        reason: "carol's lamp rings",
+      );
+      expect(
+        router.activity.answered('orig-1', toCarol),
+        ExtensionNumber('102'),
+      );
+      expect(router.activity.isInCall(ExtensionNumber('100')), isTrue);
+    });
+
+    test('options: ring time and who alice sees', () async {
+      await router.originate(
+        ExtensionNumber('100'),
+        '102',
+        start: (f, t) {
+          first = f;
+          return 'orig-2';
+        },
+        options: const OriginateOptions(
+          ringTime: Duration(seconds: 12),
+          callerName: 'Sales',
+          callerNumber: '5000',
+        ),
+      );
+      final toAlice = first as B2buaRoute;
+      expect(toAlice.ringTimeout, const Duration(seconds: 12));
+      expect(toAlice.from.toString(), '"Sales" <sip:5000@$_domain>');
+    });
+
+    test('dials out through trunks as alice', () async {
+      await originate('100', '0977123456');
+      final out = (await then(first as B2buaRoute))! as B2buaRoute;
+      expect(out.requestUri.user, '+260977123456');
+      expect(
+          events.whereType<CallStarted>().single.toTrunk, TrunkId('carrier'));
+    });
+
+    test('refusals', () async {
+      Future<int> refused(String from, String dial) async {
+        try {
+          await originate(from, dial);
+          fail('placed a call');
+        } on OriginateRefused catch (e) {
+          return e.status;
+        }
+      }
+
+      expect(await refused('999', '102'), 404, reason: 'no such extension');
+      expect(await refused('101', '102'), 480, reason: 'bob has no device');
+      expect(await refused('100', '555'), 404, reason: 'not in the plan');
+      expect(await refused('100', '701'), 403, reason: 'park slot');
+      expect(events.whereType<CallStarted>(), isEmpty);
     });
   });
 

@@ -86,6 +86,14 @@ void main() {
       expect(ext.toJson(), isNot(contains('srtp')));
     });
 
+    test('reads srtp: dtls (a WebRTC browser)', () {
+      final ext = Extension.fromJson(
+        {'number': '100', 'sipUser': 'a', 'ha1': _ha1, 'srtp': 'dtls'},
+      );
+      expect(ext.srtp, SrtpPolicy.dtls);
+      expect(ext.toJson()['srtp'], 'dtls');
+    });
+
     test('reads forwarding, DND and call waiting', () {
       final ext = Extension.fromJson({
         'number': '101',

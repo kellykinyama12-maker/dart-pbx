@@ -8,11 +8,14 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
-  pure_dart_webrtc:
-    path: ../../../dart-webrtc
+  media_termination:
+    path: ../../../dart-webrtc/media_termination
   pabx_rtp:
     path: ../pabx_rtp
 
 dev_dependencies:
   lints: ^5.0.0
+  # The browser in the tests: dart-webrtc's DTLS client.
+  pure_dart_webrtc:
+    path: ../../../dart-webrtc
   test: ^1.25.0

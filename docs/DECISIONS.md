@@ -161,7 +161,14 @@ and real audio over TLS↔WSS and TCP↔WS on Windows.
   `RTP/SAVP` offers to it. Refusals are 488. In `media: rtpengine` the
   engine terminates SRTP per leg.
 - WebRTC (P3) uses DTLS-SRTP from `dart-webrtc`. The PBX-side media
-  engine (P2, `pabx_rtp`) will bridge SDES ↔ DTLS-SRTP ↔ RTP.
+  engine bridges SDES ↔ DTLS-SRTP ↔ RTP itself (`srtp: dtls`, Dec 2026)
+  rather than sending browsers through rtpengine_dart: one media hop,
+  PBX features on browser calls, one process on a small server. The
+  DTLS and ICE code (`media_termination` in dart-webrtc) is shared with
+  rtpengine_dart, which stays the relay for proxies. The browser's
+  certificate must match its SDP fingerprint; `use_srtp` picks
+  `SRTP_AES128_CM_HMAC_SHA1_80` so the engine's own SRTP does the
+  packets.
 - The reference client flutter_sip_ua got SDES (`SrtpMode` off /
   optional / required), so both the phone and PBX sides of the policy
   are tested automatically (`interop/flutter_sip_ua/test/srtp_interop_test.dart`).

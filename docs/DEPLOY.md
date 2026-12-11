@@ -90,7 +90,7 @@ in.) Extensions in the config replace the stored ones on each start.
 New server: point DNS at it, then
 
 ```bash
-dart compile exe --target-os=linux --target-arch=x64 \
+dart compile exe --target-os=linux --target-arch=x64 -DPABX_VERSION="$(git describe --always --dirty)" \
   packages/pabx_server/bin/pabx_server.dart -o build/linux/pabx_server
 scp -r deploy build/linux/pabx_server root@SERVER:/tmp/
 ssh root@SERVER 'bash /tmp/deploy/setup.sh pbx.example.com'
@@ -147,6 +147,43 @@ token only to people who may see that, and prefer `?token=` only over
 `wss` (it can end up in proxy logs). Turn `redact` off only briefly, as
 SRTP keys let anyone holding a capture decrypt the call's audio.
 
+### ARI: REST and events
+
+With an `ari:` section the PBX serves `https://host:8088/ari/`: health,
+system information, Prometheus metrics and a live event stream
+(registrations, calls, CDRs, trunk hosts, scanner detections), the base
+for your own applications ([plan](plans/ARI.md),
+[API](api/README.md)).
+
+```bash
+key=$(openssl rand -hex 24)                   # give it to the program
+echo -n "$key" | sha256sum                    # goes in the config
+```
+
+```yaml
+ari:
+  port: 8088
+  keys:
+    - {name: wallboard, tokenSha256: <the sha256 above>, roles: [read, events]}
+```
+
+`ufw allow 8088/tcp` if programs outside the server use it. Then:
+
+```bash
+curl -s https://sbc.example.com:8088/ari/health
+curl -s -H "Authorization: Bearer $key" https://sbc.example.com:8088/ari/system
+ARI_KEY=$key dart run pabx_ari_client:ari_events --url https://sbc.example.com:8088/ari
+ARI_KEY=$key dart run pabx_ari_client:ari_wallboard --url https://sbc.example.com:8088/ari
+```
+
+The read-only resources (endpoints, device states, channels, bridges,
+recent CDRs) are in [docs/api](api/README.md).
+
+Security is as for the trace: keys are stored as SHA-256 hashes and
+compared in constant time, each key has roles, an address with 5 bad
+keys in 10 minutes is refused for 10 minutes and banned by fail2ban
+(`pabx-ari`), and each key is rate limited.
+
 ### Smoke test against the deployment
 
 ```bash
@@ -191,6 +228,7 @@ with iptables, on every port and protocol (UDP included).
 | `guard sip scan from IP port N UDP: OPTIONS sip:1@1` | An out-of-dialog request for a host that isn't the PBX (not its domain or addresses), or from a scanner tool (`friendly-scanner`, `sipvicious`, `pplsip`, ...) | `pabx-scan` | First probe; 1 day, doubling for repeat visits up to 4 weeks |
 | `guard sip auth-failure from IP port N UDP: REGISTER user "100" -> 401` | Credentials were sent and rejected (wrong password, unknown user). A first challenge or an expired nonce doesn't count. | `pabx-auth` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
 | `sip-trace: rejected IP (bad or missing token)` | A wrong or missing token at the [SIP trace](#live-sip-trace) | `pabx-trace` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
+| `ari: rejected IP (bad or missing key)` | A wrong or missing key at the [ARI](#ari-rest-and-events) | `pabx-ari` | 5 in 10 minutes; 1 hour, increasing up to 1 week |
 
 Configured trunks (Microsoft Teams) are never reported. The PBX only
 observes and logs; fail2ban does the blocking.
@@ -201,7 +239,7 @@ observes and logs; fail2ban does the blocking.
    ```bash
    scp deploy/fail2ban/* root@SERVER:/tmp/
    ssh root@SERVER
-   install -m 0644 /tmp/pabx-scan.conf /tmp/pabx-auth.conf /tmp/pabx-trace.conf /etc/fail2ban/filter.d/
+   install -m 0644 /tmp/pabx-scan.conf /tmp/pabx-auth.conf /tmp/pabx-trace.conf /tmp/pabx-ari.conf /etc/fail2ban/filter.d/
    install -m 0644 /tmp/pabx.local /etc/fail2ban/jail.d/
    ```
 2. Add your offices' public addresses to `ignoreip` in

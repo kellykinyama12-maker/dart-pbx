@@ -26,6 +26,7 @@ pbx:            # identity, listeners, media              (required)
 store:          # where extensions and trunks are persisted
 cdr:            # call detail records
 sipTrace:       # live SIP trace over WebSocket
+ari:            # REST + events for your own apps (ARI)
 dialplan:       # outbound rules, ring groups, features, PBX routes
 extensions:     # phones (and PBXs registering as trunks)
 trunks:         # carriers, Microsoft Teams
@@ -69,6 +70,7 @@ pbx:
 ```yaml
 store:
   snapshot: /var/lib/pabx/pbx.json     # saved on start and stop
+  state: /var/lib/pabx/state.json      # DND, forwarding and lamps set through the ARI
 cdr:
   csv: /var/lib/pabx/cdr.csv           # one line per call
   webhook: https://billing.example.com/cdr      # optional: JSON POST per call, retried
@@ -77,7 +79,12 @@ cdr:
 
 Extensions, trunks and inbound routes in the config **replace** stored
 entries with the same key on every start; entries only in the store are
-kept. Use absolute paths on a server. The CSV columns are listed in
+kept. `state` keeps what is changed while the PBX runs (an extension's
+DND, call waiting and forwarding, and custom lamps, set through the
+ARI) and applies it
+after the config on the next start, so it wins over the config for those
+fields; without it such changes last until the restart. Use absolute
+paths on a server. The CSV columns are listed in
 [chapter 8](08-MONITORING-AND-TROUBLESHOOTING.md#-call-detail-records).
 
 ## 🔭 `sipTrace`
@@ -95,6 +102,30 @@ sipTrace:
   # maxClients: 4
 ```
 
+## 🔌 `ari`
+
+The REST and WebSocket interface for monitoring and for writing your own
+applications, modelled on Asterisk's ARI. Off unless present. The API is
+described in [docs/api](../api/README.md).
+
+```yaml
+ari:
+  port: 8088                       # https://host:8088/ari/
+  keys:
+    - {name: wallboard, tokenSha256: <sha256 of the key>, roles: [read, events]}
+    - {name: ops, tokenSha256: <sha256 of another key>, roles: [admin]}
+  # tls: true          default: https with the tls/wss listener's certificate
+  # replayBuffer: 10000  events kept for clients that reconnect
+  # maxClients: 16       event stream connections
+```
+
+| Key | Default | Notes |
+|---|---|---|
+| `port` | 8088 | Open it in the firewall only if programs outside the server use it |
+| `keys` | required | One per program or person. `name` shows in logs; `roles`: `read` (system, metrics, endpoints, channels, bridges, CDRs), `events` (the event stream), `calls` (click-to-dial, hang-up, redirect, park, DND and forwarding, custom lamps; each use is logged with the key's name), `provision`, `admin` (everything), `apps:<name>` (may run app `<name>`) |
+| `tokenSha256` | | `echo -n "$key" \| sha256sum` of a key from `openssl rand -hex 24`. `token: <plaintext>` also works but warns |
+| `tls` | `true` | Needs a `tls` or `wss` listener for the certificate |
+
 ## ☎️ `extensions`
 
 ```yaml
@@ -104,7 +135,7 @@ extensions:
     ha1: 0123456789abcdef0123456789abcdef   # md5(ext100:sbc.example.com:password)
     displayName: Reception
     callerId: '+15550100'      # number shown on trunk calls (Teams, carriers)
-    srtp: optional             # off | optional | required
+    srtp: optional             # off | optional | required | dtls
     maxDevices: 3              # phones that may register at once
     pickupGroup: office        # *8 picks up calls ringing in the group
     codecs: [g722, pcmu]       # allowed codecs, preferred first
@@ -125,7 +156,7 @@ extensions:
 | `number` | required | What others dial. Quote it so YAML keeps it a string |
 | `sipUser` | required | The user name the phone authenticates with; unique |
 | `ha1` / `password` | one required | Prefer `ha1`. A `password` works and logs the HA1 to paste instead |
-| `srtp` | `optional` | `required` refuses phones that don't offer SRTP (488) |
+| `srtp` | `optional` | `required` refuses phones that don't offer SRTP (488). `dtls`: a WebRTC browser (DTLS-SRTP, ICE); with `media: inprocess` the PBX terminates its media and converts for the other party, checking the browser's certificate against its SDP fingerprint |
 | `trunk` | `false` | The "phone" is another PBX or IVR: see [chapter 5](05-TEAMS-DIRECT-ROUTING.md#-another-pbx-or-ivr-behind-the-sbc) |
 
 **Make an HA1** (on the server, or any shell):
@@ -237,6 +268,7 @@ pbx:
   tlsTrustedCertificates: [/etc/pabx/tls/teams-roots.pem]
 store:
   snapshot: /var/lib/pabx/pbx.json
+  state: /var/lib/pabx/state.json
 cdr:
   csv: /var/lib/pabx/cdr.csv
 dialplan:

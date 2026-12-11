@@ -65,7 +65,7 @@ messages rather than shared objects.
   second; isolate heap size and GC pauses (`dart:developer` where
   available, else heap sampling).
 - Expose them on the future `/metrics` endpoint
-  ([REST-INTERFACE.md](REST-INTERFACE.md)) and in a log line.
+  ([ARI.md](ARI.md)) and in a log line.
 - **Exit:** a dashboard-ready baseline for the reference server and for
   the 200-call benchmark.
 

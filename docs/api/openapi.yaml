@@ -1,0 +1,961 @@
+openapi: 3.1.0
+info:
+  title: dart_pabx ARI
+  version: 0.1.0
+  description: |
+    REST and WebSocket interface of dart_pabx, modelled on the Asterisk
+    REST Interface (ARI): ARI's resource and event names and core fields,
+    not its exact wire format (docs/plans/ARI.md). JSON field names are
+    snake_case, as in ARI.
+
+    Authenticate with `Authorization: Bearer <key>` or, where headers
+    can't be set (browser WebSockets), `?api_key=<key>`. Each key has
+    roles; `admin` has them all. Errors are RFC 9457 problem details.
+
+    Stage A0: health, system information, metrics and the event stream.
+    Stage A1: read-only endpoints, device states, channels, bridges and
+    recent call records.
+    Stage A2: call control: originate (click-to-dial), hang up,
+    redirect and park; extension features (DND, call waiting,
+    forwarding); custom lamps.
+    Writes need role `calls` and are logged with the key's name.
+servers:
+  - url: https://{host}:8088/ari
+    variables:
+      host:
+        default: pbx.example.com
+security:
+  - bearer: []
+  - apiKey: []
+paths:
+  /health:
+    get:
+      summary: Liveness for load balancers and monitors; no key needed.
+      security: []
+      responses:
+        '200':
+          description: The PBX is running.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /system:
+    get:
+      summary: Version, uptime, listeners and load. Role `read`.
+      responses:
+        '200':
+          description: System information.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/System'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /metrics:
+    get:
+      summary: Prometheus text exposition. Role `read`.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /events:
+    get:
+      summary: |
+        WebSocket upgrade: a stream of events, one JSON object per text
+        frame. Role `events`.
+
+        Every event has a `sequence`, increasing by one, and the `server`
+        boot ID. A client that reconnects with `since` (the last sequence
+        it saw) and `server` (the boot ID it saw it from) first gets the
+        events it missed from a bounded buffer, then live ones. Missed
+        events no longer in the buffer, or lost to a PBX restart, are
+        reported by one `EventsLost` event.
+      parameters:
+        - name: subscribe
+          in: query
+          description: Comma-separated categories; all when omitted.
+          schema:
+            type: string
+            example: calls,registrations
+        - name: since
+          in: query
+          schema: {type: integer, minimum: 0}
+        - name: server
+          in: query
+          schema: {type: string}
+      responses:
+        '101':
+          description: Switching protocols; events follow.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '426':
+          description: Not a WebSocket upgrade request.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Too many event clients.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /endpoints:
+    get:
+      summary: Extensions (with registered devices) and trunks (with host states). Role `read`.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Endpoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /endpoints/{technology}:
+    get:
+      summary: Endpoints of one technology. Role `read`.
+      parameters:
+        - name: technology
+          in: path
+          required: true
+          description: '`extension` or `trunk`.'
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Endpoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /endpoints/{technology}/{resource}:
+    get:
+      summary: One endpoint. Role `read`.
+      parameters:
+        - name: technology
+          in: path
+          required: true
+          description: '`extension` or `trunk`.'
+          schema: {type: string}
+        - name: resource
+          in: path
+          required: true
+          description: Extension number or trunk ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    patch:
+      summary: Change an extension's DND, call waiting or forwarding. Role `calls`.
+      description: |
+        Only `extension` endpoints. Fields left out stay as they are;
+        inside `forward`, a field set to `null` clears that forward, and
+        `forward: null` clears them all. Applies to new calls at once
+        and is kept across restarts when the PBX has a state file
+        (`store.state`); it overrides the config's values for these
+        fields. `EndpointChanged` follows on the event stream.
+      parameters:
+        - name: technology
+          in: path
+          required: true
+          schema: {type: string, enum: [extension]}
+        - name: resource
+          in: path
+          required: true
+          description: Extension number.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExtensionFeatures'}
+      responses:
+        '200':
+          description: The extension as it is now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Endpoint'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /deviceStates:
+    get:
+      summary: 'Busy-lamp states: `extension:<number>`, `park:<slot>` and `custom:<name>`. Role `read`.'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/DeviceState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /deviceStates/{name}:
+    get:
+      summary: One device state. Role `read`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: e.g. `extension:100`, `park:701`, `custom:night`.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceState'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      summary: Set a custom lamp. Role `calls`.
+      description: |
+        Phones' busy lamp keys subscribed to `sip:<name>@<domain>` show
+        it: lit (`INUSE`, `BUSY`, `ONHOLD`), flashing (`RINGING`) or dark.
+        Kept across restarts when the PBX has a state file.
+        `DeviceStateChanged` follows on the event stream.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: '`custom:<name>`: a letter, then letters, digits, `.`, `_`, `-` (at most 40).'
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceStateUpdate'}
+      responses:
+        '200':
+          description: The lamp as it is now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceState'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      summary: Remove a custom lamp (its keys go dark). Role `calls`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: '`custom:<name>`: a letter, then letters, digits, `.`, `_`, `-` (at most 40).'
+          schema: {type: string}
+      responses:
+        '204': {description: Removed.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels:
+    get:
+      summary: Channels of calls in progress, oldest call first. Role `read`.
+      parameters:
+        - name: call_id
+          in: query
+          description: Only this call's channels (the A-leg Call-ID, as in events).
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Channel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      summary: Originate a call (click-to-dial). Role `calls`.
+      description: |
+        Rings the extension's devices (showing them the number to dial);
+        when one answers, dials `extension` through the dial plan as that
+        extension, as if it had dialled the number: extensions, ring
+        groups and trunks, with its caller ID and permissions. The
+        extension's channel is the caller (`ch<n>a`); it stays `Ring`
+        until the dialled party answers. Parameters come as a JSON body
+        or as query parameters.
+      parameters:
+        - name: endpoint
+          in: query
+          description: The extension to ring first, `extension/<number>`.
+          schema: {type: string}
+        - name: extension
+          in: query
+          description: What to dial when it answers.
+          schema: {type: string}
+        - name: timeout
+          in: query
+          description: How long the extension rings, in seconds (5-300).
+          schema: {type: integer}
+        - name: caller_id
+          in: query
+          description: Who the extension's phones show as calling.
+          schema: {type: string}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OriginateRequest'}
+      responses:
+        '201':
+          description: The call was placed; its caller channel.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '202':
+          description: |
+            The call was placed; its channel isn't listed yet (the call's
+            events are on their way). Find it with `GET
+            /channels?call_id=`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id]
+                properties:
+                  call_id: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}:
+    delete:
+      summary: Hang up the channel's call. Role `calls`.
+      description: |
+        Ends the whole call (both parties: the PBX is a B2BUA): a BYE to
+        each when answered or parked, a CANCEL while it rings. `CallEnded`
+        follows on the event stream.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      responses:
+        '204': {description: Hanging up.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      summary: One channel. Role `read`.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}/redirect:
+    post:
+      summary: Connect the channel's party to someone else. Role `calls`.
+      description: |
+        A blind transfer made by the PBX: the channel's party stays and
+        `extension` (or the extension of `endpoint`) is dialled for it,
+        through the dial plan as the party it replaces (its peer; else as
+        the party staying when the peer is outside the PBX). When the new
+        party answers, the peer is released and `CallTransferred`
+        follows; if it doesn't answer, the call goes on as it was. Only
+        answered two-party calls; park codes can't be dialled (use
+        `park`).
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedirectRequest'}
+      responses:
+        '202':
+          description: The new party is being called.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id]
+                properties:
+                  call_id: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}/park:
+    post:
+      summary: Park the channel's party; its peer is released. Role `calls`.
+      description: |
+        The channel's party waits on hold in `slot` (else the first free
+        park slot) until someone dials the slot; `CallParked` follows.
+        Its peer counts as the parker: the call rings it back after the
+        park timeout. Only answered two-party calls.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ParkRequest'}
+      responses:
+        '200':
+          description: Parked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, slot]
+                properties:
+                  call_id: {type: string}
+                  slot: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /bridges:
+    get:
+      summary: 'Bridges: answered calls (`mixing`) and parked calls (`holding`). Role `read`.'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Bridge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /bridges/{bridgeId}:
+    get:
+      summary: One bridge. Role `read`.
+      parameters:
+        - name: bridgeId
+          in: path
+          required: true
+          description: Opaque bridge ID.
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bridge'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /cdrs:
+    get:
+      summary: Recent call records, newest first, from a bounded buffer (`replayBuffer`-sized). Role `read`.
+      parameters:
+        - name: since
+          in: query
+          description: Calls that ended at or after this time (ISO 8601).
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: number
+          in: query
+          description: Calls involving this number or extension.
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 100}
+      responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Cdr'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    apiKey:
+      type: apiKey
+      in: query
+      name: api_key
+  responses:
+    NotFound:
+      description: No such resource.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    BadRequest:
+      description: A parameter is malformed.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unauthorized:
+      description: Missing or unknown key.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Forbidden:
+      description: The key lacks the role.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: |
+        The PBX can't do it now, e.g. the extension has no registered
+        device; `detail` has the SIP status and reason.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    TooManyRequests:
+      description: Rate limit, or the address is locked out after failures.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    Forwarding:
+      type: object
+      description: Dial strings, routed as if the extension dialled them.
+      properties:
+        always: {type: string, description: Every call; the extension never rings.}
+        busy: {type: string, description: Busy, DND on, or in a call without call waiting.}
+        no_answer: {type: string}
+        no_answer_after_seconds: {type: integer, minimum: 1}
+        unreachable: {type: string, description: No registered device.}
+    ExtensionFeatures:
+      type: object
+      properties:
+        dnd: {type: boolean}
+        call_waiting: {type: boolean}
+        forward:
+          type: [object, 'null']
+          properties:
+            always: {type: [string, 'null']}
+            busy: {type: [string, 'null']}
+            no_answer: {type: [string, 'null']}
+            no_answer_after_seconds: {type: integer, minimum: 1}
+            unreachable: {type: [string, 'null']}
+    DeviceStateUpdate:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [NOT_INUSE, INUSE, BUSY, RINGING, ONHOLD, UNAVAILABLE]
+    DeviceStateChanged:
+      type: object
+      description: A custom lamp was set or removed through the ARI.
+      required: [name, state]
+      properties:
+        name: {type: string, description: '`custom:<name>`.'}
+        state: {type: string}
+        removed: {type: boolean}
+    EndpointChanged:
+      type: object
+      description: An extension's features were changed through the ARI.
+      required: [endpoint, dnd, call_waiting, forward]
+      properties:
+        endpoint: {type: string, description: '`extension/<number>`.'}
+        dnd: {type: boolean}
+        call_waiting: {type: boolean}
+        forward: {$ref: '#/components/schemas/Forwarding'}
+    RedirectRequest:
+      type: object
+      description: One of `extension` and `endpoint`.
+      properties:
+        extension: {type: string, description: 'What to dial: digits, `*`, `#`, `+`.'}
+        endpoint: {type: string, description: '`extension/<number>`.'}
+    ParkRequest:
+      type: object
+      properties:
+        slot: {type: string, description: A configured park slot; the first free one when left out.}
+    OriginateRequest:
+      type: object
+      required: [endpoint, extension]
+      properties:
+        endpoint:
+          type: string
+          description: The extension to ring first, `extension/<number>`.
+        extension:
+          type: string
+          description: What to dial when it answers (digits, `*`, `#`, `+`).
+        timeout:
+          type: integer
+          minimum: 5
+          maximum: 300
+          description: How long the extension rings, in seconds; the PBX's ring timeout when left out.
+        caller_id:
+          type: string
+          description: |
+            Who the extension's phones show as calling: `"Name" <number>`,
+            `Name <number>` or `number`; the number to dial when left out.
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+    System:
+      type: object
+      required: [name, version, server, started_at, uptime_seconds, domain]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        server: {type: string, description: Boot ID, as in events.}
+        started_at: {type: string, format: date-time}
+        uptime_seconds: {type: integer}
+        domain: {type: string}
+        listeners:
+          type: array
+          items:
+            type: object
+            required: [transport, port]
+            properties:
+              transport: {type: string}
+              port: {type: integer}
+        media: {type: string}
+        media_workers: {type: integer}
+        sip_workers: {type: integer}
+        calls:
+          type: object
+          properties:
+            active: {type: integer}
+            ringing: {type: integer}
+        event_clients: {type: integer}
+    Event:
+      description: Envelope of every event; `type` selects the schema.
+      type: object
+      required: [type, timestamp, sequence, server, category]
+      properties:
+        type: {type: string}
+        timestamp: {type: string, format: date-time}
+        sequence: {type: integer}
+        server: {type: string}
+        category:
+          type: string
+          enum: [registrations, calls, cdr, trunks, security, system, endpoints]
+      discriminator:
+        propertyName: type
+      oneOf:
+        - $ref: '#/components/schemas/DeviceRegistered'
+        - $ref: '#/components/schemas/DeviceUnregistered'
+        - $ref: '#/components/schemas/CallStarted'
+        - $ref: '#/components/schemas/CallAnswered'
+        - $ref: '#/components/schemas/CallTransferred'
+        - $ref: '#/components/schemas/CallParked'
+        - $ref: '#/components/schemas/CallEnded'
+        - $ref: '#/components/schemas/CallRecord'
+        - $ref: '#/components/schemas/TrunkHostChanged'
+        - $ref: '#/components/schemas/GuardDetection'
+        - $ref: '#/components/schemas/EventsLost'
+        - $ref: '#/components/schemas/EndpointChanged'
+        - $ref: '#/components/schemas/DeviceStateChanged'
+    DeviceRegistered:
+      type: object
+      required: [extension, contact, expires_seconds]
+      properties:
+        extension: {type: string}
+        contact: {type: string}
+        expires_seconds: {type: integer}
+    DeviceUnregistered:
+      type: object
+      required: [extension, contact]
+      properties:
+        extension: {type: string}
+        contact: {type: string}
+    CallStarted:
+      type: object
+      required: [call_id, from, to]
+      properties:
+        call_id: {type: string}
+        from: {type: string}
+        to: {type: string}
+        caller_extension: {type: string}
+        from_trunk: {type: string}
+        to_trunk: {type: string}
+    CallAnswered:
+      type: object
+      required: [call_id, picked_up]
+      properties:
+        call_id: {type: string}
+        answered_by: {type: string}
+        picked_up: {type: boolean}
+    CallTransferred:
+      type: object
+      required: [call_id, caller_replaced]
+      properties:
+        call_id: {type: string}
+        caller_replaced: {type: boolean}
+        connected_to: {type: string}
+        joined_call_id: {type: string}
+    CallParked:
+      type: object
+      required: [call_id, slot, caller_parked]
+      properties:
+        call_id: {type: string}
+        slot: {type: string}
+        caller_parked: {type: boolean}
+        parked_by: {type: string}
+    CallEnded:
+      type: object
+      required: [call_id, disposition]
+      properties:
+        call_id: {type: string}
+        disposition:
+          type: string
+          enum: [answered, busy, noAnswer, cancelled, rejected, failed]
+        sip_status: {type: integer}
+    CallRecord:
+      description: A finished call's record, in the CDR webhook's format.
+      type: object
+      required: [cdr]
+      properties:
+        cdr: {$ref: '#/components/schemas/Cdr'}
+    TrunkHostChanged:
+      type: object
+      required: [trunk, host, up]
+      properties:
+        trunk: {type: string}
+        host: {type: string}
+        up: {type: boolean}
+        reason: {type: string}
+    GuardDetection:
+      description: The SIP guard saw a scanner or a failed authentication.
+      type: object
+      required: [kind, address, port, detail]
+      properties:
+        kind: {type: string, enum: [scan, auth-failure]}
+        address: {type: string}
+        port: {type: integer}
+        detail: {type: string}
+    EventsLost:
+      description: |
+        Events the client missed that can't be replayed. `first_lost` and
+        `last_lost` give the range when known (same boot).
+      type: object
+      properties:
+        first_lost: {type: integer}
+        last_lost: {type: integer}
+    Endpoint:
+      description: An extension or a trunk; `technology` says which.
+      oneOf:
+        - $ref: '#/components/schemas/ExtensionEndpoint'
+        - $ref: '#/components/schemas/TrunkEndpoint'
+      discriminator:
+        propertyName: technology
+    ExtensionEndpoint:
+      type: object
+      required: [technology, resource, state, sip_user, dnd, call_waiting,
+        forward, max_devices, devices, channel_ids]
+      properties:
+        technology: {type: string, enum: [extension]}
+        resource: {type: string, description: The extension number.}
+        state:
+          type: string
+          enum: [online, offline, disabled]
+          description: online with at least one registered device.
+        sip_user: {type: string}
+        display_name: {type: string}
+        dnd: {type: boolean}
+        call_waiting: {type: boolean}
+        forward: {$ref: '#/components/schemas/Forwarding'}
+        pickup_group: {type: string}
+        max_devices: {type: integer}
+        devices:
+          type: array
+          items: {$ref: '#/components/schemas/Device'}
+        channel_ids:
+          type: array
+          items: {type: string}
+    Device:
+      type: object
+      required: [contact, expires]
+      properties:
+        contact: {type: string}
+        expires: {type: string, format: date-time}
+        transport: {type: string}
+        address: {type: string}
+        port: {type: integer}
+    TrunkEndpoint:
+      type: object
+      required: [technology, resource, state, transport, port, hosts,
+        channel_ids]
+      properties:
+        technology: {type: string, enum: [trunk]}
+        resource: {type: string, description: The trunk ID.}
+        state:
+          type: string
+          enum: [online, offline, unknown, disabled]
+          description: |
+            online when a host answers OPTIONS pings; unknown before the
+            first answer or for trunks that aren't pinged.
+        transport: {type: string, enum: [udp, tcp, tls]}
+        port: {type: integer}
+        hosts:
+          type: array
+          items:
+            type: object
+            required: [host, state]
+            properties:
+              host: {type: string}
+              state: {type: string, enum: [up, down, unknown]}
+              reason: {type: string}
+        channel_ids:
+          type: array
+          items: {type: string}
+    DeviceState:
+      type: object
+      required: [name, state]
+      properties:
+        name: {type: string}
+        state:
+          type: string
+          enum: [NOT_INUSE, INUSE, BUSY, RINGING, RINGINUSE, ONHOLD, UNAVAILABLE]
+    Channel:
+      description: |
+        One side of a call in progress. Caller channels exist from the
+        start (`Ring` until answered); callee channels once answered.
+      type: object
+      required: [id, name, state, call_id, role, caller, connected,
+        dialplan, creationtime]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        state: {type: string, enum: [Ring, Up]}
+        call_id: {type: string, description: A-leg SIP Call-ID.}
+        role: {type: string, enum: [caller, callee]}
+        endpoint:
+          type: string
+          description: '`extension/<number>` or `trunk/<id>`; absent for outside parties.'
+        caller:
+          type: object
+          required: [number]
+          properties:
+            number: {type: string}
+        connected:
+          type: object
+          required: [number]
+          properties:
+            number: {type: string}
+        dialplan:
+          type: object
+          required: [exten]
+          properties:
+            exten: {type: string}
+        creationtime: {type: string, format: date-time}
+        bridge_id: {type: string}
+    Bridge:
+      type: object
+      required: [id, technology, bridge_type, bridge_class, call_id,
+        channels, creationtime]
+      properties:
+        id: {type: string}
+        technology: {type: string, enum: [b2bua]}
+        bridge_type: {type: string, enum: [mixing, holding]}
+        bridge_class: {type: string, enum: [call, park]}
+        name: {type: string, description: The park slot of a parked call.}
+        call_id: {type: string}
+        channels:
+          type: array
+          items: {type: string}
+        creationtime: {type: string, format: date-time}
+    Cdr:
+      description: A call detail record, as the CDR webhook sends it (camelCase).
+      type: object
+      required: [callId, startedAt, endedAt, from, dialled, disposition,
+        ringSeconds, talkSeconds, transfers]
+      properties:
+        callId: {type: string}
+        startedAt: {type: string, format: date-time}
+        answeredAt: {type: string, format: date-time}
+        endedAt: {type: string, format: date-time}
+        from: {type: string}
+        dialled: {type: string}
+        callerExtension: {type: string}
+        fromTrunk: {type: string}
+        toTrunk: {type: string}
+        answeredBy: {type: string}
+        pickedUp: {type: boolean}
+        disposition: {type: string}
+        sipStatus: {type: integer}
+        ringSeconds: {type: number}
+        talkSeconds: {type: number}
+        finalCaller: {type: string}
+        finalCallee: {type: string}
+        transfers:
+          type: array
+          items:
+            type: object
+            required: [at, replaced]
+            properties:
+              at: {type: string, format: date-time}
+              replaced: {type: string, enum: [caller, callee]}
+              connectedTo: {type: string}
+              joinedCallId: {type: string}
+              parkSlot: {type: string}
+        mergedInto: {type: string}

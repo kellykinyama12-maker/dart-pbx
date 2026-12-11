@@ -317,9 +317,85 @@ final class CallRouter {
     if (transferor == null || !transferor.enabled) return null;
     final dial = request.referTo.uri.user;
     if (dial == null) return const B2buaReject(484, 'Address Incomplete');
-    final transferee = parties.transferee ??
-        NameAddr.parse('<sip:anonymous@${config.domain}>');
+    return _transferTarget(
+      request.aCallId,
+      transferor,
+      parties.transferee ?? NameAddr.parse('<sip:anonymous@${config.domain}>'),
+      dial,
+      fromCaller: request.fromCaller,
+      allowPark: true,
+    );
+  }
 
+  /// Where a redirect of answered call [callId] goes (`B2bua.redirect`):
+  /// [dial] through the dial plan as the party being replaced (the
+  /// callee when [callerStays]) when it is an extension, else as the
+  /// party staying; the new party sees the one staying. `null` when the
+  /// call isn't answered; a [B2buaReject] when no extension can dial or
+  /// the dial plan refuses (park and pickup codes too).
+  Future<B2buaRouteResult?> redirectRoute(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) async {
+    final replaced = activity.transferParties(callId, fromCaller: !callerStays);
+    if (replaced == null) return null;
+    final staying = activity.transferParties(callId, fromCaller: callerStays);
+    final number = replaced.transferor ?? staying?.transferor;
+    final dialler =
+        number == null ? null : await store.extensions.byNumber(number);
+    if (dialler == null || !dialler.enabled) {
+      return const B2buaReject(403, 'No Extension To Dial As');
+    }
+    return _transferTarget(
+      callId,
+      dialler,
+      replaced.transferee ?? NameAddr.parse('<sip:anonymous@${config.domain}>'),
+      dial,
+      fromCaller: !callerStays,
+      allowPark: false,
+    );
+  }
+
+  /// Reserves park slot [slot] (else the first free one) for parking one
+  /// party of answered call [callId] (the caller when [parkCaller]); the
+  /// other party counts as the parker (ring-back). Returns the slot.
+  /// Throws [CallControlRefused]; free the slot with
+  /// [ExtensionActivity.notParking] if the park then fails.
+  String reserveParkSlot(
+    String callId, {
+    required bool parkCaller,
+    String? slot,
+  }) {
+    if (activity.transferParties(callId, fromCaller: !parkCaller) == null) {
+      throw const CallControlRefused(481, 'Call Not Answered');
+    }
+    final slots = dialplan.config.features.parkSlots;
+    final chosen =
+        slot ?? slots.where((s) => activity.parkedAt(s) == null).firstOrNull;
+    if (chosen == null) {
+      throw const CallControlRefused(486, 'Every Park Slot Is Taken');
+    }
+    if (!slots.contains(chosen)) {
+      throw const CallControlRefused(404, 'No Such Park Slot');
+    }
+    if (activity.parkedAt(chosen) != null) {
+      throw const CallControlRefused(486, 'Park Slot Taken');
+    }
+    activity.parking(callId, slot: chosen, parkerIsCaller: !parkCaller);
+    return chosen;
+  }
+
+  /// [transferor] dials [dial] for a transfer of [callId] whose new
+  /// party sees [transferee]. A park slot parks ([allowPark]).
+  Future<B2buaRouteResult> _transferTarget(
+    String callId,
+    Extension transferor,
+    NameAddr transferee,
+    String dial, {
+    required bool fromCaller,
+    required bool allowPark,
+  }) async {
     final origin = FromExtension(transferor);
     final decision = await dialplan.route(origin, dial);
     final targets = <B2buaRoute, ExtensionNumber>{};
@@ -332,6 +408,7 @@ final class CallRouter {
       ToTrunk() => await _toTrunk(decision, origin),
       ToRingGroup(:final group) =>
         await _toRingGroup(group, origin, transferee, null, targets),
+      ToParkSlot() when !allowPark => const B2buaReject(403, 'Not Dialable'),
       ToParkSlot(:final slot) => activity.parkedAt(slot) != null
           ? const B2buaReject(486, 'Busy Here')
           : const B2buaPark(),
@@ -339,15 +416,15 @@ final class CallRouter {
     };
     if (result is B2buaPark) {
       activity.parking(
-        request.aCallId,
+        callId,
         slot: (decision as ToParkSlot).slot,
-        parkerIsCaller: request.fromCaller,
+        parkerIsCaller: fromCaller,
       );
       return result;
     }
     if (result is! B2buaReject) {
       activity.referred(
-        request.aCallId,
+        callId,
         targets,
         codecs: switch (decision) {
           ToExtension(:final extension) => extension.codecs,
@@ -443,6 +520,121 @@ final class CallRouter {
       srtp: extension.srtp,
     );
     return route;
+  }
+
+  /// Click-to-dial (third-party call control): rings [number]'s devices,
+  /// showing them [dial]; when one answers, dials [dial] through the dial
+  /// plan as [number], as if the extension had dialled it. [start] places
+  /// the call ([B2bua.originate]) and returns its A-leg Call-ID, which
+  /// this returns too.
+  ///
+  /// Throws [OriginateRefused] when the extension doesn't exist, is
+  /// disabled or has no registered device, or the dial plan refuses
+  /// [dial] (pickup and park codes are refused too). [options] set how
+  /// long the extension rings and who it sees.
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    required String Function(
+      B2buaRouteResult first,
+      Future<B2buaRouteResult?> Function(B2buaRoute? answered) then,
+    ) start,
+    OriginateOptions options = const OriginateOptions(),
+  }) async {
+    final extension = await store.extensions.byNumber(number);
+    if (extension == null || !extension.enabled) {
+      throw const OriginateRefused(404, 'No Such Extension');
+    }
+    final (dialString, withheld) = dialplan.config.features.stripWithhold(
+      dial,
+    );
+    final origin = FromExtension(extension);
+    final decision = await dialplan.route(origin, dialString);
+    switch (decision) {
+      case Reject(:final status, :final reason):
+        throw OriginateRefused(status, reason);
+      case ToPickup() || ToParkSlot():
+        throw const OriginateRefused(403, 'Not Dialable');
+      default:
+        break;
+    }
+    final ringTime = options.ringTime;
+    final devices = await _devices(
+      extension,
+      _nameAddr(
+        options.callerName,
+        'sip:${options.callerNumber ?? dialString}@${config.domain}',
+      ),
+      {},
+    );
+    final first = ringTime == null
+        ? _ring(devices)
+        : switch (devices) {
+            [] => null,
+            [final one] => B2buaRoute(
+                destination: one.destination,
+                requestUri: one.requestUri,
+                to: one.to,
+                from: one.from,
+                ringTimeout: ringTime,
+                headers: one.headers,
+              ),
+            _ => B2buaFork(targets: devices, ringTimeout: ringTime),
+          };
+    if (first == null) {
+      throw const OriginateRefused(480, 'Temporarily Unavailable');
+    }
+    final privacy = withheld || extension.privacy;
+    final identity = privacy ? _anonymous : _extensionIdentity(extension);
+    late final String callId;
+    Future<B2buaRouteResult?> then(B2buaRoute? answered) async {
+      final targets = <B2buaRoute, ExtensionNumber>{};
+      final result = switch (decision) {
+        ToExtension(:final extension, :final dialString) => await _toExtension(
+            extension,
+            identity,
+            targets,
+            dialString: dialString,
+          ),
+        ToTrunk() => await _toTrunk(decision, origin, privacy: privacy),
+        ToRingGroup(:final group) =>
+          await _toRingGroup(group, origin, identity, null, targets),
+        Reject() ||
+        ToPickup() ||
+        ToParkSlot() =>
+          const B2buaReject(500, 'Server Error'),
+      };
+      activity.dialling(callId, targets);
+      return result;
+    }
+
+    callId = start(first, then);
+    events.emit(
+      CallStarted(
+        _clock(),
+        callId: callId,
+        from: 'sip:${extension.number}@${config.domain}',
+        to: dialString,
+        callerExtension: extension.number,
+        toTrunk: switch (decision) {
+          ToTrunk(:final trunk) => trunk.id,
+          _ => null,
+        },
+      ),
+    );
+    activity.routed(
+      callId,
+      caller: extension.number,
+      callerIdentity: identity,
+      callerCodecs: extension.codecs,
+      calleeCodecs: switch (decision) {
+        ToExtension(:final extension) => extension.codecs,
+        _ => null,
+      },
+      callerSrtp: extension.srtp,
+      calleeSrtp: _srtpOf(decision),
+    );
+    return callId;
   }
 
   /// The carrier asked to hide the caller (RFC 3323 `Privacy: id`).
@@ -979,6 +1171,7 @@ final class _Rejected extends _Origin {
 final class _SrtpOffer {
   const _SrtpOffer({
     required this.secureProfile,
+    required this.dtlsProfile,
     required this.hasCrypto,
     required this.converted,
   });
@@ -987,6 +1180,7 @@ final class _SrtpOffer {
   factory _SrtpOffer.of(SipRequest req, {required bool converted}) {
     var inAudio = false;
     var secureProfile = false;
+    var dtlsProfile = false;
     var hasCrypto = false;
     for (final raw
         in utf8.decode(req.bodyBytes(), allowMalformed: true).split('\n')) {
@@ -996,6 +1190,7 @@ final class _SrtpOffer {
         if (inAudio) {
           final fields = line.split(RegExp(r'\s+'));
           secureProfile = fields.length > 2 && fields[2].contains('SAVP');
+          dtlsProfile = fields.length > 2 && fields[2].startsWith('UDP/TLS/');
         }
       } else if (inAudio && line.startsWith('a=crypto:')) {
         hasCrypto = true;
@@ -1003,6 +1198,7 @@ final class _SrtpOffer {
     }
     return _SrtpOffer(
       secureProfile: secureProfile,
+      dtlsProfile: dtlsProfile,
       hasCrypto: hasCrypto,
       converted: converted,
     );
@@ -1010,6 +1206,9 @@ final class _SrtpOffer {
 
   /// `RTP/SAVP` (or `SAVPF`): the offerer accepts SRTP only.
   final bool secureProfile;
+
+  /// WebRTC's DTLS-SRTP (`UDP/TLS/RTP/SAVPF`).
+  final bool dtlsProfile;
 
   /// SDES keys (`a=crypto`) are offered.
   final bool hasCrypto;
@@ -1022,5 +1221,36 @@ final class _SrtpOffer {
         SrtpPolicy.off => !secureProfile,
         SrtpPolicy.optional => true,
         SrtpPolicy.required => hasCrypto,
+        SrtpPolicy.dtls => dtlsProfile,
       };
+}
+
+/// How [CallRouter.originate] rings the extension.
+final class OriginateOptions {
+  const OriginateOptions({this.ringTime, this.callerName, this.callerNumber});
+
+  /// How long the extension rings (else the PBX's ring timeout).
+  final Duration? ringTime;
+
+  /// Who the extension's phones show as calling (else the number to be
+  /// dialled, without a name).
+  final String? callerName;
+  final String? callerNumber;
+}
+
+/// The PBX won't do what call control (the ARI) asked: [status] and
+/// [reason] as SIP would report them.
+base class CallControlRefused implements Exception {
+  const CallControlRefused(this.status, this.reason);
+
+  final int status;
+  final String reason;
+
+  @override
+  String toString() => '$runtimeType: $status $reason';
+}
+
+/// [CallRouter.originate] could not place the call.
+final class OriginateRefused extends CallControlRefused {
+  const OriginateRefused(super.status, super.reason);
 }

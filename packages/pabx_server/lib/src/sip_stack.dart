@@ -128,10 +128,14 @@ final class PabxSipStack {
       authenticator: digest,
       contact: contact,
       parkSlots: dialplanConfig.features.parkSlots,
+      lamps: lamps,
       scheduler: scheduler,
       onError: onError,
     );
   }
+
+  /// Lamps apps set (ARI `custom:<name>`), shown on busy lamp keys.
+  final CustomLamps lamps = CustomLamps();
 
   final PabxConfig config;
   final DialplanConfig dialplanConfig;
@@ -183,20 +187,80 @@ final class PabxSipStack {
   final void Function(Object error, StackTrace stack)? _onError;
   final List<StreamSubscription<Object?>> _workerSubs = [];
 
+  /// Who is in which call, as busy lamps see it: this isolate's calls, or
+  /// every call worker's, merged.
+  ActivityView get activity => _merged ?? router.activity;
+
   /// Answered calls, on this isolate or its call workers.
   int get activeCalls => _workers?.activeCalls ?? b2bua.activeCallIds.length;
 
   /// Calls still ringing, on this isolate or its call workers.
   int get ringingCalls => _workers?.ringingCalls ?? b2bua.pendingCallIds.length;
 
-  /// Hangs up the call with A-leg [callId], wherever it runs.
+  /// Hangs up the call with A-leg [callId] (cancels it while it rings),
+  /// wherever it runs.
   Future<void> hangup(String callId) async {
     final w = _workers;
     if (w == null) {
-      await b2bua.hangup(callId);
+      await calls.hangup(callId);
     } else {
       w.hangup(callId);
     }
+  }
+
+  /// [PabxCallEngine.redirect], wherever call [callId] runs.
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) {
+    final w = _workers;
+    return w == null
+        ? calls.redirect(callId, callerStays: callerStays, dial: dial)
+        : w.redirect(callId, callerStays: callerStays, dial: dial);
+  }
+
+  /// [PabxCallEngine.park], wherever call [callId] runs.
+  Future<String> park(String callId, {required bool parkCaller, String? slot}) {
+    final w = _workers;
+    return w == null
+        ? calls.park(callId, parkCaller: parkCaller, slot: slot)
+        : w.park(callId, parkCaller: parkCaller, slot: slot);
+  }
+
+  /// Sets extension [number]'s features (`null`: unchanged) in the store
+  /// and on every call worker, for new calls; returns the extension as
+  /// it is now, `null` when there is none.
+  Future<Extension?> setExtensionFeatures(
+    ExtensionNumber number, {
+    bool? dnd,
+    bool? callWaiting,
+    CallForwarding? forward,
+  }) async {
+    final e = await store.extensions.byNumber(number);
+    if (e == null) return null;
+    final updated = e.copyWith(
+      dnd: dnd,
+      callWaiting: callWaiting,
+      forward: forward,
+    );
+    await store.extensions.put(updated);
+    _workers?.extensionChanged(updated);
+    return updated;
+  }
+
+  /// Click-to-dial from [number] to [dial] ([CallRouter.originate]),
+  /// wherever calls run; returns the call's A-leg Call-ID. Throws
+  /// [OriginateRefused].
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) {
+    final w = _workers;
+    return w == null
+        ? calls.originate(number, dial, options: options)
+        : w.originate(number, dial, options: options);
   }
 
   /// The codecs a side of [callId] may use (`ExtensionActivity.codecsFor`

@@ -1,0 +1,17 @@
+name: pabx_ari_client
+description: 'Dart client for the dart_pabx ARI: REST calls and the event stream (docs/plans/ARI.md).'
+version: 0.0.1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.6.0
+
+executables:
+  ari_events:
+  ari_dial:
+  ari_wallboard:
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

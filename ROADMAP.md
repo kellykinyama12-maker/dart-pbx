@@ -84,9 +84,11 @@ through the `RtpengineTransport` interface
 | `pabx_media_engine` | `RtpengineTransport` implementation: offer/answer/delete/query, leg lifecycle, bridging, media-plane commands (play, record, DTMF) | `sip_media`, `pabx_rtp`, `pabx_webrtc`, `pabx_media` |
 | `pabx_call` | Call controller and state machine over `sip_b2bua`: bridging, hold, transfer, forwarding, pickup, park, caller ID policy | `pabx_core`, `pabx_dialplan`, `sip_*` |
 | `pabx_presence` | Dialog-info (BLF), PIDF presence, message-summary (MWI) state over `sip_event` | `pabx_core`, `sip_event` |
-| `pabx_apps` | IVR, voicemail, music on hold, conference, ACD queues, parking lot | `pabx_core`, `pabx_call`, `pabx_media`, `dart_ffmpeg` |
+| `pabx_apps` | Asterisk-style applications (Dial, Playback, Read, Queue, ConfBridge, VoiceMail, IVR, ...) written only against the ARI ([plan](docs/plans/ARI.md)) | `pabx_ari_client` |
+| `pabx_ari` | ARI server: REST, the event stream, API keys and roles, later the Stasis controller for apps | `pabx_core`, `pabx_call`, `pabx_cdr`, `sip_transport` |
+| `pabx_ari_client` | Pure-Dart ARI client: REST, reconnecting events with replay, `ari_events` CLI, later `AriApp` | — |
 | `pabx_cdr` | Call detail records, CSV/JSON/webhook export | `pabx_core` |
-| `pabx_admin` | Admin/provisioning REST API, WebSocket event stream, auth | `pabx_core`, `pabx_store` |
+| `pabx_admin` | Live SIP trace over WebSocket (`sip_trace` CLI); the REST API moved to `pabx_ari` | `pabx_core`, `pabx_store` |
 | `pabx_server` | Config loading, process wiring, `bin/pabx_server.dart`, Docker image | all |
 | `pabx_testkit` | Virtual SIP phones, RTP generators, tone/DTMF detectors, scenario DSL on `sip_testnet` | `sip_testnet`, `pabx_rtp` |
 
@@ -177,6 +179,15 @@ above.
 - TURN: document coturn deployment. Native TURN remains upstream work.
 - Upstream `dart-webrtc`: forward remote trickle candidates to the agent;
   add DTLS client role.
+- **Media done (Dec 2026):** with `media: inprocess` the engine
+  terminates browsers itself (`srtp: dtls` extensions, or any
+  `UDP/TLS/RTP/SAVPF` offer): `pabx_webrtc`'s `WebRtcLeg` on a
+  `RelayLeg` is the browser's ICE-lite agent and DTLS server (dart-webrtc's
+  `media_termination`, shared with rtpengine_dart), checks its certificate
+  against its SDP fingerprint, and keys the leg's own SRTP
+  (`SRTP_AES128_CM_HMAC_SHA1_80`); rtcp-mux; the other party sees plain RTP
+  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. Left: real
+  browsers (the exit), Opus transcoding, trickle ICE, TURN.
 
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
