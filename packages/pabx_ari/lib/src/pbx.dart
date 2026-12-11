@@ -53,7 +53,11 @@ abstract interface class AriPbx {
   /// Click-to-dial: rings [extension]'s devices, then dials [dial] as it
   /// (`CallRouter.originate`); returns the call's A-leg Call-ID. Throws
   /// [OriginateRefused].
-  Future<String> originate(ExtensionNumber extension, String dial);
+  Future<String> originate(
+    ExtensionNumber extension,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  });
 
   /// Ends call [callId] (hangs up, or cancels while it rings).
   Future<void> hangup(String callId);

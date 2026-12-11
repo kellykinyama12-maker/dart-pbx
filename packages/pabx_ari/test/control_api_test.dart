@@ -107,6 +107,42 @@ void main() {
     expect(s2, 201);
   });
 
+  test('originate options: ring time and caller ID', () async {
+    for (final (body, name, number) in [
+      ({'caller_id': '"Sales Desk" <0211123456>'}, 'Sales Desk', '0211123456'),
+      ({'caller_id': 'CRM <5000>'}, 'CRM', '5000'),
+      ({'caller_id': '+260977000001'}, null, '+260977000001'),
+    ]) {
+      final (s, _, _) = await send('POST', 'channels', json: {
+        'endpoint': 'extension/100',
+        'extension': '102',
+        'timeout': 15,
+        ...body,
+      });
+      expect(s, 201, reason: '$body');
+      final o = pbx.originateOptions.last;
+      expect(o.ringTime, const Duration(seconds: 15));
+      expect((o.callerName, o.callerNumber), (name, number));
+    }
+    // From the query too.
+    await send(
+        'POST', 'channels?endpoint=extension/100&extension=102&timeout=20');
+    expect(pbx.originateOptions.last.ringTime, const Duration(seconds: 20));
+    for (final bad in [
+      {'timeout': 2},
+      {'timeout': 'soon'},
+      {'caller_id': '"Bob" <sip:bob@x>'},
+      {'caller_id': 7},
+    ]) {
+      final (s, _, _) = await send('POST', 'channels', json: {
+        'endpoint': 'extension/100',
+        'extension': '102',
+        ...bad,
+      });
+      expect(s, 400, reason: '$bad');
+    }
+  });
+
   test('a channel not listed yet: 202 with the Call-ID', () async {
     pbx.onOriginate = null;
     final (status, body, _) = await send(

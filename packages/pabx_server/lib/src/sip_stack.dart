@@ -252,11 +252,15 @@ final class PabxSipStack {
   /// Click-to-dial from [number] to [dial] ([CallRouter.originate]),
   /// wherever calls run; returns the call's A-leg Call-ID. Throws
   /// [OriginateRefused].
-  Future<String> originate(ExtensionNumber number, String dial) {
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) {
     final w = _workers;
     return w == null
-        ? calls.originate(number, dial)
-        : w.originate(number, dial);
+        ? calls.originate(number, dial, options: options)
+        : w.originate(number, dial, options: options);
   }
 
   /// The codecs a side of [callId] may use (`ExtensionActivity.codecsFor`

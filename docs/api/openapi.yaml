@@ -316,6 +316,14 @@ paths:
           in: query
           description: What to dial when it answers.
           schema: {type: string}
+        - name: timeout
+          in: query
+          description: How long the extension rings, in seconds (5-300).
+          schema: {type: integer}
+        - name: caller_id
+          in: query
+          description: Who the extension's phones show as calling.
+          schema: {type: string}
       requestBody:
         content:
           application/json:
@@ -629,6 +637,16 @@ components:
         extension:
           type: string
           description: What to dial when it answers (digits, `*`, `#`, `+`).
+        timeout:
+          type: integer
+          minimum: 5
+          maximum: 300
+          description: How long the extension rings, in seconds; the PBX's ring timeout when left out.
+        caller_id:
+          type: string
+          description: |
+            Who the extension's phones show as calling: `"Name" <number>`,
+            `Name <number>` or `number`; the number to dial when left out.
     Problem:
       type: object
       required: [type, title, status]

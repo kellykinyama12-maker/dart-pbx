@@ -222,7 +222,7 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   both extensions busy with their devices, the trunk's three Teams hosts
   up, and `100 -> 101 talking`.
 
-### A2. Control of normal calls (M) 🔶
+### A2. Control of normal calls (M) ✅
 
 - `POST /channels` originate click-to-dial (ring an extension, then
   dial the number when it answers), `DELETE /channels/{id}` hang up,
@@ -309,9 +309,11 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
     PBX (U-045; hundreds of crashes a day on the server since 7 Dec,
     hidden by systemd restarts), and INVITEs retransmitted while their
     2xx was in flight were taken for new calls (U-046, RFC 6026).
-  - **A2e. Originate options.** `timeout` (ring time of the first
+  - **A2e. Originate options** ✅. `timeout` (ring time of the first
     party) and `caller_id` shown to the first party; `variables` are
-    left for A3.
+    left for A3. Done: `OriginateOptions` through the router, engine,
+    call workers and the ARI (body or query); interop: alice's phone
+    shows the caller ID and stops ringing after the timeout.
 
 ### A3. Stasis: calls in apps, signalling and bridges (L) ⬜
 

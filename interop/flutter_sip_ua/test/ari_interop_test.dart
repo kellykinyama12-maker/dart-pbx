@@ -377,4 +377,32 @@ dialplan:
       alice.ua.unwatch('night');
     },
   );
+
+  test('click-to-dial options: caller ID shown, ring time bounded', () async {
+    final alice = await registered('alice');
+    await online(1);
+    final started = DateTime.now();
+    final callId = await ari.originate(
+      from: '100',
+      dial: '101',
+      timeout: const Duration(seconds: 5),
+      callerId: '"Sales" <5000>',
+    );
+    final atAlice = await alice.incoming();
+    expect(atAlice.remoteParty, contains('5000'));
+    // Nobody answers: alice stops ringing after 5 s.
+    await alice.expectState(
+      atAlice,
+      CallState.ended,
+      timeout: const Duration(seconds: 10),
+    );
+    expect(
+      DateTime.now().difference(started),
+      greaterThan(const Duration(seconds: 4)),
+    );
+    await until(
+      () => ari.channels(callId: callId),
+      (List<AriChannel> c) => c.isEmpty,
+    );
+  });
 }

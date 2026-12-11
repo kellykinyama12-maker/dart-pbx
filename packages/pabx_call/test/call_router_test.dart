@@ -925,6 +925,25 @@ void main() {
       expect(router.activity.isInCall(ExtensionNumber('100')), isTrue);
     });
 
+    test('options: ring time and who alice sees', () async {
+      await router.originate(
+        ExtensionNumber('100'),
+        '102',
+        start: (f, t) {
+          first = f;
+          return 'orig-2';
+        },
+        options: const OriginateOptions(
+          ringTime: Duration(seconds: 12),
+          callerName: 'Sales',
+          callerNumber: '5000',
+        ),
+      );
+      final toAlice = first as B2buaRoute;
+      expect(toAlice.ringTimeout, const Duration(seconds: 12));
+      expect(toAlice.from.toString(), '"Sales" <sip:5000@$_domain>');
+    });
+
     test('dials out through trunks as alice', () async {
       await originate('100', '0977123456');
       final out = (await then(first as B2buaRoute))! as B2buaRoute;

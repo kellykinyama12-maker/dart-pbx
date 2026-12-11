@@ -277,10 +277,16 @@ final class AriServer {
       return _problem(req, HttpStatus.badRequest,
           detail: 'extension must be 1-32 digits, *, # or +');
     }
+    final OriginateOptions options;
+    try {
+      options = _originateOptions(params);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
     final res = resources!;
     final String callId;
     try {
-      callId = await res.pbx.originate(number, dial);
+      callId = await res.pbx.originate(number, dial, options: options);
     } on CallControlRefused catch (e) {
       _audit(
           req,
@@ -301,6 +307,48 @@ final class AriServer {
   }
 
   static final _dialable = RegExp(r'^[0-9*#+]{1,32}$');
+
+  /// `timeout` (seconds, as a number or, in the query, a string) and
+  /// `caller_id` (`"Name" <number>`, `Name <number>` or `number`).
+  static OriginateOptions _originateOptions(Map<String, Object?> params) {
+    final rawTimeout = params['timeout'];
+    final seconds = switch (rawTimeout) {
+      null => null,
+      final int s => s,
+      final String s => int.tryParse(s) ?? -1,
+      _ => -1,
+    };
+    if (seconds != null && (seconds < 5 || seconds > 300)) {
+      throw const FormatException('timeout is 5..300 seconds');
+    }
+    String? name;
+    String? number;
+    switch (params['caller_id']) {
+      case null:
+        break;
+      case final String id:
+        final m = _callerId.firstMatch(id.trim());
+        if (m == null) {
+          throw const FormatException(
+              'caller_id is "Name" <number>, Name <number> or a number');
+        }
+        number = m[3] ?? m[4];
+        final n = (m[1] ?? m[2])?.trim();
+        name = n == null || n.isEmpty ? null : n;
+      default:
+        throw const FormatException('caller_id must be a string');
+    }
+    return OriginateOptions(
+      ringTime: seconds == null ? null : Duration(seconds: seconds),
+      callerName: name,
+      callerNumber: number,
+    );
+  }
+
+  static final _callerId = RegExp(
+    r'^(?:(?:"([^"\\\x00-\x1f]{0,64})"|([^"<>\x00-\x1f]{0,64}))\s*'
+    r'<([0-9*#+]{1,32})>|([0-9*#+]{1,32}))$',
+  );
 
   /// A refusal by the PBX (SIP [CallControlRefused.status]) as a
   /// problem: 404 stays 404, 403 is a bad request, the rest conflicts.

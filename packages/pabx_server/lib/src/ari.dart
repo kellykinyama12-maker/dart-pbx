@@ -147,8 +147,12 @@ final class StackAriPbx implements AriPbx {
   CustomLamps get lamps => stack.lamps;
 
   @override
-  Future<String> originate(ExtensionNumber extension, String dial) =>
-      stack.originate(extension, dial);
+  Future<String> originate(
+    ExtensionNumber extension,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) =>
+      stack.originate(extension, dial, options: options);
 
   @override
   Future<void> hangup(String callId) => stack.hangup(callId);

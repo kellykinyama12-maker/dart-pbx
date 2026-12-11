@@ -324,11 +324,17 @@ final class CallWorkerPool {
   /// [number]'s latest call (else the next in turn); returns the call's
   /// A-leg Call-ID. Throws [OriginateRefused], or [StateError] when no
   /// worker is alive or it failed.
-  Future<String> originate(ExtensionNumber number, String dial) async {
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) async {
     final k = activity.workerOf(number) ?? _nextOriginate++;
     try {
-      return await _ask(k, (reply) => ('originate', number, dial, reply))
-          as String;
+      return await _ask(
+        k,
+        (reply) => ('originate', number, dial, options, reply),
+      ) as String;
     } on CallControlRefused catch (e) {
       throw OriginateRefused(e.status, e.reason);
     }
@@ -685,9 +691,13 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
           'originate',
           final ExtensionNumber number,
           final String dial,
+          final OriginateOptions options,
           final SendPort reply,
         ):
-        _answer(reply, () => engine.originate(number, dial));
+        _answer(
+          reply,
+          () => engine.originate(number, dial, options: options),
+        );
       case (
           'redirect',
           final String callId,

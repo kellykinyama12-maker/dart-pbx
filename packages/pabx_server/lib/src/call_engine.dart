@@ -239,10 +239,15 @@ final class PabxCallEngine {
 
   /// Click-to-dial from [number] to [dial] ([CallRouter.originate]);
   /// returns the call's A-leg Call-ID. Throws [OriginateRefused].
-  Future<String> originate(ExtensionNumber number, String dial) =>
+  Future<String> originate(
+    ExtensionNumber number,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) =>
       router.originate(
         number,
         dial,
+        options: options,
         start: (first, then) =>
             b2bua.originate(first: first, then: then).aCallId,
       );

@@ -6,8 +6,8 @@ specification; CI checks the server against it.
 
 Status: stages **A0** (health, system information, metrics, the event
 stream), **A1** (read-only endpoints, device states, channels,
-bridges, recent CDRs) and most of **A2** (click-to-dial, hang-up,
-redirect, park, DND and forwarding, custom lamps). More call control, apps and media follow in A2–A7.
+bridges, recent CDRs) and **A2** (click-to-dial, hang-up, redirect,
+park, DND and forwarding, custom lamps). More call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -82,6 +82,9 @@ curl -s -H "$H" -H 'Content-Type: application/json' -X POST $B/channels \
     -d '{"endpoint": "extension/100", "extension": "0977123456"}'
 curl -s -H "$H" -X DELETE $B/channels/ch12a   # hang up (or cancel) that call
 ARI_KEY=$key dart run pabx_ari_client:ari_dial --url $B --from 100 --to 101
+# Ring 100 for at most 15 s, showing "Sales" <5000>:
+curl -s -H "$H" -H 'Content-Type: application/json' -X POST $B/channels \
+    -d '{"endpoint": "extension/100", "extension": "101", "timeout": 15, "caller_id": "\"Sales\" <5000>"}'
 ```
 
 ```dart

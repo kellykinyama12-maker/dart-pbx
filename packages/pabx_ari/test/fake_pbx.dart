@@ -97,12 +97,17 @@ final class FakePbx implements AriPbx {
   /// Originations ([originate]); each is `orig-<n>`, and [onOriginate]
   /// sees it (to feed the call's events).
   final originated = <(ExtensionNumber, String)>[];
+  final originateOptions = <OriginateOptions>[];
   void Function(String callId)? onOriginate;
   final hungUp = <String>[];
 
   /// bob (101) has no device; 999 doesn't exist; 555 isn't in the plan.
   @override
-  Future<String> originate(ExtensionNumber extension, String dial) async {
+  Future<String> originate(
+    ExtensionNumber extension,
+    String dial, {
+    OriginateOptions options = const OriginateOptions(),
+  }) async {
     switch ((extension.value, dial)) {
       case ('999', _):
         throw const OriginateRefused(404, 'No Such Extension');
@@ -112,6 +117,7 @@ final class FakePbx implements AriPbx {
         throw const OriginateRefused(404, 'Not Found');
     }
     originated.add((extension, dial));
+    originateOptions.add(options);
     final id = 'orig-${originated.length}';
     onOriginate?.call(id);
     return id;

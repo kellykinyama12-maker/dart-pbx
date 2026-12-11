@@ -121,12 +121,23 @@ final class AriClient {
   /// answers, dials [dial] as that extension. Returns the call's A-leg
   /// Call-ID (`channels(callId:)` lists its channels). Needs role
   /// `calls`.
-  Future<String> originate({required String from, required String dial}) async {
+  ///
+  /// [timeout] bounds how long [from] rings (5 s to 5 min); [callerId]
+  /// (`"Name" <number>`, `Name <number>` or a number) is who its phones
+  /// show as calling.
+  Future<String> originate({
+    required String from,
+    required String dial,
+    Duration? timeout,
+    String? callerId,
+  }) async {
     final body = await _send('POST', [
       'channels'
     ], {
       'endpoint': 'extension/$from',
       'extension': dial,
+      if (timeout != null) 'timeout': timeout.inSeconds,
+      if (callerId != null) 'caller_id': callerId,
     });
     return (jsonDecode(body) as Map<String, Object?>)['call_id']! as String;
   }

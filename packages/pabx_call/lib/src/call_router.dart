@@ -530,7 +530,8 @@ final class CallRouter {
   ///
   /// Throws [OriginateRefused] when the extension doesn't exist, is
   /// disabled or has no registered device, or the dial plan refuses
-  /// [dial] (pickup and park codes are refused too).
+  /// [dial] (pickup and park codes are refused too). [options] set how
+  /// long the extension rings and who it sees.
   Future<String> originate(
     ExtensionNumber number,
     String dial, {
@@ -538,6 +539,7 @@ final class CallRouter {
       B2buaRouteResult first,
       Future<B2buaRouteResult?> Function(B2buaRoute? answered) then,
     ) start,
+    OriginateOptions options = const OriginateOptions(),
   }) async {
     final extension = await store.extensions.byNumber(number);
     if (extension == null || !extension.enabled) {
@@ -556,13 +558,29 @@ final class CallRouter {
       default:
         break;
     }
-    final first = _ring(
-      await _devices(
-        extension,
-        _nameAddr(null, 'sip:$dialString@${config.domain}'),
-        {},
+    final ringTime = options.ringTime;
+    final devices = await _devices(
+      extension,
+      _nameAddr(
+        options.callerName,
+        'sip:${options.callerNumber ?? dialString}@${config.domain}',
       ),
+      {},
     );
+    final first = ringTime == null
+        ? _ring(devices)
+        : switch (devices) {
+            [] => null,
+            [final one] => B2buaRoute(
+                destination: one.destination,
+                requestUri: one.requestUri,
+                to: one.to,
+                from: one.from,
+                ringTimeout: ringTime,
+                headers: one.headers,
+              ),
+            _ => B2buaFork(targets: devices, ringTimeout: ringTime),
+          };
     if (first == null) {
       throw const OriginateRefused(480, 'Temporarily Unavailable');
     }
@@ -1197,6 +1215,19 @@ final class _SrtpOffer {
         SrtpPolicy.optional => true,
         SrtpPolicy.required => hasCrypto,
       };
+}
+
+/// How [CallRouter.originate] rings the extension.
+final class OriginateOptions {
+  const OriginateOptions({this.ringTime, this.callerName, this.callerNumber});
+
+  /// How long the extension rings (else the PBX's ring timeout).
+  final Duration? ringTime;
+
+  /// Who the extension's phones show as calling (else the number to be
+  /// dialled, without a name).
+  final String? callerName;
+  final String? callerNumber;
 }
 
 /// The PBX won't do what call control (the ARI) asked: [status] and
