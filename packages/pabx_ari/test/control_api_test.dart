@@ -291,4 +291,91 @@ void main() {
       );
     });
   });
+
+  group('redirect and park', () {
+    /// alice (100) talks to 0977123456 via the carrier: ch1a, ch1b.
+    void answered() => answeredTrunkCall('c1').forEach(calls.onEvent);
+
+    test('redirect keeps the channel\'s party, as documented', () async {
+      answered();
+      final (s, body, _) = await send('POST', 'channels/ch1b/redirect',
+          json: {'extension': '102'});
+      expect(s, 202);
+      expect(
+        api.validate(
+            body,
+            api.responseSchema('/channels/{channelId}/redirect', 'post', '202'),
+            'r'),
+        isEmpty,
+      );
+      // ch1b is the callee (the carrier side): it stays.
+      expect(pbx.redirected.single, ('c1', false, '102'));
+      expect(log.last, contains('redirect ch1b (c1) to 102'));
+      expect(
+        (await send('POST', 'channels/ch1a/redirect',
+                json: {'endpoint': 'extension/101'}))
+            .$1,
+        202,
+      );
+      expect(pbx.redirected.last, ('c1', true, '101'));
+    });
+
+    test('park, as documented', () async {
+      answered();
+      final (s, body, _) =
+          await send('POST', 'channels/ch1a/park', json: {'slot': '702'});
+      expect(s, 200);
+      expect(body, {'call_id': 'c1', 'slot': '702'});
+      expect(
+        api.validate(
+            body,
+            api.responseSchema('/channels/{channelId}/park', 'post', '200'),
+            'r'),
+        isEmpty,
+      );
+      expect(pbx.parked.single, ('c1', true, '702'));
+      expect((await send('POST', 'channels/ch1b/park')).$2,
+          {'call_id': 'c1', 'slot': '701'});
+    });
+
+    test('refusals', () async {
+      expect(
+          (await send('POST', 'channels/ch9a/redirect',
+                  json: {'extension': '102'}))
+              .$1,
+          404);
+      // A call still ringing is not answered.
+      calls.onEvent(CallStarted(at,
+          callId: 'r',
+          from: 'sip:100@pbx.test',
+          to: '101',
+          callerExtension: n('100')));
+      expect((await send('POST', 'channels/ch1a/park')).$1, 409);
+      answered();
+      for (final (path, json, status) in [
+        ('channels/ch2b/redirect', <String, Object?>{}, 400),
+        ('channels/ch2b/redirect', {'extension': 'sip:x@y'}, 400),
+        ('channels/ch2b/redirect', {'endpoint': 'trunk/carrier'}, 400),
+        ('channels/ch2b/redirect', {'extension': '555'}, 404),
+        ('channels/ch2b/park', {'slot': 7}, 400),
+        ('channels/ch2b/park', {'slot': '709'}, 404),
+      ]) {
+        final (s, body, _) = await send('POST', path, json: json);
+        expect(s, status, reason: '$path $json');
+        expect((body! as Map)['status'], status);
+      }
+      expect((await send('POST', 'channels/ch2b/park', key: _read)).$1, 403);
+    });
+
+    test('the typed client', () async {
+      answered();
+      final client = AriClient(
+        Uri.parse('http://127.0.0.1:${server.port}/ari'),
+        apiKey: _calls,
+      );
+      addTearDown(client.close);
+      expect(await client.redirect('ch1a', dial: '102'), 'c1');
+      expect(await client.park('ch1a'), '701');
+    });
+  });
 }

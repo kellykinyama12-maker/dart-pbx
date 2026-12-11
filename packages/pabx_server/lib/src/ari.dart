@@ -151,6 +151,19 @@ final class StackAriPbx implements AriPbx {
   Future<void> hangup(String callId) => stack.hangup(callId);
 
   @override
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) =>
+      stack.redirect(callId, callerStays: callerStays, dial: dial);
+
+  @override
+  Future<String> park(String callId,
+          {required bool parkCaller, String? slot}) =>
+      stack.park(callId, parkCaller: parkCaller, slot: slot);
+
+  @override
   Future<Extension?> setExtensionFeatures(
     ExtensionNumber number, {
     bool? dnd,

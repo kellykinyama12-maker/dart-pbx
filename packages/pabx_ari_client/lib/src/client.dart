@@ -136,6 +136,29 @@ final class AriClient {
   Future<void> hangup(String channelId) =>
       _send('DELETE', ['channels', channelId]);
 
+  /// Connects the party of channel [channelId] to [dial] instead of its
+  /// peer (a blind transfer by the PBX); returns the call's Call-ID.
+  /// `CallTransferred` follows when the new party answers. Role `calls`.
+  Future<String> redirect(String channelId, {required String dial}) async {
+    final body = await _send(
+      'POST',
+      ['channels', channelId, 'redirect'],
+      {'extension': dial},
+    );
+    return (jsonDecode(body) as Map<String, Object?>)['call_id']! as String;
+  }
+
+  /// Parks the party of channel [channelId] in [slot] (else the first
+  /// free one) and releases its peer; returns the slot. Role `calls`.
+  Future<String> park(String channelId, {String? slot}) async {
+    final body = await _send(
+      'POST',
+      ['channels', channelId, 'park'],
+      {if (slot != null) 'slot': slot},
+    );
+    return (jsonDecode(body) as Map<String, Object?>)['slot']! as String;
+  }
+
   /// Changes extension [number]'s DND, call waiting or forwarding
   /// (role `calls`). In [forward] (`always`, `busy`, `no_answer`,
   /// `no_answer_after_seconds`, `unreachable`) a `null` value clears

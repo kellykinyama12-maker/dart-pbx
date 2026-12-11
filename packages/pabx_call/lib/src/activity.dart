@@ -327,6 +327,13 @@ final class ExtensionActivity implements ActivityView {
     _touch(callId);
   }
 
+  /// A park the router accepted ([parking]) didn't happen: frees its
+  /// slot.
+  void notParking(String callId) {
+    final call = _calls[callId];
+    if (call != null) _unpark(call);
+  }
+
   /// The B2BUA parked [callId]: the parker's side is empty until someone
   /// retrieves it. Returns the slot and who parked it.
   ({String slot, ExtensionNumber? parker})? parked(String callId) {

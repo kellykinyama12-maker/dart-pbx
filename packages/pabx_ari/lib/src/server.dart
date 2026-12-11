@@ -185,6 +185,18 @@ final class AriServer {
             AriRoles.calls,
           ),
         },
+      ['channels', final id, 'redirect'] when res != null => {
+          'POST': (
+            (HttpRequest r, AriKey? k) => _redirect(r, k, id),
+            AriRoles.calls,
+          ),
+        },
+      ['channels', final id, 'park'] when res != null => {
+          'POST': (
+            (HttpRequest r, AriKey? k) => _park(r, k, id),
+            AriRoles.calls,
+          ),
+        },
       ['endpoints', 'extension', final id] when res != null => {
           'PATCH': (
             (HttpRequest r, AriKey? k) => _setFeatures(r, k, id),
@@ -259,21 +271,13 @@ final class AriServer {
     final String callId;
     try {
       callId = await res.pbx.originate(number, dial);
-    } on OriginateRefused catch (e) {
+    } on CallControlRefused catch (e) {
       _audit(
           req,
           key,
           'originate $endpoint to $dial refused: '
           '${e.status} ${e.reason}');
-      return _problem(
-        req,
-        switch (e.status) {
-          404 => HttpStatus.notFound,
-          403 => HttpStatus.badRequest,
-          _ => HttpStatus.conflict,
-        },
-        detail: '${e.status} ${e.reason}',
-      );
+      return _refused(req, e);
     }
     _audit(req, key, 'originate $endpoint to $dial: $callId');
     // The call's events reach [AriCalls] separately (from a call worker,
@@ -287,6 +291,111 @@ final class AriServer {
   }
 
   static final _dialable = RegExp(r'^[0-9*#+]{1,32}$');
+
+  /// A refusal by the PBX (SIP [CallControlRefused.status]) as a
+  /// problem: 404 stays 404, 403 is a bad request, the rest conflicts.
+  static Future<void> _refused(HttpRequest req, CallControlRefused e) =>
+      _problem(
+        req,
+        switch (e.status) {
+          404 => HttpStatus.notFound,
+          403 => HttpStatus.badRequest,
+          _ => HttpStatus.conflict,
+        },
+        detail: '${e.status} ${e.reason}',
+      );
+
+  /// The channel [id] of an answered two-party call, or a problem sent.
+  Future<Map<String, Object?>?> _bridgedChannel(
+    HttpRequest req,
+    String id,
+  ) async {
+    final calls = resources!.calls;
+    final ch = calls.channel(id);
+    if (ch == null) {
+      await _problem(req, HttpStatus.notFound, detail: 'no such channel');
+      return null;
+    }
+    final bridge = calls.bridge('${ch['bridge_id']}');
+    if (ch['state'] != 'Up' || bridge?['bridge_type'] != 'mixing') {
+      await _problem(req, HttpStatus.conflict,
+          detail: 'the channel is not in an answered two-party call');
+      return null;
+    }
+    return ch;
+  }
+
+  /// `POST /channels/{id}/redirect`: a blind transfer by the PBX.
+  Future<void> _redirect(HttpRequest req, AriKey? key, String id) async {
+    final Map<String, Object?> params;
+    try {
+      params = await _params(req);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
+    final endpoint = params['endpoint'];
+    final dial = switch ((params['extension'], endpoint)) {
+      (final String d, null) => d,
+      (null, final String e) when e.startsWith('extension/') =>
+        e.substring('extension/'.length),
+      _ => null,
+    };
+    if (dial == null || !_dialable.hasMatch(dial)) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'give extension (1-32 digits, *, # or +) or '
+              'endpoint extension/<number>');
+    }
+    final ch = await _bridgedChannel(req, id);
+    if (ch == null) return;
+    final callId = ch['call_id']! as String;
+    try {
+      await resources!.pbx.redirect(
+        callId,
+        callerStays: ch['role'] == 'caller',
+        dial: dial,
+      );
+    } on CallControlRefused catch (e) {
+      _audit(
+          req,
+          key,
+          'redirect $id to $dial refused: '
+          '${e.status} ${e.reason}');
+      return _refused(req, e);
+    }
+    _audit(req, key, 'redirect $id ($callId) to $dial');
+    return _json(req, {'call_id': callId}, status: HttpStatus.accepted);
+  }
+
+  /// `POST /channels/{id}/park`.
+  Future<void> _park(HttpRequest req, AriKey? key, String id) async {
+    final Map<String, Object?> params;
+    try {
+      params = await _params(req);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
+    final slot = params['slot'];
+    if (slot != null && slot is! String) {
+      return _problem(req, HttpStatus.badRequest,
+          detail: 'slot must be a string');
+    }
+    final ch = await _bridgedChannel(req, id);
+    if (ch == null) return;
+    final callId = ch['call_id']! as String;
+    final String parkedIn;
+    try {
+      parkedIn = await resources!.pbx.park(
+        callId,
+        parkCaller: ch['role'] == 'caller',
+        slot: slot as String?,
+      );
+    } on CallControlRefused catch (e) {
+      _audit(req, key, 'park $id refused: ${e.status} ${e.reason}');
+      return _refused(req, e);
+    }
+    _audit(req, key, 'park $id ($callId) in $parkedIn');
+    return _json(req, {'call_id': callId, 'slot': parkedIn});
+  }
 
   /// `DELETE /channels/{id}`: ends the channel's call.
   Future<void> _hangup(HttpRequest req, AriKey? key, String id) async {

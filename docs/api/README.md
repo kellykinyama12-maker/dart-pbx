@@ -6,8 +6,8 @@ specification; CI checks the server against it.
 
 Status: stages **A0** (health, system information, metrics, the event
 stream), **A1** (read-only endpoints, device states, channels,
-bridges, recent CDRs) and the first parts of **A2** (click-to-dial,
-hang-up, DND and forwarding). More call control, apps and media follow in A2–A7.
+bridges, recent CDRs) and most of **A2** (click-to-dial, hang-up,
+redirect, park, DND and forwarding). More call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -97,6 +97,19 @@ requires of every phone; flutter_sip_ua does it). Errors: `404` no such extensio
 number, `409` the extension has no registered phone, `400` bad
 parameters. Deleting either channel of a call ends the whole call (the
 PBX is a B2BUA).
+
+Move and park calls (role `calls`), by the channel of the party that
+stays or waits:
+
+```bash
+# The party of ch12a stays and gets 102; its peer is released when 102
+# answers (else nothing changes). Dialled as the replaced party.
+curl -s -H "$H" -H 'Content-Type: application/json' -X POST \
+    $B/channels/ch12a/redirect -d '{"extension": "102"}'
+# The party of ch12b waits in a park slot (the first free one, or
+# {"slot": "702"}); its peer is released and rung back after the timeout.
+curl -s -H "$H" -X POST $B/channels/ch12b/park      # {"call_id": ..., "slot": "701"}
+```
 
 Set an extension's DND, call waiting and forwarding (role `calls`):
 

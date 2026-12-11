@@ -47,10 +47,11 @@ final class AriCalls {
         c
           ..parkSlot = e.slot
           ..parkedAt = e.at;
+        // The waiting party keeps its channel; the parker left.
         if (e.callerParked) {
-          c.caller = null;
-        } else {
           c.callee = null;
+        } else {
+          c.caller = null;
         }
       case CallTransferred():
         final c = _byCallId[e.callId];

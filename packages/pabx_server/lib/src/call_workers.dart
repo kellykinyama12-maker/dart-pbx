@@ -316,13 +316,9 @@ final class CallWorkerPool {
   }
 
   /// Hangs up the call with A-leg [callId] on the worker that has it.
-  void hangup(String callId) {
-    final k = activity.workerOfCall(callId) ??
-        _pins[callId]?.worker ??
-        _callIdWorker(callId) ??
-        _fnv1a(callId);
-    _live(k % _workers.length)?.port?.send(('hangup', callId));
-  }
+  void hangup(String callId) => _live(_workerOfCall(callId) % _workers.length)
+      ?.port
+      ?.send(('hangup', callId));
 
   /// Click-to-dial from [number] to [dial] on the worker with
   /// [number]'s latest call (else the next in turn); returns the call's
@@ -330,23 +326,62 @@ final class CallWorkerPool {
   /// worker is alive or it failed.
   Future<String> originate(ExtensionNumber number, String dial) async {
     final k = activity.workerOf(number) ?? _nextOriginate++;
+    try {
+      return await _ask(k, (reply) => ('originate', number, dial, reply))
+          as String;
+    } on CallControlRefused catch (e) {
+      throw OriginateRefused(e.status, e.reason);
+    }
+  }
+
+  int _nextOriginate = 0;
+
+  /// [PabxCallEngine.redirect] on the worker with call [callId].
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) =>
+      _ask(
+        _workerOfCall(callId),
+        (reply) => ('redirect', callId, callerStays, dial, reply),
+      );
+
+  /// [PabxCallEngine.park] on the worker with call [callId].
+  Future<String> park(
+    String callId, {
+    required bool parkCaller,
+    String? slot,
+  }) async =>
+      await _ask(
+        _workerOfCall(callId),
+        (reply) => ('park', callId, parkCaller, slot, reply),
+      ) as String;
+
+  /// Sends worker [k] (or the next live one) the message [build] makes
+  /// with a reply port; its answer, or a [CallControlRefused] it threw.
+  Future<Object?> _ask(int k, Object Function(SendPort reply) build) async {
     final port = _live(k % _workers.length)?.port;
     if (port == null) throw StateError('no call worker is alive');
     final reply = ReceivePort();
     try {
-      port.send(('originate', number, dial, reply.sendPort));
+      port.send(build(reply.sendPort));
       return switch (await reply.first.timeout(const Duration(seconds: 10))) {
-        final String callId => callId,
         (final int status, final String reason) =>
-          throw OriginateRefused(status, reason),
-        final other => throw StateError('originate: $other'),
+          throw CallControlRefused(status, reason),
+        ('error', final String message) => throw StateError(message),
+        final value => value,
       };
     } finally {
       reply.close();
     }
   }
 
-  int _nextOriginate = 0;
+  int _workerOfCall(String callId) =>
+      activity.workerOfCall(callId) ??
+      _pins[callId]?.worker ??
+      _callIdWorker(callId) ??
+      _fnv1a(callId);
 
   /// Extension [e] changed (its features): every worker takes the new
   /// one for its next calls.
@@ -652,15 +687,36 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
           final String dial,
           final SendPort reply,
         ):
-        unawaited(() async {
-          try {
-            reply.send(await engine.originate(number, dial));
-          } on OriginateRefused catch (e) {
-            reply.send((e.status, e.reason));
-          } catch (e) {
-            reply.send(('error', '$e'));
-          }
-        }());
+        _answer(reply, () => engine.originate(number, dial));
+      case (
+          'redirect',
+          final String callId,
+          final bool callerStays,
+          final String dial,
+          final SendPort reply,
+        ):
+        _answer(
+          reply,
+          () async {
+            await engine.redirect(
+              callId,
+              callerStays: callerStays,
+              dial: dial,
+            );
+            return true;
+          },
+        );
+      case (
+          'park',
+          final String callId,
+          final bool parkCaller,
+          final String? slot,
+          final SendPort reply,
+        ):
+        _answer(
+          reply,
+          () => engine.park(callId, parkCaller: parkCaller, slot: slot),
+        );
       case ('ext', final Extension e):
         await store.extensions.put(e);
       case ('busy', final ExtensionNumber number, final bool busy):
@@ -673,6 +729,20 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
         inbox.close();
     }
   }
+}
+
+/// Runs [work] and sends its result to [reply]: the value, `(status,
+/// reason)` for a [CallControlRefused], or `('error', message)`.
+void _answer(SendPort reply, Future<Object> Function() work) {
+  unawaited(() async {
+    try {
+      reply.send(await work());
+    } on CallControlRefused catch (e) {
+      reply.send((e.status, e.reason));
+    } catch (e) {
+      reply.send(('error', '$e'));
+    }
+  }());
 }
 
 const _tokenChars =

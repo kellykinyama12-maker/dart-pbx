@@ -204,6 +204,26 @@ final class PabxSipStack {
     }
   }
 
+  /// [PabxCallEngine.redirect], wherever call [callId] runs.
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) {
+    final w = _workers;
+    return w == null
+        ? calls.redirect(callId, callerStays: callerStays, dial: dial)
+        : w.redirect(callId, callerStays: callerStays, dial: dial);
+  }
+
+  /// [PabxCallEngine.park], wherever call [callId] runs.
+  Future<String> park(String callId, {required bool parkCaller, String? slot}) {
+    final w = _workers;
+    return w == null
+        ? calls.park(callId, parkCaller: parkCaller, slot: slot)
+        : w.park(callId, parkCaller: parkCaller, slot: slot);
+  }
+
   /// Sets extension [number]'s features (`null`: unchanged) in the store
   /// and on every call worker, for new calls; returns the extension as
   /// it is now, `null` when there is none.

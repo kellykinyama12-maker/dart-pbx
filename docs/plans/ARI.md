@@ -276,7 +276,7 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
     package: INUSE/BUSY as confirmed, RINGING as early);
     `DeviceStateChanged` events. Exit: a phone's BLF key follows an
     app-driven lamp ("night mode").
-  - **A2d. Redirect and park (dart_sip U-044).** `B2bua.redirect`
+  - **A2d. Redirect and park (dart_sip U-044)** ✅. `B2bua.redirect`
     (the same machinery as a blind transfer, with no REFER and no
     NOTIFYs: the channel's party is connected to a new route, its
     current peer released) and `B2bua.park` (the channel's party waits
@@ -285,6 +285,15 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
     party being replaced) and `POST /channels/{id}/park` (`slot`
     optional: the first free one). Exit: an operator console moves
     and parks calls between real phones.
+    Done: as planned; a redirect returns 202 once the new party rings
+    (`CallTransferred` when it answers), a park 200 with the slot. Fixed
+    on the way: A1's channels kept the parker's channel instead of the
+    waiting party's. Interop: alice talks to bob, the ARI redirects her
+    to carol (bob released), parks carol (alice released), alice dials
+    the slot and talks to carol; in every CI configuration.
+  - A2b verified on the reference server (`aaa4b13`): DND and
+    forward-on-busy set over the internet survived a restart
+    (`store.state`) and were cleared.
   - **A2e. Originate options.** `timeout` (ring time of the first
     party) and `caller_id` shown to the first party; `variables` are
     left for A3.

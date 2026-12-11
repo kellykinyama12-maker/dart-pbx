@@ -764,6 +764,70 @@ void main() {
       );
     });
 
+    test('redirect: dialled as the party replaced, seen as the one staying',
+        () async {
+      await aliceTalksToBob();
+      // alice stays; bob is replaced and dials 102 for her.
+      final route = (await router.redirectRoute(
+        'call-1',
+        callerStays: true,
+        dial: '102',
+      ))! as B2buaRoute;
+      expect(route.destination, carolDevice);
+      expect(route.from.toString(), '"Alice" <sip:100@$_domain>');
+      expect(
+        router.activity
+            .transferred('call-1', callerReplaced: false, target: route),
+        ExtensionNumber('102'),
+      );
+
+      expect(
+        ((await router.redirectRoute('call-1', callerStays: true, dial: '701'))!
+                as B2buaReject)
+            .statusCode,
+        403,
+        reason: 'park codes are not redirect targets',
+      );
+      expect(
+        await router.redirectRoute('nope', callerStays: true, dial: '102'),
+        isNull,
+      );
+    });
+
+    test('park slots for call control', () async {
+      await aliceTalksToBob();
+      expect(router.reserveParkSlot('call-1', parkCaller: true), '701');
+      expect(router.activity.parkedAt('701'), 'call-1');
+      router.activity.notParking('call-1');
+      expect(router.activity.parkedAt('701'), isNull);
+
+      expect(
+        router.reserveParkSlot('call-1', parkCaller: true, slot: '702'),
+        '702',
+      );
+      expect(router.activity.parked('call-1')!.parker, ExtensionNumber('101'),
+          reason: 'bob, the other party, rings back');
+      int refused(void Function() f) {
+        try {
+          f();
+          return 0;
+        } on CallControlRefused catch (e) {
+          return e.status;
+        }
+      }
+
+      expect(
+        refused(() => router.reserveParkSlot('x', parkCaller: true)),
+        481,
+      );
+      expect(
+        refused(() =>
+            router.reserveParkSlot('call-1', parkCaller: true, slot: '799')),
+        404,
+        reason: 'no such slot',
+      );
+    });
+
     test('only answered calls of extensions can transfer', () async {
       expect(await router.onRefer(refer('102')), isNull, reason: 'no call');
       await routeAs('101');

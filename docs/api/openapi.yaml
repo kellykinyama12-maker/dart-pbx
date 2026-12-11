@@ -15,8 +15,9 @@ info:
     Stage A0: health, system information, metrics and the event stream.
     Stage A1: read-only endpoints, device states, channels, bridges and
     recent call records.
-    Stage A2: call control: originate (click-to-dial) and hang up;
-    extension features (DND, call waiting, forwarding).
+    Stage A2: call control: originate (click-to-dial), hang up,
+    redirect and park; extension features (DND, call waiting,
+    forwarding).
     Writes need role `calls` and are logged with the key's name.
 servers:
   - url: https://{host}:8088/ari
@@ -339,6 +340,80 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}/redirect:
+    post:
+      summary: Connect the channel's party to someone else. Role `calls`.
+      description: |
+        A blind transfer made by the PBX: the channel's party stays and
+        `extension` (or the extension of `endpoint`) is dialled for it,
+        through the dial plan as the party it replaces (its peer; else as
+        the party staying when the peer is outside the PBX). When the new
+        party answers, the peer is released and `CallTransferred`
+        follows; if it doesn't answer, the call goes on as it was. Only
+        answered two-party calls; park codes can't be dialled (use
+        `park`).
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedirectRequest'}
+      responses:
+        '202':
+          description: The new party is being called.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id]
+                properties:
+                  call_id: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}/park:
+    post:
+      summary: Park the channel's party; its peer is released. Role `calls`.
+      description: |
+        The channel's party waits on hold in `slot` (else the first free
+        park slot) until someone dials the slot; `CallParked` follows.
+        Its peer counts as the parker: the call rings it back after the
+        park timeout. Only answered two-party calls.
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          description: Opaque channel ID.
+          schema: {type: string}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ParkRequest'}
+      responses:
+        '200':
+          description: Parked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, slot]
+                properties:
+                  call_id: {type: string}
+                  slot: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /bridges:
     get:
       summary: 'Bridges: answered calls (`mixing`) and parked calls (`holding`). Role `read`.'
@@ -477,6 +552,16 @@ components:
         dnd: {type: boolean}
         call_waiting: {type: boolean}
         forward: {$ref: '#/components/schemas/Forwarding'}
+    RedirectRequest:
+      type: object
+      description: One of `extension` and `endpoint`.
+      properties:
+        extension: {type: string, description: 'What to dial: digits, `*`, `#`, `+`.'}
+        endpoint: {type: string, description: '`extension/<number>`.'}
+    ParkRequest:
+      type: object
+      properties:
+        slot: {type: string, description: A configured park slot; the first free one when left out.}
     OriginateRequest:
       type: object
       required: [endpoint, extension]

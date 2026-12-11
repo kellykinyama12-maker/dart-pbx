@@ -54,6 +54,8 @@ extensions:
   - {number: '100', sipUser: alice, password: pw-alice, displayName: Alice}
   - {number: '101', sipUser: bob, password: pw-bob, displayName: Bob}
   - {number: '102', sipUser: carol, password: pw-carol}
+dialplan:
+  features: {parkSlots: '701-702'}
 ''',
     );
     ari = AriClient(Uri.parse('http://127.0.0.1:$ariPort/ari'), apiKey: _key);
@@ -302,4 +304,55 @@ extensions:
       ]);
     },
   );
+
+  test('redirect and park through the ARI, then retrieve', () async {
+    final alice = await registered('alice');
+    final bob = await registered('bob');
+    final carol = await registered('carol');
+    await online(3);
+
+    final out = await alice.call('101');
+    final atBob = await bob.incoming();
+    await bob.ua.answer(atBob.id);
+    await alice.expectState(out, CallState.active);
+    final talking = await until(
+      () => ari.channels(),
+      (List<AriChannel> c) => c.length == 2,
+    );
+    final callId = talking.first.callId;
+
+    // Redirect alice's channel: she stays and gets carol; bob is released.
+    expect(await ari.redirect(talking.first.id, dial: '102'), callId);
+    final atCarol = await carol.incoming();
+    expect(atCarol.remoteParty, contains('100'), reason: 'carol sees alice');
+    await carol.ua.answer(atCarol.id);
+    await bob.expectState(atBob, CallState.ended);
+    final moved = await until(
+      () => ari.channels(callId: callId),
+      (List<AriChannel> c) =>
+          c.length == 2 && c.last.endpoint == 'extension/102',
+    );
+    expect(alice.calls[out.id]!.state, CallState.active);
+
+    // Park carol: alice is released, carol waits in 701.
+    expect(await ari.park(moved.last.id), '701');
+    await alice.expectState(out, CallState.ended);
+    expect(carol.calls[atCarol.id]!.state, CallState.active);
+    await until(
+      () => ari.deviceState('park:701'),
+      (AriDeviceState d) => d.state == 'INUSE',
+    );
+    expect((await ari.bridges()).single.bridgeType, 'holding');
+
+    // alice dials the slot and talks to carol again.
+    final back = await alice.call('701');
+    await alice.expectState(back, CallState.active);
+    await until(
+      () => ari.deviceState('park:701'),
+      (AriDeviceState d) => d.state == 'NOT_INUSE',
+    );
+    alice.ua.hangup(back.id);
+    await carol.expectState(atCarol, CallState.ended);
+    await until(() => ari.channels(), (List<AriChannel> c) => c.isEmpty);
+  });
 }

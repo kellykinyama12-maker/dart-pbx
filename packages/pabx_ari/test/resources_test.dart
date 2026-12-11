@@ -53,10 +53,7 @@ void main() {
             callId: 'c1', from: 'sip:+260977000001@carrier', to: '+2602110100'))
         ..onEvent(CallAnswered(at, callId: 'c1', answeredBy: n('100')))
         ..onEvent(CallParked(at,
-            callId: 'c1',
-            slot: '701',
-            callerParked: false,
-            parkedBy: n('100')));
+            callId: 'c1', slot: '701', callerParked: true, parkedBy: n('100')));
       final waiting = calls.channels().single;
       expect(waiting['role'], 'caller');
       expect(waiting['caller'], {'number': '+260977000001'});

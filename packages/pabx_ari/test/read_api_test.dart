@@ -36,7 +36,7 @@ void main() {
           fromTrunk: TrunkId('carrier')))
       ..onEvent(CallAnswered(at, callId: 'c2', answeredBy: n('100')))
       ..onEvent(CallParked(at,
-          callId: 'c2', slot: '701', callerParked: false, parkedBy: n('100')));
+          callId: 'c2', slot: '701', callerParked: true, parkedBy: n('100')));
     pbx.view.parked['701'] = 'c2';
     cdrs
       ..add(cdr('old', caller: '100'))

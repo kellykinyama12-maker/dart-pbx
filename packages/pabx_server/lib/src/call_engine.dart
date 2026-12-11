@@ -247,6 +247,53 @@ final class PabxCallEngine {
             b2bua.originate(first: first, then: then).aCallId,
       );
 
+  /// Connects one party of answered call [callId] (the caller when
+  /// [callerStays]) to [dial] in place of its peer
+  /// ([CallRouter.redirectRoute], `B2bua.redirect`). Returns once the
+  /// new party rings; `CallTransferred` follows if it answers. Throws
+  /// [CallControlRefused].
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) async {
+    final route = await router.redirectRoute(
+      callId,
+      callerStays: callerStays,
+      dial: dial,
+    );
+    switch (route) {
+      case null:
+        throw const CallControlRefused(481, 'Call Not Answered');
+      case B2buaReject(:final statusCode, :final reasonPhrase):
+        throw CallControlRefused(statusCode, reasonPhrase);
+      default:
+        unawaited(
+          b2bua.redirect(callId, callerStays: callerStays, route: route),
+        );
+    }
+  }
+
+  /// Parks one party of answered call [callId] (the caller when
+  /// [parkCaller]) in [slot] or the first free slot, and releases its
+  /// peer; returns the slot. Throws [CallControlRefused].
+  Future<String> park(
+    String callId, {
+    required bool parkCaller,
+    String? slot,
+  }) async {
+    final chosen = router.reserveParkSlot(
+      callId,
+      parkCaller: parkCaller,
+      slot: slot,
+    );
+    if (!await b2bua.park(callId, parkCaller: parkCaller)) {
+      router.activity.notParking(callId);
+      throw const CallControlRefused(500, 'Park Failed');
+    }
+    return chosen;
+  }
+
   /// Ends the call with A-leg [callId]: hangs it up when answered or
   /// parked, cancels it while it rings. `false` when there is no such
   /// call.

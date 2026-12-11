@@ -317,9 +317,85 @@ final class CallRouter {
     if (transferor == null || !transferor.enabled) return null;
     final dial = request.referTo.uri.user;
     if (dial == null) return const B2buaReject(484, 'Address Incomplete');
-    final transferee = parties.transferee ??
-        NameAddr.parse('<sip:anonymous@${config.domain}>');
+    return _transferTarget(
+      request.aCallId,
+      transferor,
+      parties.transferee ?? NameAddr.parse('<sip:anonymous@${config.domain}>'),
+      dial,
+      fromCaller: request.fromCaller,
+      allowPark: true,
+    );
+  }
 
+  /// Where a redirect of answered call [callId] goes (`B2bua.redirect`):
+  /// [dial] through the dial plan as the party being replaced (the
+  /// callee when [callerStays]) when it is an extension, else as the
+  /// party staying; the new party sees the one staying. `null` when the
+  /// call isn't answered; a [B2buaReject] when no extension can dial or
+  /// the dial plan refuses (park and pickup codes too).
+  Future<B2buaRouteResult?> redirectRoute(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) async {
+    final replaced = activity.transferParties(callId, fromCaller: !callerStays);
+    if (replaced == null) return null;
+    final staying = activity.transferParties(callId, fromCaller: callerStays);
+    final number = replaced.transferor ?? staying?.transferor;
+    final dialler =
+        number == null ? null : await store.extensions.byNumber(number);
+    if (dialler == null || !dialler.enabled) {
+      return const B2buaReject(403, 'No Extension To Dial As');
+    }
+    return _transferTarget(
+      callId,
+      dialler,
+      replaced.transferee ?? NameAddr.parse('<sip:anonymous@${config.domain}>'),
+      dial,
+      fromCaller: !callerStays,
+      allowPark: false,
+    );
+  }
+
+  /// Reserves park slot [slot] (else the first free one) for parking one
+  /// party of answered call [callId] (the caller when [parkCaller]); the
+  /// other party counts as the parker (ring-back). Returns the slot.
+  /// Throws [CallControlRefused]; free the slot with
+  /// [ExtensionActivity.notParking] if the park then fails.
+  String reserveParkSlot(
+    String callId, {
+    required bool parkCaller,
+    String? slot,
+  }) {
+    if (activity.transferParties(callId, fromCaller: !parkCaller) == null) {
+      throw const CallControlRefused(481, 'Call Not Answered');
+    }
+    final slots = dialplan.config.features.parkSlots;
+    final chosen =
+        slot ?? slots.where((s) => activity.parkedAt(s) == null).firstOrNull;
+    if (chosen == null) {
+      throw const CallControlRefused(486, 'Every Park Slot Is Taken');
+    }
+    if (!slots.contains(chosen)) {
+      throw const CallControlRefused(404, 'No Such Park Slot');
+    }
+    if (activity.parkedAt(chosen) != null) {
+      throw const CallControlRefused(486, 'Park Slot Taken');
+    }
+    activity.parking(callId, slot: chosen, parkerIsCaller: !parkCaller);
+    return chosen;
+  }
+
+  /// [transferor] dials [dial] for a transfer of [callId] whose new
+  /// party sees [transferee]. A park slot parks ([allowPark]).
+  Future<B2buaRouteResult> _transferTarget(
+    String callId,
+    Extension transferor,
+    NameAddr transferee,
+    String dial, {
+    required bool fromCaller,
+    required bool allowPark,
+  }) async {
     final origin = FromExtension(transferor);
     final decision = await dialplan.route(origin, dial);
     final targets = <B2buaRoute, ExtensionNumber>{};
@@ -332,6 +408,7 @@ final class CallRouter {
       ToTrunk() => await _toTrunk(decision, origin),
       ToRingGroup(:final group) =>
         await _toRingGroup(group, origin, transferee, null, targets),
+      ToParkSlot() when !allowPark => const B2buaReject(403, 'Not Dialable'),
       ToParkSlot(:final slot) => activity.parkedAt(slot) != null
           ? const B2buaReject(486, 'Busy Here')
           : const B2buaPark(),
@@ -339,15 +416,15 @@ final class CallRouter {
     };
     if (result is B2buaPark) {
       activity.parking(
-        request.aCallId,
+        callId,
         slot: (decision as ToParkSlot).slot,
-        parkerIsCaller: request.fromCaller,
+        parkerIsCaller: fromCaller,
       );
       return result;
     }
     if (result is! B2buaReject) {
       activity.referred(
-        request.aCallId,
+        callId,
         targets,
         codecs: switch (decision) {
           ToExtension(:final extension) => extension.codecs,
@@ -1122,14 +1199,19 @@ final class _SrtpOffer {
       };
 }
 
-/// [CallRouter.originate] could not place the call: [status] and
+/// The PBX won't do what call control (the ARI) asked: [status] and
 /// [reason] as SIP would report them.
-final class OriginateRefused implements Exception {
-  const OriginateRefused(this.status, this.reason);
+base class CallControlRefused implements Exception {
+  const CallControlRefused(this.status, this.reason);
 
   final int status;
   final String reason;
 
   @override
-  String toString() => 'OriginateRefused: $status $reason';
+  String toString() => '$runtimeType: $status $reason';
+}
+
+/// [CallRouter.originate] could not place the call.
+final class OriginateRefused extends CallControlRefused {
+  const OriginateRefused(super.status, super.reason);
 }

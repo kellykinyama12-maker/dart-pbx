@@ -116,6 +116,33 @@ final class FakePbx implements AriPbx {
 
   @override
   Future<void> hangup(String callId) async => hungUp.add(callId);
+
+  /// Redirects and parks asked for; 555 isn't in the plan, slot 709
+  /// doesn't exist.
+  final redirected = <(String, bool, String)>[];
+  final parked = <(String, bool, String)>[];
+
+  @override
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  }) async {
+    if (dial == '555') throw const CallControlRefused(404, 'Not Found');
+    redirected.add((callId, callerStays, dial));
+  }
+
+  @override
+  Future<String> park(
+    String callId, {
+    required bool parkCaller,
+    String? slot,
+  }) async {
+    if (slot == '709') throw const CallControlRefused(404, 'No Such Slot');
+    final s = slot ?? '701';
+    parked.add((callId, parkCaller, s));
+    return s;
+  }
 }
 
 /// An [ActivityView] the test sets directly.

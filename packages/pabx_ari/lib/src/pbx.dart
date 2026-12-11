@@ -55,6 +55,20 @@ abstract interface class AriPbx {
   /// Ends call [callId] (hangs up, or cancels while it rings).
   Future<void> hangup(String callId);
 
+  /// Connects one party of answered call [callId] (the caller when
+  /// [callerStays]) to [dial] in place of its peer; returns once it
+  /// rings. Throws `CallControlRefused`.
+  Future<void> redirect(
+    String callId, {
+    required bool callerStays,
+    required String dial,
+  });
+
+  /// Parks one party of answered call [callId] (the caller when
+  /// [parkCaller]) in [slot] or the first free one; returns the slot.
+  /// Throws `CallControlRefused`.
+  Future<String> park(String callId, {required bool parkCaller, String? slot});
+
   /// Sets extension [number]'s features (`null`: unchanged) for new
   /// calls, and keeps them across restarts when the PBX can; returns the
   /// extension as it is now, `null` when there is no such extension.
