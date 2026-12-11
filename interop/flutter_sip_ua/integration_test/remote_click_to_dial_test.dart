@@ -14,7 +14,8 @@
 //     --dart-define=A_TRANSPORT=udp --dart-define=B_TRANSPORT=wss
 //
 // ARI_URL defaults to https://DOMAIN:8088/ari. A_TRANSPORT / B_TRANSPORT
-// and SRTP as in remote_call_test.dart. Credentials are passed on the
+// and SRTP as in remote_call_test.dart. CALLER_ID (e.g. '"Sales" <5000>')
+// is shown to A instead of B's number. Credentials are passed on the
 // command line only, never committed.
 import 'dart:io';
 
@@ -89,11 +90,18 @@ void main() {
       );
     }
 
+    const callerId = String.fromEnvironment('CALLER_ID');
     final callId = await ari.originate(
       from: const String.fromEnvironment('A_NUMBER'),
       dial: const String.fromEnvironment('B_NUMBER'),
+      callerId: callerId.isEmpty ? null : callerId,
     );
     final atAlice = await alice.incoming(timeout: const Duration(seconds: 20));
+    final shown = RegExp(r'[0-9*#+]+(?=>?$)').firstMatch(callerId)?[0];
+    expect(
+      atAlice.remoteParty,
+      contains(shown ?? const String.fromEnvironment('B_NUMBER')),
+    );
     await alice.ua.answer(atAlice.id);
     final atBob = await bob.incoming(timeout: const Duration(seconds: 20));
     await bob.ua.answer(atBob.id);
