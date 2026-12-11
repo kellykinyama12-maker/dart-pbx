@@ -22,6 +22,8 @@ import 'package:yaml/yaml.dart';
 ///   ringTimeoutSeconds: 30
 /// store:
 ///   snapshot: data/pbx.json        # optional; persisted across restarts
+///   state: data/state.json         # optional; DND and forwarding set
+///                                  # through the ARI, kept across restarts
 /// cdr:                             # call detail records, both optional
 ///   csv: data/cdr.csv              # relative to the config file
 ///   webhook: https://billing.example.com/cdr   # JSON POST per call
@@ -56,6 +58,7 @@ final class PabxServerConfig {
     required this.dialplan,
     this.advertiseAddress,
     this.snapshotPath,
+    this.statePath,
     this.cdr = const CdrConfig(),
     this.sipTrace,
     this.ari,
@@ -86,6 +89,10 @@ final class PabxServerConfig {
     if (snapshot != null && snapshot is! String) {
       throw const FormatException('store.snapshot must be a path');
     }
+    final state = _section(doc, 'store')?['state'];
+    if (state != null && state is! String) {
+      throw const FormatException('store.state must be a path');
+    }
 
     final cdr = CdrConfig.fromJson(_section(doc, 'cdr') ?? const {});
 
@@ -104,6 +111,7 @@ final class PabxServerConfig {
       dialplan: DialplanConfig.fromJson(_section(doc, 'dialplan') ?? const {}),
       advertiseAddress: advertise as String?,
       snapshotPath: snapshot as String?,
+      statePath: state as String?,
       cdr: cdr,
       sipTrace: sipTrace,
       ari: ari,
@@ -123,6 +131,10 @@ final class PabxServerConfig {
   /// address.
   final String? advertiseAddress;
   final String? snapshotPath;
+
+  /// Where run-time changes (extension features set through the ARI)
+  /// are kept ([PabxStateFile]); not kept when null.
+  final String? statePath;
   final CdrConfig cdr;
 
   /// The authenticated SIP trace WebSocket; off when null.

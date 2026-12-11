@@ -204,6 +204,27 @@ final class PabxSipStack {
     }
   }
 
+  /// Sets extension [number]'s features (`null`: unchanged) in the store
+  /// and on every call worker, for new calls; returns the extension as
+  /// it is now, `null` when there is none.
+  Future<Extension?> setExtensionFeatures(
+    ExtensionNumber number, {
+    bool? dnd,
+    bool? callWaiting,
+    CallForwarding? forward,
+  }) async {
+    final e = await store.extensions.byNumber(number);
+    if (e == null) return null;
+    final updated = e.copyWith(
+      dnd: dnd,
+      callWaiting: callWaiting,
+      forward: forward,
+    );
+    await store.extensions.put(updated);
+    _workers?.extensionChanged(updated);
+    return updated;
+  }
+
   /// Click-to-dial from [number] to [dial] ([CallRouter.originate]),
   /// wherever calls run; returns the call's A-leg Call-ID. Throws
   /// [OriginateRefused].

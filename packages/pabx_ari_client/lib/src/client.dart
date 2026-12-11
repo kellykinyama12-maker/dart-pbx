@@ -136,6 +136,33 @@ final class AriClient {
   Future<void> hangup(String channelId) =>
       _send('DELETE', ['channels', channelId]);
 
+  /// Changes extension [number]'s DND, call waiting or forwarding
+  /// (role `calls`). In [forward] (`always`, `busy`, `no_answer`,
+  /// `no_answer_after_seconds`, `unreachable`) a `null` value clears
+  /// that forward; [clearForward] clears them all. Returns the extension
+  /// as it is now.
+  Future<AriEndpoint> setExtensionFeatures(
+    String number, {
+    bool? dnd,
+    bool? callWaiting,
+    Map<String, Object?>? forward,
+    bool clearForward = false,
+  }) async {
+    final body = await _send('PATCH', [
+      'endpoints',
+      'extension',
+      number,
+    ], {
+      if (dnd != null) 'dnd': dnd,
+      if (callWaiting != null) 'call_waiting': callWaiting,
+      if (clearForward)
+        'forward': null
+      else if (forward != null)
+        'forward': forward,
+    });
+    return AriEndpoint(jsonDecode(body) as Map<String, Object?>);
+  }
+
   /// Recent call records, newest first (the CDR webhook's format).
   Future<List<Map<String, Object?>>> cdrs({
     DateTime? since,

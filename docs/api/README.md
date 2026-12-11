@@ -6,8 +6,8 @@ specification; CI checks the server against it.
 
 Status: stages **A0** (health, system information, metrics, the event
 stream), **A1** (read-only endpoints, device states, channels,
-bridges, recent CDRs) and the first part of **A2** (click-to-dial and
-hang-up). More call control, apps and media follow in A2–A7.
+bridges, recent CDRs) and the first parts of **A2** (click-to-dial,
+hang-up, DND and forwarding). More call control, apps and media follow in A2–A7.
 
 ## Enable it
 
@@ -97,6 +97,20 @@ requires of every phone; flutter_sip_ua does it). Errors: `404` no such extensio
 number, `409` the extension has no registered phone, `400` bad
 parameters. Deleting either channel of a call ends the whole call (the
 PBX is a B2BUA).
+
+Set an extension's DND, call waiting and forwarding (role `calls`):
+
+```bash
+curl -s -H "$H" -H 'Content-Type: application/json' -X PATCH \
+    $B/endpoints/extension/101 -d '{"dnd": true, "forward": {"busy": "102"}}'
+curl -s -H "$H" -H 'Content-Type: application/json' -X PATCH \
+    $B/endpoints/extension/101 -d '{"dnd": false, "forward": null}'
+```
+
+Fields left out stay as they are; inside `forward` a `null` clears that
+forward. New calls follow the change at once; it survives restarts when
+the PBX has `store.state` set. Subscribers to the `endpoints` category get
+`EndpointChanged`.
 
 ## Calls as channels and bridges
 

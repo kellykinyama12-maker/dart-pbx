@@ -62,6 +62,16 @@ Future<void> main(List<String> args) async {
       : JsonSnapshot(File(config.snapshotPath!));
   final store = snapshot == null ? InMemoryPabxStore() : await snapshot.load();
   await config.seed(store);
+  final state =
+      config.statePath == null ? null : PabxStateFile(File(config.statePath!));
+  if (state != null) {
+    await state.load();
+    final applied = await state.applyTo(store);
+    if (applied.isNotEmpty) {
+      _log(
+          'info', 'features of ${applied.join(', ')} from ${config.statePath}');
+    }
+  }
   await snapshot?.save(store);
 
   final pbx = config.pbx;
@@ -299,7 +309,14 @@ Future<void> main(List<String> args) async {
       ariServer = AriServer(
         keys: AriKeyring(a.keys),
         events: log,
-        resources: AriResources(StackAriPbx(stack), ariCalls!),
+        resources: AriResources(
+          StackAriPbx(
+            stack,
+            state: state,
+            onError: (e, _) => _log('error', 'state: $e'),
+          ),
+          ariCalls!,
+        ),
         cdrs: ariCdrs,
         maxClients: a.maxClients,
         system: () => ariSystemInfo(

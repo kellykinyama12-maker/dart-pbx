@@ -83,6 +83,16 @@ void main() {
       ),
       AriEvent.guard(
           kind: 'scan', address: '192.0.2.7', port: 5060, detail: 'x', at: at),
+      AriEvent.endpoint(
+        Extension(
+          number: ext,
+          sipUser: SipUser('alice'),
+          ha1: 'a' * 32,
+          dnd: true,
+        ),
+        forward: {'busy': '101'},
+        at: at,
+      ),
     ];
     final log = AriEventLog(capacity: 1, server: 'b');
     final documented = {

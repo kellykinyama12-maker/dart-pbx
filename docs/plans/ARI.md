@@ -254,7 +254,40 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
   WSS with SRTP required; about 3.5 s of audio each way, the ARI hung
   up, audit lines and CDRs (caller 100, answered by 101) as expected.
 - **Next (part 2):** redirect (blind transfer), park, custom lamps,
-  DND and forwarding toggles.
+  DND and forwarding toggles. Landing order:
+  - **A2b. Extension features** ✅. `PATCH /endpoints/extension/{n}`
+    (role `calls`) sets `dnd`, `call_waiting` and `forward`
+    (`always`, `busy`, `no_answer` with `no_answer_after_seconds`,
+    `unreachable`; `null` clears). The change applies at once to new
+    calls (call workers get the new extension), survives restarts in
+    the state file (`store.state`, when set; applied over the config's
+    extensions), shows in
+    `GET /endpoints`, and is announced as `EndpointChanged` (category
+    `endpoints`). Exit: a CRM sets an agent to DND and calls to the
+    agent get busy (or follow `forward.busy`) with real phones.
+    Done: as planned (`PabxStateFile`); the interop test sets DND and
+    forward-on-busy through the ARI and checks real calls, in every CI
+    configuration including call workers (the new extension is sent to
+    each worker).
+  - **A2c. Custom lamps.** `PUT /deviceStates/custom:{name}` with
+    `NOT_INUSE`, `INUSE`, `BUSY`, `RINGING`, `ONHOLD` or
+    `UNAVAILABLE`, `DELETE` to remove; persisted in the state file;
+    phones' BLF keys subscribed to `{name}` light up (dialog event
+    package: INUSE/BUSY as confirmed, RINGING as early);
+    `DeviceStateChanged` events. Exit: a phone's BLF key follows an
+    app-driven lamp ("night mode").
+  - **A2d. Redirect and park (dart_sip U-044).** `B2bua.redirect`
+    (the same machinery as a blind transfer, with no REFER and no
+    NOTIFYs: the channel's party is connected to a new route, its
+    current peer released) and `B2bua.park` (the channel's party waits
+    in a slot, its peer released). `POST /channels/{id}/redirect`
+    (`endpoint` or `extension`, dialled through the dial plan as the
+    party being replaced) and `POST /channels/{id}/park` (`slot`
+    optional: the first free one). Exit: an operator console moves
+    and parks calls between real phones.
+  - **A2e. Originate options.** `timeout` (ring time of the first
+    party) and `caller_id` shown to the first party; `variables` are
+    left for A3.
 
 ### A3. Stasis: calls in apps, signalling and bridges (L) ⬜
 

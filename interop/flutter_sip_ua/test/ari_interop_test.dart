@@ -256,4 +256,50 @@ extensions:
       throwsA(isA<AriException>().having((e) => e.status, 'status', 404)),
     );
   });
+
+  test(
+    'DND and busy forwarding set through the ARI reach real calls',
+    () async {
+      final alice = await registered('alice');
+      final bob = await registered('bob');
+      final carol = await registered('carol');
+      await online(3);
+
+      final events = <AriEventMessage>[];
+      final sub = ari.events(subscribe: {'endpoints'}).listen(events.add);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      addTearDown(() async {
+        await sub.cancel();
+        await ari.setExtensionFeatures('101', dnd: false, clearForward: true);
+      });
+
+      // bob on DND: alice's call is refused busy.
+      expect((await ari.setExtensionFeatures('101', dnd: true)).dnd, isTrue);
+      final refused = await alice.call('101');
+      await alice.expectState(refused, CallState.ended);
+      expect(bob.calls.values.where((c) => !c.outgoing), isEmpty);
+
+      // ... and with forward-on-busy, it goes to carol instead.
+      await ari.setExtensionFeatures('101', forward: {'busy': '102'});
+      final out = await alice.call('101');
+      final atCarol = await carol.incoming();
+      expect(bob.calls.values.where((c) => !c.outgoing), isEmpty);
+      alice.ua.hangup(out.id);
+      await carol.expectState(atCarol, CallState.ended);
+
+      // DND off: bob rings again.
+      await ari.setExtensionFeatures('101', dnd: false, clearForward: true);
+      final again = await alice.call('101');
+      final atBob = await bob.incoming();
+      alice.ua.hangup(again.id);
+      await bob.expectState(atBob, CallState.ended);
+
+      await until(() async => events.length, (int n) => n >= 3);
+      expect(events.map((e) => (e.type, e['endpoint'], e['dnd'])), [
+        ('EndpointChanged', 'extension/101', true),
+        ('EndpointChanged', 'extension/101', true),
+        ('EndpointChanged', 'extension/101', false),
+      ]);
+    },
+  );
 }

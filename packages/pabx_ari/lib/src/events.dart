@@ -15,8 +15,17 @@ abstract final class AriCategories {
   static const trunks = 'trunks';
   static const security = 'security';
   static const system = 'system';
+  static const endpoints = 'endpoints';
 
-  static const all = {registrations, calls, cdr, trunks, security, system};
+  static const all = {
+    registrations,
+    calls,
+    cdr,
+    trunks,
+    security,
+    system,
+    endpoints,
+  };
 }
 
 /// One event for the stream, before it is numbered: its ARI [type], the
@@ -98,6 +107,20 @@ final class AriEvent {
         'host': c.host,
         'up': c.up,
         'reason': c.reason,
+      });
+
+  /// An extension's features were changed ([forward] as in
+  /// `/endpoints`).
+  factory AriEvent.endpoint(
+    Extension e, {
+    required Map<String, Object?> forward,
+    required DateTime at,
+  }) =>
+      AriEvent('EndpointChanged', AriCategories.endpoints, at, {
+        'endpoint': 'extension/${e.number.value}',
+        'dnd': e.dnd,
+        'call_waiting': e.callWaiting,
+        'forward': forward,
       });
 
   /// A finished call's record, in the CDR webhook's format.

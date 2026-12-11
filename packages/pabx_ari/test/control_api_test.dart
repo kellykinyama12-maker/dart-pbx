@@ -190,4 +190,105 @@ void main() {
       throwsA(isA<AriException>().having((e) => e.status, 'status', 409)),
     );
   });
+
+  group('extension features', () {
+    Future<(int, Map<String, Object?>)> patch(Object body,
+        {String key = _calls, String ext = '101'}) async {
+      final (s, b, _) =
+          await send('PATCH', 'endpoints/extension/$ext', json: body, key: key);
+      return (s, (b ?? const {}) as Map<String, Object?>);
+    }
+
+    test('DND, call waiting and forwarding, as documented', () async {
+      final events = <String>[];
+      server.events.live.listen((f) => events.add(f.json));
+      final (s, ep) = await patch({
+        'dnd': true,
+        'forward': {'busy': '102', 'no_answer_after_seconds': 15},
+      });
+      expect(s, 200);
+      expect(
+        api.validate(
+            ep,
+            api.responseSchema(
+                '/endpoints/{technology}/{resource}', 'patch', '200'),
+            'r'),
+        isEmpty,
+      );
+      expect(ep['dnd'], isTrue);
+      // 101 had no_answer 102 (fake_pbx); kept, busy added.
+      expect(ep['forward'], {
+        'busy': '102',
+        'no_answer': '102',
+        'no_answer_after_seconds': 15,
+      });
+      expect(log.single, contains('set extension/101: dnd true'));
+      final event = jsonDecode(events.single) as Map<String, Object?>;
+      expect(event['type'], 'EndpointChanged');
+      expect(event['category'], 'endpoints');
+      expect(
+        api.validate(event, api.schema('Event'), 'event'),
+        isEmpty,
+      );
+
+      // null clears one forward; forward: null clears all. (The no-answer
+      // time shows only with a no-answer target.)
+      final (_, one) = await patch({
+        'forward': {'no_answer': null},
+      });
+      expect(one['forward'], {'busy': '102'});
+      final (_, cleared) =
+          await patch({'forward': null, 'call_waiting': false});
+      expect(cleared['forward'], isEmpty);
+      expect(cleared['call_waiting'], isFalse);
+      expect(cleared['dnd'], isTrue, reason: 'unchanged');
+    });
+
+    test('bad changes are 400; unknown extensions 404; role calls', () async {
+      for (final body in [
+        <String, Object?>{},
+        {'dnd': 'yes'},
+        {'volume': 3},
+        {
+          'forward': {'busy': 'sip:x@y'}
+        },
+        {
+          'forward': {'sideways': '1'}
+        },
+        {
+          'forward': {'no_answer_after_seconds': 0}
+        },
+        {'forward': 5},
+      ]) {
+        expect((await patch(body)).$1, 400, reason: '$body');
+      }
+      expect((await patch({'dnd': true}, ext: '999')).$1, 404);
+      expect((await patch({'dnd': true}, key: _read)).$1, 403);
+      final (s, _, h) =
+          await send('PATCH', 'endpoints/trunk/carrier', json: {'dnd': true});
+      expect(s, 405);
+      expect(h.value(HttpHeaders.allowHeader), 'GET');
+      final (_, _, h2) =
+          await send('PUT', 'endpoints/extension/100', json: {'dnd': true});
+      expect(h2.value(HttpHeaders.allowHeader), 'GET, PATCH');
+    });
+
+    test('the typed client', () async {
+      final client = AriClient(
+        Uri.parse('http://127.0.0.1:${server.port}/ari'),
+        apiKey: _calls,
+      );
+      addTearDown(client.close);
+      final ep = await client.setExtensionFeatures('100',
+          dnd: true, forward: {'always': '0977123456'});
+      expect(ep.dnd, isTrue);
+      expect(ep.forward['always'], '0977123456');
+      expect(
+        (await client.setExtensionFeatures('100', clearForward: true))
+            .forward
+            .containsKey('always'),
+        isFalse,
+      );
+    });
+  });
 }

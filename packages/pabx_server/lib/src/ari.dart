@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
@@ -7,6 +9,7 @@ import 'package:sip_core/sip_core.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 
 import 'sip_stack.dart';
+import 'state_file.dart';
 
 /// The build's version: `dart compile exe -DPABX_VERSION=<git describe>`.
 const pabxVersion = String.fromEnvironment(
@@ -90,10 +93,15 @@ void ariPbxMetrics(
 
 /// The ARI's view of a running [PabxSipStack] (and its [store]).
 final class StackAriPbx implements AriPbx {
-  StackAriPbx(this.stack, {DateTime Function()? clock})
+  StackAriPbx(this.stack,
+      {this.state, this.onError, DateTime Function()? clock})
       : _clock = clock ?? DateTime.now;
 
   final PabxSipStack stack;
+
+  /// Where feature changes are kept across restarts, if anywhere.
+  final PabxStateFile? state;
+  final void Function(Object error, StackTrace stack)? onError;
   final DateTime Function() _clock;
 
   PabxStore get _store => stack.store;
@@ -141,4 +149,26 @@ final class StackAriPbx implements AriPbx {
 
   @override
   Future<void> hangup(String callId) => stack.hangup(callId);
+
+  @override
+  Future<Extension?> setExtensionFeatures(
+    ExtensionNumber number, {
+    bool? dnd,
+    bool? callWaiting,
+    CallForwarding? forward,
+  }) async {
+    final e = await stack.setExtensionFeatures(
+      number,
+      dnd: dnd,
+      callWaiting: callWaiting,
+      forward: forward,
+    );
+    if (e != null) {
+      // The change holds now; a failed write only loses it at restart.
+      unawaited(state?.record(e).catchError(
+            (Object err, StackTrace st) => onError?.call(err, st),
+          ));
+    }
+    return e;
+  }
 }

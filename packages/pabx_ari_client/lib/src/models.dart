@@ -33,6 +33,15 @@ final class AriEndpoint {
   List<String> get channelIds =>
       (json['channel_ids']! as List<Object?>).cast<String>();
 
+  /// An extension's do-not-disturb and call waiting.
+  bool get dnd => json['dnd'] as bool? ?? false;
+  bool get callWaiting => json['call_waiting'] as bool? ?? true;
+
+  /// An extension's forwarding: `always`, `busy`, `no_answer`,
+  /// `no_answer_after_seconds`, `unreachable` (only those set).
+  Map<String, Object?> get forward =>
+      (json['forward'] as Map<String, Object?>?) ?? const {};
+
   @override
   String toString() => '$technology/$resource ($state)';
 }

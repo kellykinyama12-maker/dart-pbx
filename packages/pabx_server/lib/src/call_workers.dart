@@ -348,6 +348,13 @@ final class CallWorkerPool {
 
   int _nextOriginate = 0;
 
+  /// Extension [e] changed (its features): every worker takes the new
+  /// one for its next calls.
+  void extensionChanged(Extension e) {
+    _bySipUser[e.sipUser.value] = e;
+    _broadcast(('ext', e));
+  }
+
   /// A trunk host went up or down (`TrunkMonitor.changes`).
   void trunkChanged(TrunkHostChange change) => _broadcast(('trunk', change));
 
@@ -654,6 +661,8 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
             reply.send(('error', '$e'));
           }
         }());
+      case ('ext', final Extension e):
+        await store.extensions.put(e);
       case ('busy', final ExtensionNumber number, final bool busy):
         activity.setBusyElsewhere(number, busy: busy);
       case 'stop':

@@ -27,13 +27,33 @@ Extension ext(String number, String user, {bool enabled = true}) => Extension(
 /// slots 701-702.
 final class FakePbx implements AriPbx {
   final view = FakeView();
+  final _extensions = {
+    for (final e in [
+      ext('100', 'alice'),
+      ext('101', 'bob'),
+      ext('102', 'carol', enabled: false),
+    ])
+      e.number: e,
+  };
 
   @override
-  Future<List<Extension>> extensions() async => [
-        ext('100', 'alice'),
-        ext('101', 'bob'),
-        ext('102', 'carol', enabled: false),
-      ];
+  Future<List<Extension>> extensions() async => [..._extensions.values];
+
+  @override
+  Future<Extension?> setExtensionFeatures(
+    ExtensionNumber number, {
+    bool? dnd,
+    bool? callWaiting,
+    CallForwarding? forward,
+  }) async {
+    final e = _extensions[number];
+    if (e == null) return null;
+    return _extensions[number] = e.copyWith(
+      dnd: dnd,
+      callWaiting: callWaiting,
+      forward: forward,
+    );
+  }
 
   @override
   Future<List<Trunk>> trunks() async => [

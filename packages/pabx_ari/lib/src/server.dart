@@ -185,6 +185,12 @@ final class AriServer {
             AriRoles.calls,
           ),
         },
+      ['endpoints', 'extension', final id] when res != null => {
+          'PATCH': (
+            (HttpRequest r, AriKey? k) => _setFeatures(r, k, id),
+            AriRoles.calls,
+          ),
+        },
       _ => const <String, (Handler, String?)>{},
     };
     if (route == null && writes.isEmpty) {
@@ -293,6 +299,121 @@ final class AriServer {
     _audit(req, key, 'hang up $id ($callId)');
     req.response.statusCode = HttpStatus.noContent;
     await req.response.close();
+  }
+
+  /// `PATCH /endpoints/extension/{n}`: DND, call waiting, forwarding.
+  Future<void> _setFeatures(HttpRequest req, AriKey? key, String id) async {
+    final res = resources!;
+    final number = ExtensionNumber.tryParse(id);
+    final current = number == null
+        ? null
+        : (await res.pbx.extensions())
+            .where((e) => e.number == number)
+            .firstOrNull;
+    if (number == null || current == null) {
+      return _problem(req, HttpStatus.notFound, detail: 'no such extension');
+    }
+    final ({bool? dnd, bool? callWaiting, CallForwarding? forward}) change;
+    try {
+      change = _features(await _params(req), current.forward);
+    } on FormatException catch (e) {
+      return _problem(req, HttpStatus.badRequest, detail: e.message);
+    }
+    final updated = await res.pbx.setExtensionFeatures(
+      number,
+      dnd: change.dnd,
+      callWaiting: change.callWaiting,
+      forward: change.forward,
+    );
+    if (updated == null) {
+      return _problem(req, HttpStatus.notFound, detail: 'no such extension');
+    }
+    final endpoint = (await res.endpoint('extension', id))!;
+    _audit(
+      req,
+      key,
+      'set extension/$id: dnd ${updated.dnd}, call waiting '
+      '${updated.callWaiting}, forward ${jsonEncode(endpoint['forward'])}',
+    );
+    events.add(AriEvent.endpoint(
+      updated,
+      forward: endpoint['forward']! as Map<String, Object?>,
+      at: _clock(),
+    ));
+    return _json(req, endpoint);
+  }
+
+  /// The change a `PATCH` body asks for; [forward] is the current one.
+  static ({bool? dnd, bool? callWaiting, CallForwarding? forward}) _features(
+    Map<String, Object?> body,
+    CallForwarding forward,
+  ) {
+    void only(Map<String, Object?> m, Set<String> allowed, String where) {
+      final unknown = m.keys.where((k) => !allowed.contains(k));
+      if (unknown.isNotEmpty) {
+        throw FormatException('unknown $where field "${unknown.first}"');
+      }
+    }
+
+    only(body, const {'dnd', 'call_waiting', 'forward'}, 'body');
+    bool? flag(String name) => switch (body[name]) {
+          null => null,
+          final bool b => b,
+          _ => throw FormatException('$name must be true or false'),
+        };
+    CallForwarding? newForward;
+    if (body.containsKey('forward')) {
+      switch (body['forward']) {
+        case null:
+          newForward = CallForwarding.none;
+        case final Map<String, Object?> f:
+          only(
+              f,
+              const {
+                'always',
+                'busy',
+                'no_answer',
+                'no_answer_after_seconds',
+                'unreachable',
+              },
+              'forward');
+          String? pick(String name, String? old) {
+            if (!f.containsKey(name)) return old;
+            return switch (f[name]) {
+              null => null,
+              final String s => s,
+              _ => throw FormatException('forward.$name must be a string'),
+            };
+          }
+
+          final after = switch (f['no_answer_after_seconds']) {
+            null => forward.noAnswerAfter,
+            final int s when s >= 1 && s <= 600 => Duration(seconds: s),
+            _ => throw const FormatException(
+                'forward.no_answer_after_seconds must be 1..600'),
+          };
+          newForward = CallForwarding(
+            always: pick('always', forward.always),
+            busy: pick('busy', forward.busy),
+            noAnswer: pick('no_answer', forward.noAnswer),
+            noAnswerAfter: after,
+            unreachable: pick('unreachable', forward.unreachable),
+          );
+        default:
+          throw const FormatException('forward must be an object or null');
+      }
+    }
+    final change = (
+      dnd: flag('dnd'),
+      callWaiting: flag('call_waiting'),
+      forward: newForward,
+    );
+    if (change.dnd == null &&
+        change.callWaiting == null &&
+        change.forward == null) {
+      throw const FormatException('nothing to change');
+    }
+    return change;
   }
 
   /// Query parameters, overridden by a JSON object body (at most 16 KiB).

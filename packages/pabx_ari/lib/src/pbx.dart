@@ -54,4 +54,14 @@ abstract interface class AriPbx {
 
   /// Ends call [callId] (hangs up, or cancels while it rings).
   Future<void> hangup(String callId);
+
+  /// Sets extension [number]'s features (`null`: unchanged) for new
+  /// calls, and keeps them across restarts when the PBX can; returns the
+  /// extension as it is now, `null` when there is no such extension.
+  Future<Extension?> setExtensionFeatures(
+    ExtensionNumber number, {
+    bool? dnd,
+    bool? callWaiting,
+    CallForwarding? forward,
+  });
 }
