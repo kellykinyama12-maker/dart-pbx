@@ -280,7 +280,9 @@ using it, and tests at every level (§5). Sizes: S < 1 week, M 1–3, L > 3.
     ARI; a BLF subscription to any name starting with a letter that
     isn't an extension is a lamp (dark until set). Interop: a
     flutter_sip_ua key on `night` goes lit, flashing and dark as the
-    ARI sets it, with and without call workers.
+    ARI sets it, with and without call workers. Verified on the
+    reference server (`eab13e0`): `custom:night` set over the internet
+    survived a restart (`store.state`) and was removed.
   - **A2d. Redirect and park (dart_sip U-044)** ✅. `B2bua.redirect`
     (the same machinery as a blind transfer, with no REFER and no
     NOTIFYs: the channel's party is connected to a new route, its
