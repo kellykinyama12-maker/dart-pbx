@@ -9,6 +9,7 @@ made locally and pushed by the owner.
 
 | Commit | Item | Change |
 |---|---|---|
+| `9fdf54f` | U-045 | `sip_transport`: TCP/TLS connections no longer end the process when a peer resets them after a write (the error, reported only on `Socket.done`, was unhandled) or hangs up while being accepted (`remoteAddress` threw); found as hundreds of crashes a day on the reference server, triggered by a TLS trunk's connection |
 | `5da2c2c` | U-044 | `sip_b2bua`: `redirect` and `park` — the PBX transfers or parks one party of an answered call itself (no REFER, no NOTIFYs), reusing the blind-transfer and park machinery; the peer's BYE goes out in the background |
 | `007695a` | U-043 | `sip_b2bua`: `originate` — third-party call control (RFC 3725 flow I, click-to-dial): rings the first party without SDP, sends its offer from the 200 to the second party, answers in the first party's ACK; failures ACK with a port-0 answer and BYE |
 | `c63d076` | U-042 | `sip_uas`: `TransactionalUasRunner` creates the server transaction before the handler runs, so a BYE (or other request) retransmitted while a B2BUA bridges it to the other leg is absorbed instead of getting 500 (found by the call-worker tests under UDP loss) |
