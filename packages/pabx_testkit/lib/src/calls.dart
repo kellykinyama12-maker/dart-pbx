@@ -114,8 +114,12 @@ final class IncomingCall {
 
   bool get isPending => !_decision.isCompleted;
 
-  void answer() => _decide(
-        UasReply.ok(body: _answerSdp.codeUnits, contentType: 'application/sdp'),
+  /// Answers with the phone's SDP, or [sdp].
+  void answer({String? sdp}) => _decide(
+        UasReply.ok(
+          body: (sdp ?? _answerSdp).codeUnits,
+          contentType: 'application/sdp',
+        ),
       );
 
   void reject(int status, String reason) =>

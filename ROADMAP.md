@@ -195,8 +195,12 @@ above.
   ICE-lite PBX: it checks no candidates, and its answers end with
   `a=end-of-candidates`. TURN: a `turn:` section runs a relay in the PBX
   (dart-webrtc's `TurnServer`; UDP, TCP and TLS; TURN REST credentials)
-  that reaches only the media ports. Left: real browsers (the exit), Opus
-  transcoding.
+  that reaches only the media ports. A real browser is tested:
+  `browser_call_test` drives headless Chrome or Edge over the DevTools
+  protocol, its own ICE, DTLS-SRTP and RTP against the engine, a G.711
+  phone on the other side, a tone heard both ways, both call directions
+  (tag `browser`; skipped where no Chromium is installed). Left: SIP.js
+  signalling in the page and Firefox (the exit), Opus transcoding.
 
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.

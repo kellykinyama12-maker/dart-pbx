@@ -55,6 +55,7 @@ final class VirtualPhone implements CallOwner {
     required this.registrar,
     this.password,
     this.authUsername,
+    this.sdp,
     Random? random,
     Scheduler? scheduler,
   })  : _scheduler = scheduler ?? testbed.scheduler,
@@ -73,6 +74,10 @@ final class VirtualPhone implements CallOwner {
 
   /// Digest username when it differs from [user].
   final String? authUsername;
+
+  /// The SDP its INVITEs and answers carry, when not its own G.711 one
+  /// (e.g. a browser's, for a phone whose media is a real WebRTC stack).
+  final String Function()? sdp;
 
   /// Timers of its transactions: the testbed's virtual clock, or e.g. a
   /// `SystemScheduler` for a phone on a real transport.
@@ -414,6 +419,7 @@ final class VirtualPhone implements CallOwner {
   }
 
   String _sdp() {
+    if (sdp case final custom?) return custom();
     final ip = localEndpoint.address.address;
     final port = 20000 + (user.hashCode % 1000) * 2;
     return 'v=0\r\n'
