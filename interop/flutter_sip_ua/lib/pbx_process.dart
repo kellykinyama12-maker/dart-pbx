@@ -35,7 +35,7 @@ final class PbxProcess {
   /// The UDP listener's port.
   final int port;
 
-  /// Listener port per transport (udp, 	cp, 	ls, ws, wss).
+  /// Listener port per transport (udp, tcp, tls, ws, wss, quic).
   final Map<String, int> ports;
 
   /// The serverUri a flutter_sip_ua account uses to reach the PBX over
@@ -44,7 +44,9 @@ final class PbxProcess {
     final port = ports[transport]!;
     return switch (transport) {
       'udp' => Uri.parse('sip:127.0.0.1:$port'),
-      'tcp' || 'tls' => Uri.parse('sip:127.0.0.1:$port;transport=$transport'),
+      'tcp' ||
+      'tls' ||
+      'quic' => Uri.parse('sip:127.0.0.1:$port;transport=$transport'),
       _ => Uri.parse('$transport://127.0.0.1:$port'),
     };
   }
@@ -68,7 +70,7 @@ final class PbxProcess {
 
   /// Start the server with [configBody] appended to a generated `pbx:`
   /// section (domain, loopback bind, a free port per transport in
-  /// [transports]). TLS and WSS use the self-signed test certificate in
+  /// [transports]). TLS, WSS and QUIC use the self-signed test certificate in
   /// pabx_server's test fixtures. [media] is `direct` or `inprocess`
   /// (the PBX relays RTP); it defaults to `PBX_MEDIA` from the environment,
   /// so `PBX_MEDIA=inprocess flutter test` runs every suite through the
@@ -89,6 +91,13 @@ final class PbxProcess {
     probe.close();
     final ports = <String, int>{'udp': port};
     for (final t in transports.where((t) => t != 'udp')) {
+      if (t == 'quic') {
+        // QUIC listens on UDP.
+        final s = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+        ports[t] = s.port;
+        s.close();
+        continue;
+      }
       final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       ports[t] = s.port;
       await s.close();
@@ -100,7 +109,7 @@ final class PbxProcess {
     }
     final listeners = [
       for (final MapEntry(key: t, value: p) in ports.entries)
-        if (t == 'tls' || t == 'wss')
+        if (t == 'tls' || t == 'wss' || t == 'quic')
           '    - {transport: $t, port: $p, certificate: server_cert.pem, '
               'privateKey: server_key.pem}'
         else

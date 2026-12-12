@@ -7,6 +7,8 @@ import 'package:pabx_dialplan/pabx_dialplan.dart';
 import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:sip_auth/sip_auth.dart';
+import 'package:sip_core/sip_core.dart';
+import 'package:sip_quic/sip_quic.dart';
 import 'package:sip_transport/sip_transport.dart';
 import 'package:test/test.dart';
 
@@ -87,7 +89,10 @@ void main() {
     );
     ports = {
       SipTransportKind.udp: await _freeUdpPort(),
-      for (final k in SipTransportKind.values.skip(1)) k: await _freePort(),
+      for (final k in SipTransportKind.values.skip(1))
+        k: k == SipTransportKind.quic
+            ? await _freeUdpPort()
+            : await _freePort(),
     };
     final config = PabxConfig(
       domain: _domain,
@@ -124,6 +129,7 @@ void main() {
       TransportProtocol.tls,
       TransportProtocol.ws,
       TransportProtocol.wss,
+      TransportProtocol.quic,
     });
   });
 
@@ -189,6 +195,32 @@ void main() {
             ),
             'WSS',
           ),
+    ),
+    SipTransportKind.quic: (
+      'QUIC',
+      (port) async {
+        final phone = QuicSipTransport(
+          bindAddress: InternetAddress.loopbackIPv4,
+          port: 0,
+          verifyPeer: false,
+        );
+        await phone.start();
+        try {
+          final reply = phone.incoming.first;
+          await phone.send(
+            utf8.encode(_register('QUIC', phone.localEndpoint.port)),
+            Endpoint(
+              address: InternetAddress.loopbackIPv4,
+              port: port,
+              protocol: TransportProtocol.quic,
+            ),
+          );
+          final m = await reply.timeout(const Duration(seconds: 10));
+          return utf8.decode((m.message as SipResponse).buffer);
+        } finally {
+          await phone.close();
+        }
+      },
     ),
   };
 

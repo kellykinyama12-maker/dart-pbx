@@ -23,7 +23,16 @@ enum SrtpPolicy {
   /// (ICE-lite, DTLS server, the browser's certificate checked against
   /// its SDP fingerprint) and converts for the other party; otherwise
   /// only DTLS offers reach it.
-  dtls;
+  dtls,
+
+  /// RTP over QUIC (RoQ, draft-ietf-avtcore-rtp-over-quic-14,
+  /// `QUIC/RTP/AVP`): a phone whose media rides a QUIC connection that
+  /// survives network changes. With `media: inprocess` the PBX is its
+  /// QUIC server (the phone pins the PBX's certificate by its SDP
+  /// fingerprint) and converts for the other party. RoQ needs
+  /// `media: inprocess`: otherwise RoQ offers get 488 (the phone retries
+  /// with RTP).
+  roq;
 
   /// The `srtp` field of [json]; [optional] when absent.
   static SrtpPolicy read(Map<String, Object?> json) {

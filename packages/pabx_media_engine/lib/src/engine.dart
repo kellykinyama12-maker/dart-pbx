@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pabx_media/pabx_media.dart';
+import 'package:pabx_roq/pabx_roq.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:pabx_webrtc/pabx_webrtc.dart';
 import 'package:sip_media/sip_media.dart';
@@ -29,6 +30,10 @@ enum MediaSecurity {
   /// WebRTC: DTLS-SRTP with ICE-lite and rtcp-mux (`UDP/TLS/RTP/SAVPF`).
   /// The engine always terminates it (the party's DTLS server).
   dtls,
+
+  /// RTP over QUIC (`QUIC/RTP/AVP`, draft-ietf-avtcore-rtp-over-quic-14).
+  /// The engine always terminates it (the party's QUIC server).
+  roq,
 }
 
 /// The [MediaSecurity] a call party must use; `null` takes what the other
@@ -81,6 +86,19 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 /// announced before any media flows. `a=setup:passive` from a browser
 /// (asking the engine to be the DTLS client) gets 501.
 ///
+/// **RTP over QUIC.** A party whose SDP is `QUIC/RTP/AVP` (or `AVPF`), or
+/// whose policy is [MediaSecurity.roq], gets a [RoqLeg]: the engine is
+/// the QUIC server (`a=setup:passive`, its certificate in `a=fingerprint`
+/// for the party to pin) and the party must present the certificate its
+/// own `a=fingerprint` names (mutual TLS). All of a party's RoQ streams
+/// (audio, video) share one connection, on the first one's port: the
+/// first `a=connection:new`, the others `a=connection:existing`, each
+/// stream's flow identifier its `m=` index, RTP and RTCP on it. The other
+/// party sees plain `RTP/AVP` (or SDES-SRTP by its policy). The party's
+/// connection follows it across address changes. Asking the engine to be
+/// the QUIC client (`a=setup:passive`), SRTP inside QUIC
+/// (`QUIC/RTP/SAVP`) or RoQ without a SHA-256 `a=fingerprint` gets 501.
+///
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
 /// [mediaTimeouts].
@@ -94,7 +112,9 @@ final class InProcessMediaEngine implements MediaEngine {
     this.codecPolicy,
     this.srtpPolicy,
     DtlsIdentity? dtlsIdentity,
+    RoqIdentity? roqIdentity,
   })  : _dtlsIdentity = dtlsIdentity,
+        _roqIdentity = roqIdentity,
         _clock = clock ?? DateTime.now {
     _timer = Timer.periodic(checkInterval, (_) => checkTimeouts());
   }
@@ -113,6 +133,11 @@ final class InProcessMediaEngine implements MediaEngine {
 
   /// The engine's DTLS certificate toward browsers (made on first use).
   DtlsIdentity get dtlsIdentity => _dtlsIdentity ??= DtlsIdentity();
+
+  RoqIdentity? _roqIdentity;
+
+  /// The engine's QUIC certificate toward RoQ parties (made on first use).
+  RoqIdentity get roqIdentity => _roqIdentity ??= RoqIdentity();
 
   final Map<String, _Call> _calls = {};
   final StreamController<String> _timeouts = StreamController.broadcast();
@@ -236,12 +261,29 @@ final class InProcessMediaEngine implements MediaEngine {
           sdpAttribute(sdp, i, 'setup') == 'passive') {
         return _error(501, 'a=setup:passive: the engine is a DTLS server');
       }
+      if (media[i].port != 0 && isRoqProto(protos[i])) {
+        if (isSecureRoqProto(protos[i])) {
+          return _error(501, '${protos[i]}: SRTP inside QUIC');
+        }
+        if (sdpAttribute(sdp, i, 'setup') == 'passive') {
+          return _error(501, 'a=setup:passive: the engine is a QUIC server');
+        }
+        if (!sdpAttribute(sdp, i, 'fingerprint')
+            .toString()
+            .toLowerCase()
+            .startsWith('sha-256 ')) {
+          return _error(501, 'RoQ needs a SHA-256 a=fingerprint');
+        }
+      }
     }
     final ports = <(int, int)?>[];
     // Streams to rewrite for a browser peer, after rewriteSdp: index and
     // the WebRTC leg facing it.
     final toWebRtc = <(int, WebRtcLeg)>[];
     var fromWebRtc = false;
+    // The same for RoQ parties.
+    final toRoq = <int>[];
+    var fromRoq = false;
     final security = <String Function(String)>[];
     final terminated = <int>{};
     if (op == 'offer') call.pendingSrtp.clear();
@@ -268,6 +310,20 @@ final class InProcessMediaEngine implements MediaEngine {
       } else {
         sender.webrtc.remove(i)?.close();
       }
+      // A RoQ party sending: the engine is its QUIC server.
+      RoqLeg? roq;
+      if (isRoqProto(protos[i])) {
+        fromRoq = true;
+        roq = sender.roqFor(
+          i,
+          mine,
+          roqIdentity,
+          shared: sdpAttribute(sdp, i, 'connection') == 'existing',
+        )..remote(fingerprint: sdpAttribute(sdp, i, 'fingerprint'));
+        sender.protos[i] = protos[i];
+      } else {
+        sender.dropRoq(i);
+      }
       // A browser receiving: offers by its policy, answers to its offer.
       final peerWebRtc = op == 'offer'
           ? srtpPolicy?.call(callId, caller: peer.tag == call.callerTag) ==
@@ -281,17 +337,38 @@ final class InProcessMediaEngine implements MediaEngine {
       } else if (op == 'offer') {
         peer.webrtc.remove(i)?.close();
       }
+      // A RoQ party receiving, likewise.
+      final peerPolicy = op == 'offer'
+          ? srtpPolicy?.call(callId, caller: peer.tag == call.callerTag)
+          : null;
+      final peerRoq = op == 'offer'
+          ? peerPolicy == MediaSecurity.roq ||
+              (peerPolicy == null && peer.roq.containsKey(i))
+          : peer.roq.containsKey(i);
+      if (peerRoq) {
+        peer.roqFor(i, theirs, roqIdentity, shared: true);
+        toRoq.add(i);
+      } else if (op == 'offer') {
+        peer.dropRoq(i);
+      }
 
       final address = m.address;
       // ICE chose where a browser is; its SDP address (often 0.0.0.0 or
       // an mDNS name) means nothing then.
-      if (webrtc?.selectedAddress == null) {
+      // A RoQ party's media comes over its QUIC connection, wherever it is.
+      if (webrtc?.selectedAddress == null && roq == null) {
         mine.setTarget(
           address == null ? null : MediaTarget(address, m.port, m.rtcpPort),
         );
       }
       ports.add(
-        (theirs.rtpPort, peerWebRtc ? theirs.rtpPort : theirs.rtcpPort),
+        peerRoq
+            // All of a RoQ party's streams: the one connection's port.
+            ? (peer.roq[i]!.leg.rtpPort, peer.roq[i]!.leg.rtpPort)
+            : (
+                theirs.rtpPort,
+                peerWebRtc ? theirs.rtpPort : theirs.rtcpPort,
+              ),
       );
       if (srtpPolicy != null) {
         final rewrite = op == 'offer'
@@ -317,6 +394,13 @@ final class InProcessMediaEngine implements MediaEngine {
       for (var i = 0; i < media.length; i++) {
         if (media[i].port != 0 && isDtlsProto(protos[i])) {
           negotiated = stripWebRtc(negotiated, i);
+        }
+      }
+    }
+    if (fromRoq) {
+      for (var i = 0; i < media.length; i++) {
+        if (media[i].port != 0 && isRoqProto(protos[i])) {
+          negotiated = stripRoq(negotiated, i);
         }
       }
     }
@@ -368,6 +452,23 @@ final class InProcessMediaEngine implements MediaEngine {
         ],
       );
     }
+    // Toward a RoQ party: the engine's QUIC server on that leg's port.
+    for (final i in toRoq) {
+      out = setSdpRoq(
+        out,
+        i,
+        proto:
+            op == 'offer' ? 'QUIC/RTP/AVP' : peer.protos[i] ?? 'QUIC/RTP/AVP',
+        lines: [
+          'a=setup:passive',
+          identical(peer.roq[i]!.leg, peer.legs[i])
+              ? 'a=connection:new'
+              : 'a=connection:existing',
+          'a=fingerprint:${roqIdentity.fingerprint}',
+          'a=rtcp-mux',
+        ],
+      );
+    }
     return _json({'sdp': out});
   }
 
@@ -393,7 +494,7 @@ final class InProcessMediaEngine implements MediaEngine {
     )) {
       MediaSecurity.srtp => true,
       // DTLS is the WebRTC leg's own business: plain for SDES purposes.
-      MediaSecurity.rtp || MediaSecurity.dtls => false,
+      MediaSecurity.rtp || MediaSecurity.dtls || MediaSecurity.roq => false,
       null => peer.secure(i) ?? senderSecure,
     };
     if (senderSecure && !peerSecure) {
@@ -746,6 +847,9 @@ final class _Call {
       for (final w in p.webrtc.values) {
         w.close();
       }
+      for (final r in p.roq.values) {
+        r.close();
+      }
     }
     for (final leg in _legs.toList()) {
       await leg.close();
@@ -766,6 +870,44 @@ final class _Party {
   /// Per stream: the engine's WebRTC termination toward this party (a
   /// browser), and what its own SDP said: protocol, `a=mid`, BUNDLE.
   final Map<int, WebRtcLeg> webrtc = {};
+
+  /// Per stream: the engine's RoQ termination toward this party (one
+  /// connection for all its RoQ streams).
+  final Map<int, RoqLeg> roq = {};
+  RoqLeg? _roqOwner;
+
+  /// Stream [index]'s RoQ termination: the party's connection when
+  /// [shared] and it has one, else a new one on [leg].
+  RoqLeg roqFor(
+    int index,
+    RelayLeg leg,
+    RoqIdentity identity, {
+    required bool shared,
+  }) {
+    final have = roq[index];
+    if (have != null) return have;
+    final owner = _roqOwner;
+    if (shared && owner != null) {
+      owner.addFlow(index, leg);
+      return roq[index] = owner;
+    }
+    final r = RoqLeg(leg, identity, flowId: index);
+    _roqOwner ??= r;
+    return roq[index] = r;
+  }
+
+  /// Stream [index] is no longer RoQ.
+  void dropRoq(int index) {
+    final r = roq.remove(index);
+    if (r == null) return;
+    if (roq.values.any((o) => identical(o, r))) {
+      r.removeFlow(index);
+      return;
+    }
+    r.close();
+    if (identical(_roqOwner, r)) _roqOwner = null;
+  }
+
   final Map<int, String> protos = {};
   final Map<int, String> mids = {};
   bool bundle = false;
@@ -825,6 +967,7 @@ final class _Party {
       if (last != null) 'lastPacketAt': last.toUtc().toIso8601String(),
       'srtp': srtp || webrtc.isNotEmpty,
       if (webrtc.values.firstOrNull case final w?) ...w.toJson(),
+      if (roq.values.firstOrNull case final r?) ...r.toJson(),
       if (codec != null) 'codec': codec!.encodingName,
     };
   }

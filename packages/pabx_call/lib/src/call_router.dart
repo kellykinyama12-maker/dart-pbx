@@ -1130,6 +1130,7 @@ final class CallRouter {
       (_, 'tcp') => TransportProtocol.tcp,
       (_, 'ws') => TransportProtocol.ws,
       (_, 'wss') => TransportProtocol.wss,
+      (_, 'quic') => TransportProtocol.quic,
       _ => null,
     };
     final address = InternetAddress.tryParse(uri.host);
@@ -1172,6 +1173,7 @@ final class _SrtpOffer {
   const _SrtpOffer({
     required this.secureProfile,
     required this.dtlsProfile,
+    required this.roqProfile,
     required this.hasCrypto,
     required this.converted,
   });
@@ -1181,6 +1183,7 @@ final class _SrtpOffer {
     var inAudio = false;
     var secureProfile = false;
     var dtlsProfile = false;
+    var roqProfile = false;
     var hasCrypto = false;
     for (final raw
         in utf8.decode(req.bodyBytes(), allowMalformed: true).split('\n')) {
@@ -1191,6 +1194,7 @@ final class _SrtpOffer {
           final fields = line.split(RegExp(r'\s+'));
           secureProfile = fields.length > 2 && fields[2].contains('SAVP');
           dtlsProfile = fields.length > 2 && fields[2].startsWith('UDP/TLS/');
+          roqProfile = fields.length > 2 && fields[2].startsWith('QUIC/');
         }
       } else if (inAudio && line.startsWith('a=crypto:')) {
         hasCrypto = true;
@@ -1199,6 +1203,7 @@ final class _SrtpOffer {
     return _SrtpOffer(
       secureProfile: secureProfile,
       dtlsProfile: dtlsProfile,
+      roqProfile: roqProfile,
       hasCrypto: hasCrypto,
       converted: converted,
     );
@@ -1210,19 +1215,26 @@ final class _SrtpOffer {
   /// WebRTC's DTLS-SRTP (`UDP/TLS/RTP/SAVPF`).
   final bool dtlsProfile;
 
+  /// RTP over QUIC (`QUIC/RTP/AVP`).
+  final bool roqProfile;
+
   /// SDES keys (`a=crypto`) are offered.
   final bool hasCrypto;
 
   final bool converted;
 
-  bool acceptableTo(SrtpPolicy callee) =>
-      converted ||
-      switch (callee) {
-        SrtpPolicy.off => !secureProfile,
-        SrtpPolicy.optional => true,
-        SrtpPolicy.required => hasCrypto,
-        SrtpPolicy.dtls => dtlsProfile,
-      };
+  /// RTP over QUIC needs the media engine: both ends dial (the phones
+  /// are QUIC clients), so it can't go through untouched.
+  bool acceptableTo(SrtpPolicy callee) => roqProfile
+      ? converted
+      : converted ||
+          switch (callee) {
+            SrtpPolicy.off => !secureProfile,
+            SrtpPolicy.optional => true,
+            SrtpPolicy.required => hasCrypto,
+            SrtpPolicy.dtls => dtlsProfile,
+            SrtpPolicy.roq => roqProfile,
+          };
 }
 
 /// How [CallRouter.originate] rings the extension.

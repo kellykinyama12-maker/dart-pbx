@@ -14,10 +14,14 @@ dependencies:
     path: ../pabx_rtp
   pabx_webrtc:
     path: ../pabx_webrtc
+  pabx_roq:
+    path: ../pabx_roq
   pabx_media:
     path: ../pabx_media
 
 dev_dependencies:
+  dart_quiche:
+    path: ../../../dart-quiche
   media_codecs:
     path: ../../../media-codecs
   lints: ^5.0.0

@@ -342,6 +342,78 @@ List<String> sdpProtos(String sdp) => [
 /// WebRTC's DTLS-SRTP profile (`UDP/TLS/RTP/SAVP` or `SAVPF`).
 bool isDtlsProto(String proto) => proto.startsWith('UDP/TLS/RTP/SAVP');
 
+/// RTP over QUIC (`QUIC/RTP/AVP` or `QUIC/RTP/AVPF`,
+/// draft-dawkins-avtcore-sdp-rtp-quic).
+bool isRoqProto(String proto) => proto.startsWith('QUIC/RTP/');
+
+/// RoQ with SRTP inside QUIC (`QUIC/RTP/SAVP...`), which the engine
+/// doesn't terminate.
+bool isSecureRoqProto(String proto) => proto.startsWith('QUIC/RTP/SAVP');
+
+/// What a RoQ party's `m=` section says about its QUIC transport: none of
+/// it may reach the other side.
+const _roqAttributes = [
+  'setup', 'connection', 'fingerprint', 'rtcp-mux', 'rtcp', 'tls-id', //
+];
+
+bool _isRoqLine(String line) => _roqAttributes.any(
+      (a) => line == 'a=$a' || line.startsWith('a=$a:'),
+    );
+
+/// Removes the RoQ transport of `m=` section [index] of [sdp], which
+/// becomes plain `RTP/AVP` (or `RTP/AVPF`): the engine terminates it.
+String stripRoq(String sdp, int index) {
+  final out = <String>[];
+  var i = -1;
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      i++;
+      if (i == index) {
+        final f = line.split(' ');
+        if (f.length > 2) f[2] = f[2].substring('QUIC/'.length);
+        out.add(f.join(' '));
+        continue;
+      }
+    } else if (i == index && _isRoqLine(line)) {
+      continue;
+    }
+    out.add(line);
+  }
+  return '${out.join('\r\n')}\r\n';
+}
+
+/// Makes `m=` section [index] of [sdp] a RoQ one toward a party the
+/// engine terminates: [proto] and the [lines] (setup, connection,
+/// fingerprint, rtcp-mux) replace its own transport attributes.
+String setSdpRoq(
+  String sdp,
+  int index, {
+  required String proto,
+  required List<String> lines,
+}) {
+  final out = <String>[];
+  var i = -1;
+  for (final line in _lines(sdp)) {
+    if (line.startsWith('m=')) {
+      // At the end of the section: after any media-level c= and b=.
+      if (i == index) out.addAll(lines);
+      i++;
+      if (i == index) {
+        final f = line.split(' ');
+        if (f.length > 2) f[2] = proto;
+        out.add(f.join(' '));
+        continue;
+      }
+    } else if (i == index &&
+        (_isRoqLine(line) || line.startsWith('a=crypto:'))) {
+      continue;
+    }
+    out.add(line);
+  }
+  if (i == index) out.addAll(lines);
+  return '${out.join('\r\n')}\r\n';
+}
+
 /// The value of the first `a=[name]:` of `m=` section [index] of [sdp],
 /// else of the session (for attributes that may be either).
 String? sdpAttribute(String sdp, int index, String name) {

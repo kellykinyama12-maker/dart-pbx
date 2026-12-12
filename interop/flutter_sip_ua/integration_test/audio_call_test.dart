@@ -18,6 +18,10 @@
 // --dart-define=MEDIA=inprocess relays the audio through the PBX's own
 // media engine instead of phone to phone. --dart-define=HOLD=true puts the
 // call on hold and back, then checks audio flows again both ways.
+// --dart-define=ALICE_TRANSPORT=quic (with MEDIA=inprocess) makes Alice's
+// audio RTP over QUIC; --dart-define=NETWORK_CHANGE=true then moves her
+// to a new socket mid-call (as a Wi-Fi to mobile data switch would) and
+// checks audio flows again both ways.
 // --dart-define=ALICE_CODECS=pcmu --dart-define=BOB_CODECS=pcma (with
 // MEDIA=inprocess) makes the PBX translate between the two phones.
 // --dart-define=TRANSFER=blind (or attended) has Bob then transfer Alice
@@ -26,6 +30,7 @@
 // TRANSFER=pickup: Alice rings Bob and Carol picks the call up (*8).
 import 'dart:io';
 
+import 'package:flutter_sip_ua/sip/transport_quic_io.dart';
 import 'package:flutter_sip_ua/sip/audio/pcm_audio_sink.dart';
 import 'package:flutter_sip_ua/sip/audio/rtp_types.dart';
 import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
@@ -58,6 +63,8 @@ const _srtpOverride = {
 };
 
 SrtpMode _srtpOf(String user) => switch (_srtpOverride[user]) {
+  // roq is the extension's policy: the phone's media is RTP over QUIC.
+  'roq' => SrtpMode.off,
   final String name when name.isNotEmpty => SrtpMode.values.byName(name),
   _ => _srtp,
 };
@@ -69,6 +76,7 @@ String _srtpYaml(String user) => switch (_srtpOverride[user]) {
 
 const _media = String.fromEnvironment('MEDIA', defaultValue: 'direct');
 const _hold = bool.fromEnvironment('HOLD');
+const _networkChange = bool.fromEnvironment('NETWORK_CHANGE');
 const _transfer = String.fromEnvironment('TRANSFER');
 const _codecs = {
   'alice': String.fromEnvironment('ALICE_CODECS'),
@@ -89,6 +97,8 @@ void main() {
     SecurityContext.defaultContext.setTrustedCertificates(
       '$workspace/packages/pabx_server/test/fixtures/server_cert.pem',
     );
+    // QUIC phones: the PBX's test certificate is self-signed.
+    SipQuicTransport.verifyByDefault = false;
     final pbx = await PbxProcess.start(
       workspace: workspace,
       domain: _domain,
@@ -225,6 +235,30 @@ dialplan:
         bobHears.frames - bobBefore,
         greaterThan(minAfter),
         reason: 'alice -> bob after resume',
+      );
+    }
+
+    if (_networkChange) {
+      await alice.ua.networkChanged();
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final (aliceBefore, bobBefore) = (aliceHears.frames, bobHears.frames);
+      await Future<void>.delayed(_talkTime);
+      final minAfter = _talkTime.inSeconds * 50 * 3 ~/ 4;
+      // ignore: avoid_print
+      print(
+        'after the network change: alice heard '
+        '${aliceHears.frames - aliceBefore} frames, bob heard '
+        '${bobHears.frames - bobBefore} frames',
+      );
+      expect(
+        aliceHears.frames - aliceBefore,
+        greaterThan(minAfter),
+        reason: 'bob -> alice after the network change',
+      );
+      expect(
+        bobHears.frames - bobBefore,
+        greaterThan(minAfter),
+        reason: 'alice -> bob after the network change',
       );
     }
 
