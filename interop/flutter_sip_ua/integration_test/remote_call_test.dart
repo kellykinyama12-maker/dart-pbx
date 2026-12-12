@@ -8,7 +8,8 @@
 //     --dart-define=B_NUMBER=101 \
 //     --dart-define=A_TRANSPORT=udp --dart-define=B_TRANSPORT=wss
 //
-// A_TRANSPORT / B_TRANSPORT: udp (5060), tls (5061), wss (443).
+// A_TRANSPORT / B_TRANSPORT: udp (5060), tls (5061), wss (443), quic (UDP 443,
+// the server's chain validated against the OS roots).
 // SRTP=required|optional makes both phones use SDES-SRTP. Credentials
 // are passed on the command line only, never committed.
 import 'package:flutter_sip_ua/sip/sip_user_agent.dart';
@@ -30,6 +31,7 @@ Uri _serverUri(String transport) => switch (transport) {
   'tcp' => Uri.parse('sip:$_domain:5060;transport=tcp'),
   'tls' => Uri.parse('sip:$_domain:5061;transport=tls'),
   'wss' => Uri.parse('wss://$_domain:443'),
+  'quic' => Uri.parse('sip:$_domain:443;transport=quic'),
   _ => throw ArgumentError.value(transport, 'transport'),
 };
 
