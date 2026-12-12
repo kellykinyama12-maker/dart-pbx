@@ -88,12 +88,16 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 ///
 /// **RTP over QUIC.** A party whose SDP is `QUIC/RTP/AVP` (or `AVPF`), or
 /// whose policy is [MediaSecurity.roq], gets a [RoqLeg]: the engine is
-/// the QUIC server on that leg's port (`a=setup:passive`, its certificate
-/// in `a=fingerprint` for the party to pin, RTP and RTCP on flow 0); the
-/// other party sees plain `RTP/AVP` (or SDES-SRTP by its policy). The
-/// party's connection follows it across address changes. Asking the
-/// engine to be the QUIC client (`a=setup:passive`) or SRTP inside QUIC
-/// (`QUIC/RTP/SAVP`) gets 501.
+/// the QUIC server (`a=setup:passive`, its certificate in `a=fingerprint`
+/// for the party to pin) and the party must present the certificate its
+/// own `a=fingerprint` names (mutual TLS). All of a party's RoQ streams
+/// (audio, video) share one connection, on the first one's port: the
+/// first `a=connection:new`, the others `a=connection:existing`, each
+/// stream's flow identifier its `m=` index, RTP and RTCP on it. The other
+/// party sees plain `RTP/AVP` (or SDES-SRTP by its policy). The party's
+/// connection follows it across address changes. Asking the engine to be
+/// the QUIC client (`a=setup:passive`), SRTP inside QUIC
+/// (`QUIC/RTP/SAVP`) or RoQ without a SHA-256 `a=fingerprint` gets 501.
 ///
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
@@ -264,6 +268,12 @@ final class InProcessMediaEngine implements MediaEngine {
         if (sdpAttribute(sdp, i, 'setup') == 'passive') {
           return _error(501, 'a=setup:passive: the engine is a QUIC server');
         }
+        if (!sdpAttribute(sdp, i, 'fingerprint')
+            .toString()
+            .toLowerCase()
+            .startsWith('sha-256 ')) {
+          return _error(501, 'RoQ needs a SHA-256 a=fingerprint');
+        }
       }
     }
     final ports = <(int, int)?>[];
@@ -304,10 +314,15 @@ final class InProcessMediaEngine implements MediaEngine {
       RoqLeg? roq;
       if (isRoqProto(protos[i])) {
         fromRoq = true;
-        roq = sender.roq[i] ??= RoqLeg(mine, roqIdentity);
+        roq = sender.roqFor(
+          i,
+          mine,
+          roqIdentity,
+          shared: sdpAttribute(sdp, i, 'connection') == 'existing',
+        )..remote(fingerprint: sdpAttribute(sdp, i, 'fingerprint'));
         sender.protos[i] = protos[i];
       } else {
-        sender.roq.remove(i)?.close();
+        sender.dropRoq(i);
       }
       // A browser receiving: offers by its policy, answers to its offer.
       final peerWebRtc = op == 'offer'
@@ -331,10 +346,10 @@ final class InProcessMediaEngine implements MediaEngine {
               (peerPolicy == null && peer.roq.containsKey(i))
           : peer.roq.containsKey(i);
       if (peerRoq) {
-        peer.roq[i] ??= RoqLeg(theirs, roqIdentity);
+        peer.roqFor(i, theirs, roqIdentity, shared: true);
         toRoq.add(i);
       } else if (op == 'offer') {
-        peer.roq.remove(i)?.close();
+        peer.dropRoq(i);
       }
 
       final address = m.address;
@@ -347,10 +362,13 @@ final class InProcessMediaEngine implements MediaEngine {
         );
       }
       ports.add(
-        (
-          theirs.rtpPort,
-          peerWebRtc || peerRoq ? theirs.rtpPort : theirs.rtcpPort,
-        ),
+        peerRoq
+            // All of a RoQ party's streams: the one connection's port.
+            ? (peer.roq[i]!.leg.rtpPort, peer.roq[i]!.leg.rtpPort)
+            : (
+                theirs.rtpPort,
+                peerWebRtc ? theirs.rtpPort : theirs.rtcpPort,
+              ),
       );
       if (srtpPolicy != null) {
         final rewrite = op == 'offer'
@@ -443,7 +461,9 @@ final class InProcessMediaEngine implements MediaEngine {
             op == 'offer' ? 'QUIC/RTP/AVP' : peer.protos[i] ?? 'QUIC/RTP/AVP',
         lines: [
           'a=setup:passive',
-          'a=connection:new',
+          identical(peer.roq[i]!.leg, peer.legs[i])
+              ? 'a=connection:new'
+              : 'a=connection:existing',
           'a=fingerprint:${roqIdentity.fingerprint}',
           'a=rtcp-mux',
         ],
@@ -851,8 +871,43 @@ final class _Party {
   /// browser), and what its own SDP said: protocol, `a=mid`, BUNDLE.
   final Map<int, WebRtcLeg> webrtc = {};
 
-  /// Per stream: the engine's RoQ termination toward this party.
+  /// Per stream: the engine's RoQ termination toward this party (one
+  /// connection for all its RoQ streams).
   final Map<int, RoqLeg> roq = {};
+  RoqLeg? _roqOwner;
+
+  /// Stream [index]'s RoQ termination: the party's connection when
+  /// [shared] and it has one, else a new one on [leg].
+  RoqLeg roqFor(
+    int index,
+    RelayLeg leg,
+    RoqIdentity identity, {
+    required bool shared,
+  }) {
+    final have = roq[index];
+    if (have != null) return have;
+    final owner = _roqOwner;
+    if (shared && owner != null) {
+      owner.addFlow(index, leg);
+      return roq[index] = owner;
+    }
+    final r = RoqLeg(leg, identity, flowId: index);
+    _roqOwner ??= r;
+    return roq[index] = r;
+  }
+
+  /// Stream [index] is no longer RoQ.
+  void dropRoq(int index) {
+    final r = roq.remove(index);
+    if (r == null) return;
+    if (roq.values.any((o) => identical(o, r))) {
+      r.removeFlow(index);
+      return;
+    }
+    r.close();
+    if (identical(_roqOwner, r)) _roqOwner = null;
+  }
+
   final Map<int, String> protos = {};
   final Map<int, String> mids = {};
   bool bundle = false;

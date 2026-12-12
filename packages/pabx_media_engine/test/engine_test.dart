@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dart_quiche/dart_quiche.dart'
+    show EcdsaCert, generateSelfSignedP256Cert;
 import 'package:dart_quiche/roq.dart';
 import 'package:media_codecs/media_codecs.dart';
 import 'package:pabx_media/pabx_media.dart';
@@ -885,6 +887,7 @@ void main() {
 
   group('RTP over QUIC', () {
     final security = <bool, MediaSecurity?>{};
+    final phoneCert = generateSelfSignedP256Cert();
 
     setUp(() async {
       await engine.close();
@@ -900,13 +903,23 @@ void main() {
 
     /// A RoQ phone's SDP (draft-dawkins-avtcore-sdp-rtp-quic): it dials
     /// the engine (active), so its own port is the discard port.
-    String roqSdp(String user,
-            {String setup = 'active', String proto = 'QUIC/RTP/AVP'}) =>
+    String roqSdp(
+      String user, {
+      String setup = 'active',
+      String proto = 'QUIC/RTP/AVP',
+      EcdsaCert? cert,
+      bool fingerprint = true,
+      bool video = false,
+    }) =>
         'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
         'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
         'm=audio 9 $proto 0 101\r\n'
         'a=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\n'
-        'a=setup:$setup\r\na=connection:new\r\na=rtcp-mux\r\n';
+        'a=setup:$setup\r\na=connection:new\r\na=rtcp-mux\r\n'
+        '${fingerprint ? 'a=fingerprint:${roqFingerprint(cert ?? phoneCert)}\r\n' : ''}'
+        '${video ? 'm=video 9 $proto 96\r\na=rtpmap:96 VP8/90000\r\n'
+            'a=setup:$setup\r\na=connection:existing\r\na=rtcp-mux\r\n'
+            '${fingerprint ? 'a=fingerprint:${roqFingerprint(cert ?? phoneCert)}\r\n' : ''}' : ''}';
 
     String? attr(String sdp, String name) =>
         RegExp('^a=$name:(.*)\$', multiLine: true)
@@ -917,6 +930,8 @@ void main() {
 
     /// A RoQ phone dialling the engine port in [toPhone], pinning the
     /// fingerprint there; returns its session and what it receives.
+    final flows = <(int, Uint8List)>[];
+
     Future<(RoqSession, StreamController<Uint8List>)> dial(
       String toPhone,
     ) async {
@@ -926,7 +941,11 @@ void main() {
         server: (address: _lo, port: _audioPort(toPhone)),
         send: (d, a, p) => socket.send(d, a, p),
         pinnedCertSha256: roqFingerprintDigest(attr(toPhone, 'fingerprint')!),
-      )..onPacket = (_, p) => got.add(p);
+        clientCertificate: phoneCert,
+      )..onPacket = (flow, p) {
+          if (flow == 0) got.add(p);
+          flows.add((flow, p));
+        };
       socket.listen((e) {
         if (e != RawSocketEvent.read) return;
         Datagram? d;
@@ -1021,6 +1040,86 @@ void main() {
         ));
         expect(r.statusCode, 501, reason: sdp);
       }
+    });
+
+    test('a RoQ phone without a fingerprint gets 501', () async {
+      final r = await engine.request(RtpengineRequest(
+        method: 'POST',
+        path: '/calls/c1/offer',
+        body: {'fromTag': 'a-leg', 'sdp': roqSdp('alice', fingerprint: false)},
+      ));
+      expect(r.statusCode, 501);
+    });
+
+    test('audio and video share one connection, one flow each', () async {
+      final camera = await _Phone.bind();
+      addTearDown(camera.close);
+      final toBob = (await client.offer(OfferRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              sdp: roqSdp('alice', video: true))))
+          .sdp;
+      expect(toBob, contains('m=video '));
+      expect(toBob, contains(' RTP/AVP 96'));
+      final bobSdp = '${_sdp('bob', bob.port)}'
+          'm=video ${camera.port} RTP/AVP 96\r\na=rtpmap:96 VP8/90000\r\n';
+      final toAlice = (await client.answer(AnswerRequest(
+              callId: 'c1', fromTag: 'a-leg', toTag: 'b-leg', sdp: bobSdp)))
+          .sdp;
+      final ports = parseSdpMedia(toAlice).map((m) => m.port).toList();
+      expect(ports, hasLength(2));
+      expect(ports[1], ports[0], reason: 'one connection, one port');
+      expect(toAlice, contains('a=connection:new'));
+      expect(toAlice, contains('a=connection:existing'));
+
+      final (roq, _) = await dial(toAlice);
+      final atCamera = camera.next();
+      roq.sendPacket(1, rtp(1, [5]));
+      expect((await atCamera).data, rtp(1, [5]));
+      final atBob = bob.next();
+      roq.sendPacket(0, rtp(2, [6]));
+      expect((await atBob).data, rtp(2, [6]));
+
+      final toVideo = parseSdpMedia(toBob)[1].port;
+      camera.send(rtp(3, [7]), toVideo);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(flows.where((f) => f.$1 == 1).map((f) => f.$2), [
+        rtp(3, [7])
+      ]);
+    });
+
+    test('only the phone whose certificate its SDP names gets in', () async {
+      final toAlice = (await client.answer(await () async {
+        await client.offer(
+            OfferRequest(callId: 'c1', fromTag: 'a-leg', sdp: roqSdp('alice')));
+        return AnswerRequest(
+            callId: 'c1',
+            fromTag: 'a-leg',
+            toTag: 'b-leg',
+            sdp: _sdp('bob', bob.port));
+      }()))
+          .sdp;
+      final socket = await RawDatagramSocket.bind(_lo, 0);
+      addTearDown(socket.close);
+      final intruder = RoqSession.client(
+        server: (address: _lo, port: _audioPort(toAlice)),
+        send: (d, a, p) => socket.send(d, a, p),
+        pinnedCertSha256: roqFingerprintDigest(attr(toAlice, 'fingerprint')!),
+        clientCertificate: generateSelfSignedP256Cert(),
+      );
+      addTearDown(intruder.close);
+      socket.listen((e) {
+        if (e != RawSocketEvent.read) return;
+        Datagram? d;
+        while ((d = socket.receive()) != null) {
+          intruder.receive(d!.data, d.address, d.port);
+        }
+      });
+      intruder.start();
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(intruder.connected, isFalse);
+      // The phone itself still connects.
+      await dial(toAlice);
     });
   });
 }

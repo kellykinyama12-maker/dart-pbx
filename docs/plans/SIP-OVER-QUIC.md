@@ -155,11 +155,30 @@ of CPU on the 1-vCPU server).
   audio on Windows (`audio_call_test`): a RoQ phone calling a UDP phone
   through hold and a network change, a UDP phone calling a RoQ phone, and
   RoQ to RoQ, each with no packet dropped.
-- **Gaps**: no RoQ-specific rate adaptation (QUIC's congestion control
-  doesn't count DATAGRAMs yet in dart-quiche), no video over RoQ, one RTP
-  session per connection (flow 0), and the PBX accepts the first client to
-  complete the handshake on the leg's port (as symmetric RTP latches): the
-  port is only in the SDP the phone receives.
+- **Closed since** (Dec 2026):
+  - *Who gets in*: the phone's SDP names its own certificate
+    (`a=fingerprint`) and the PBX requires that certificate in the QUIC
+    handshake (mutual TLS, as DTLS-SRTP binds parties, RFC 8122); its
+    first packets wait if they outrun the SDP. RoQ without a SHA-256
+    fingerprint gets 501. Before, the first client to finish the
+    handshake on the port got the leg.
+  - *Several streams per connection, video*: all of a party's RoQ
+    streams share one connection on the first one's port (the first
+    `a=connection:new`, the rest `a=connection:existing`), each stream's
+    flow identifier its `m=` index (draft-14 §5.1 allows static
+    mapping). flutter_sip_ua sends video on it (flow 1).
+  - *Congestion control*: dart-quiche computed a congestion window but
+    never applied it. It now holds new STREAM and DATAGRAM data while
+    the window is full; DATAGRAMs count as in flight; queued ones beyond
+    32 drop the oldest. The rate it allows (window / RTT) drives a
+    `RateAdaptiveEncoder` for video (draft-14 §8.2) and shows in the
+    engine's call stats (`roqSendRateBps`, `roqRttMs`,
+    `roqDatagramsDropped`).
+  - A flutter_sip_ua bug found on the way: re-offers of a video call
+    (the INVITE after a 407, hold) dropped its video.
+- **Left**: G.711 audio has no rate to adapt (a codec like Opus would);
+  the client keeps one connection ID for its connection, so an observer
+  can link its addresses across a move.
 
 **Q2 (Dec 2026), all but the real-phone test:** connection migration in
 `sip_quic` (server and client sides) and the `SipQuicTransport` in

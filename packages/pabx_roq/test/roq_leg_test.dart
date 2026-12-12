@@ -7,6 +7,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dart_quiche/dart_quiche.dart'
+    show EcdsaCert, generateSelfSignedP256Cert;
 import 'package:dart_quiche/roq.dart';
 import 'package:pabx_roq/pabx_roq.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
@@ -49,16 +51,18 @@ Future<void> _until(bool Function() ok, [String what = 'condition']) async {
 
 /// The RoQ party: a client session on a socket of its own.
 final class _RoqPhone {
-  _RoqPhone(this.socket, RoqAddress server, Uint8List pin) {
+  _RoqPhone(this.socket, RoqAddress server, Uint8List pin, this.cert) {
     session = RoqSession.client(
       server: server,
       send: (d, a, p) => socket.send(d, a, p),
       pinnedCertSha256: pin,
+      clientCertificate: cert,
     )..onPacket = (flow, p) => got.add((flow, p));
     _listen();
   }
 
   RawDatagramSocket socket;
+  final EcdsaCert cert;
   late final RoqSession session;
   final got = <(int, Uint8List)>[];
 
@@ -91,6 +95,7 @@ void main() {
   final got = <Datagram>[];
   late _RoqPhone party;
   final identity = RoqIdentity();
+  final phoneCert = generateSelfSignedP256Cert();
   var base = 44000;
 
   setUp(() async {
@@ -114,7 +119,10 @@ void main() {
       await RawDatagramSocket.bind(_lo, 0),
       (address: _lo, port: roqSide.rtpPort),
       roqFingerprintDigest(identity.fingerprint)!,
+      phoneCert,
     );
+    // The phone's SDP announced its certificate.
+    expect(roq.remote(fingerprint: roqFingerprint(phoneCert)), isTrue);
   });
 
   tearDown(() async {
@@ -165,5 +173,61 @@ void main() {
     phone.send(_rtp(3), _lo, phoneSide.rtpPort);
     await _until(() => party.got.isNotEmpty, 'after the move');
     expect(party.got.single.$2, _rtp(3));
+  });
+
+  test('a client without the announced certificate is refused', () async {
+    final impostor = _RoqPhone(
+      await RawDatagramSocket.bind(_lo, 0),
+      (address: _lo, port: roqSide.rtpPort),
+      roqFingerprintDigest(identity.fingerprint)!,
+      generateSelfSignedP256Cert(),
+    );
+    addTearDown(() {
+      impostor.session.close();
+      impostor.socket.close();
+    });
+    impostor.session.start();
+    await _until(
+        () => roq.session.failure != null || impostor.session.failure != null,
+        'refusal');
+    expect(roq.connected, isFalse);
+    // The real phone still gets in afterwards.
+    party.session.start();
+    await _until(() => roq.connected, 'the real phone');
+  });
+
+  test('a second stream (video) rides the same connection', () async {
+    final videoSide = await RelayLeg.open(pool);
+    final videoPeer = await RelayLeg.open(pool);
+    addTearDown(() async {
+      await videoSide.close();
+      await videoPeer.close();
+    });
+    bridgeLegs(videoSide, videoPeer);
+    roq.addFlow(1, videoSide);
+    final camera = await RawDatagramSocket.bind(_lo, 0);
+    addTearDown(camera.close);
+    final atCamera = <Datagram>[];
+    camera.listen((e) {
+      if (e != RawSocketEvent.read) return;
+      Datagram? d;
+      while ((d = camera.receive()) != null) {
+        atCamera.add(d!);
+      }
+    });
+    videoPeer.setTarget(MediaTarget(_lo, camera.port, camera.port));
+
+    party.session.start();
+    await _until(() => roq.connected, 'handshake');
+    party.session.sendPacket(1, _rtp(5));
+    party.session.sendPacket(0, _rtp(6));
+    await _until(() => atCamera.isNotEmpty && got.isNotEmpty, 'both flows');
+    expect(atCamera.single.data, _rtp(5));
+    expect(got.single.data, _rtp(6));
+
+    await _send(camera, _rtp(7), videoPeer.rtpPort);
+    await _until(() => party.got.any((g) => g.$1 == 1), 'video back');
+    expect(party.got.firstWhere((g) => g.$1 == 1).$2, _rtp(7));
+    expect(roq.flows.keys, [0, 1]);
   });
 }
