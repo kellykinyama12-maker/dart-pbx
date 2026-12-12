@@ -302,7 +302,10 @@ final class InProcessMediaEngine implements MediaEngine {
       if (isDtlsProto(protos[i])) {
         fromWebRtc = true;
         webrtc = sender.webrtc[i] ??= WebRtcLeg(mine, dtlsIdentity);
-        webrtc.remote(fingerprint: sdpAttribute(sdp, i, 'fingerprint'));
+        webrtc.remote(
+          fingerprint: sdpAttribute(sdp, i, 'fingerprint'),
+          ice: sdpAttribute(sdp, i, 'ice-ufrag') != null,
+        );
         sender
           ..protos[i] = protos[i]
           ..mids[i] = sdpAttribute(sdp, i, 'mid') ?? '$i'

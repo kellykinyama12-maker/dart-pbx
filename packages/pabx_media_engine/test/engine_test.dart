@@ -738,8 +738,32 @@ void main() {
       DtlsIdentity id,
       String toBrowser,
     ) async {
-      final dtls =
-          DtlsClient(_lo, _audioPort(toBrowser), certificate: id.certificate);
+      final dtls = DtlsClient(
+        _lo,
+        _audioPort(toBrowser),
+        certificate: id.certificate,
+        // ICE first, as a browser does: the engine takes DTLS only from an
+        // address that passed a check.
+        beforeHandshake: (s) async {
+          final check = Stun.build(
+            Stun.bindingRequest,
+            Uint8List(12)..[11] = 1,
+            [
+              (
+                Stun.username,
+                Uint8List.fromList(
+                    utf8.encode('${attr(toBrowser, 'ice-ufrag')}:brws')),
+              ),
+              (Stun.useCandidate, Uint8List(0)),
+            ],
+            key: attr(toBrowser, 'ice-pwd'),
+          );
+          while (s.send(check, _lo, _audioPort(toBrowser)) == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 2));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        },
+      );
       addTearDown(dtls.close);
       await dtls.connect().timeout(const Duration(seconds: 20));
       final got = StreamController<Uint8List>.broadcast();

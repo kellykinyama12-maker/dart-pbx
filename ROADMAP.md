@@ -186,8 +186,12 @@ above.
   `media_termination`, shared with rtpengine_dart), checks its certificate
   against its SDP fingerprint, and keys the leg's own SRTP
   (`SRTP_AES128_CM_HMAC_SHA1_80`); rtcp-mux; the other party sees plain RTP
-  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. Left: real
-  browsers (the exit), Opus transcoding, trickle ICE, TURN.
+  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. When the browser's
+  SDP has ICE credentials, DTLS is taken only from an address that passed
+  a check; media to it stops when the selected pair goes 30 s without a
+  valid check (RFC 7675 consent, the ICE-lite side's part) and resumes
+  with the next one. Left: real browsers (the exit), Opus transcoding,
+  trickle ICE, TURN.
 
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.

@@ -129,6 +129,10 @@ final class RelayLeg {
   /// before the handshake): nothing goes out unencrypted.
   bool keysPending = false;
 
+  /// No media to the party (what it sends is still relayed): a WebRTC
+  /// party whose consent to receive expired (RFC 7675).
+  bool sendPaused = false;
+
   MediaTarget? _target;
   MediaTarget? _signalled;
 
@@ -300,14 +304,16 @@ final class RelayLeg {
   bool _send(Uint8List data, {required bool rtcp}) {
     final media = sendMedia;
     if (media != null) {
-      if (_closed || keysPending || !media(data, rtcp: rtcp)) return false;
+      if (_closed || keysPending || sendPaused || !media(data, rtcp: rtcp)) {
+        return false;
+      }
       counters
         ..packetsOut += 1
         ..bytesOut += data.length;
       return true;
     }
     final t = _target;
-    if (_closed || t == null || keysPending) return false;
+    if (_closed || t == null || keysPending || sendPaused) return false;
     final outbound = srtpOut;
     if (outbound != null) {
       data = rtcp ? outbound.protectRtcp(data) : outbound.protectRtp(data);

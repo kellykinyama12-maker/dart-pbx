@@ -215,4 +215,71 @@ void main() {
     await _settle();
     expect(browserLeg.counters.packetsOut, 0);
   });
+
+  test('with ICE in the SDP, DTLS waits for a valid check', () async {
+    final browserId = DtlsIdentity();
+    webrtc.remote(fingerprint: browserId.fingerprint, ice: true);
+    final dtls = DtlsClient(
+      _lo,
+      browserLeg.rtpPort,
+      certificate: browserId.certificate,
+      srtpProfiles: const [0x0001],
+    );
+    addTearDown(dtls.close);
+    final connected = dtls.connect();
+    await _settle(300);
+    expect(webrtc.dtlsBeforeIce, greaterThan(0));
+    expect(webrtc.connected, isFalse);
+    expect(browserLeg.target, isNull, reason: 'DTLS latched nothing');
+
+    // The check from the same socket; the ClientHello's resend completes.
+    while (dtls.socket.send(check('${webrtc.ice.ufrag}:them', webrtc.ice.pwd),
+            _lo, browserLeg.rtpPort) ==
+        0) {
+      await _settle(2);
+    }
+    await connected.timeout(const Duration(seconds: 20));
+    await _settle(100);
+    expect(webrtc.connected, isTrue);
+    expect(webrtc.selectedPort, dtls.socket.port);
+  });
+
+  test('consent expires 30 s after the last check, and comes back', () async {
+    var now = DateTime(2026);
+    webrtc.close();
+    webrtc = WebRtcLeg(browserLeg, identity, clock: () => now);
+    final browser = await _Socket.bind();
+    addTearDown(browser.socket.close);
+    Future<void> consent(int id) => browser.send(
+          check('${webrtc.ice.ufrag}:them', webrtc.ice.pwd, id: id),
+          browserLeg.rtpPort,
+        );
+    await consent(1);
+    await _settle();
+    browserLeg.keysPending = false; // as if DTLS were done; plain RTP here
+    browser.got.clear();
+    Future<int> media(int seq) async {
+      await phone.send(_rtp(seq), phoneLeg.rtpPort);
+      await _settle(50);
+      final n = browser.got.length;
+      browser.got.clear();
+      return n;
+    }
+
+    expect(await media(1), 1);
+    now = now.add(const Duration(seconds: 25));
+    webrtc.checkConsent();
+    expect(webrtc.consentExpired, isFalse);
+    now = now.add(const Duration(seconds: 6));
+    webrtc.checkConsent();
+    expect(webrtc.consentExpired, isTrue);
+    expect(await media(2), 0, reason: 'no media without consent');
+    expect(webrtc.toJson(), containsPair('consentExpired', true));
+
+    await consent(2);
+    await _settle();
+    browser.got.clear();
+    expect(webrtc.consentExpired, isFalse);
+    expect(await media(3), 1);
+  });
 }
