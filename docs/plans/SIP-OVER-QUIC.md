@@ -176,9 +176,16 @@ of CPU on the 1-vCPU server).
     `roqDatagramsDropped`).
   - A flutter_sip_ua bug found on the way: re-offers of a video call
     (the INVITE after a 407, hold) dropped its video.
-- **Left**: G.711 audio has no rate to adapt (a codec like Opus would);
-  the client keeps one connection ID for its connection, so an observer
-  can link its addresses across a move.
+- **Left**: G.711 audio has no rate to adapt (a codec like Opus would).
+
+**Gaps closed after Q3:** a new connection ID per move (RFC 9000 §9.5):
+both ends keep the other supplied with spare IDs, and a client's rebind
+or the server following a client switches to an unused one and retires
+the old (dart-quiche, `sip_quic`, RoQ, flutter_sip_ua), so an observer
+can't link a phone's addresses; and the congestion window and RTT
+estimate restart on a new path (§9.4; not for a port-only NAT
+rebinding). Found on the way: a NEW_CONNECTION_ID retiring the active ID
+left the connection sending to it.
 
 **Q2 (Dec 2026), all but the real-phone test:** connection migration in
 `sip_quic` (server and client sides) and the `SipQuicTransport` in
@@ -194,10 +201,9 @@ the debug prints. Q2 also found and fixed a loss-recovery bug: data lost
 in 1-RTT packets after the handshake was never retransmitted (the
 dropped Initial space stayed in flight, so every PTO probed it).
 
-Left: the real-phone test (Wi-Fi off and on mid-call), iOS chain
-validation (no file access to its roots: validity and name only), a new
-connection ID per migration (the client keeps one, so an observer can
-link its addresses), and resetting congestion state on a path change.
+Left: the real-phone test (Wi-Fi off and on mid-call) and iOS chain
+validation (no file access to its roots: validity and name only). The
+connection-ID and congestion-reset gaps are closed (below Q3).
 
 **Gate:** start Q0 when there is a concrete mobile client to serve. Q1
 onward only after a "go" from Q0. Track the IETF in case SIPCORE takes
