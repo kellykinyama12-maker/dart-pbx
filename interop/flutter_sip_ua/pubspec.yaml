@@ -17,6 +17,12 @@ dependencies:
   pabx_ari_client:
     path: ../../packages/pabx_ari_client
 
+# flutter_sip_ua's SIP over QUIC: the sibling dart-quiche checkout, as
+# dart_sip's sip_quic uses (flutter_sip_ua pins a git commit).
+dependency_overrides:
+  dart_quiche:
+    path: ../../../dart-quiche
+
 dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:

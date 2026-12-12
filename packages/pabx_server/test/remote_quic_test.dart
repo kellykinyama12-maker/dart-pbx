@@ -5,8 +5,8 @@
 //   B_PASS=... [A_NUMBER=100 B_NUMBER=101] \
 //     dart test test/remote_quic_test.dart -t interop
 //
-// The server's certificate is checked for validity and against DOMAIN
-// (no chain validation: dart_quiche has no OS root store).
+// The server's certificate chain is validated against the OS root
+// store, and its name against DOMAIN.
 @Tags(['interop'])
 @Timeout(Duration(seconds: 120))
 library;
@@ -114,5 +114,34 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 2));
     expect(await incoming.hangup().timeout(_wait), 200);
     await call.remoteHangup.timeout(_wait);
+  });
+
+  test('a call survives the QUIC phone changing address', () async {
+    final ringing = a.incomingCalls.first;
+    final call = await b.call(_aNumber);
+    final incoming = await ringing.timeout(_wait);
+    incoming.answer();
+    expect((await call.finalResponse.timeout(_wait)).statusCode, 200);
+
+    // As on a network switch: a new socket, so a new address and port.
+    final before = aTransport.localEndpoint.port;
+    await aTransport.rebind();
+    expect(aTransport.localEndpoint.port, isNot(before));
+    await Future<void>.delayed(const Duration(seconds: 2));
+
+    // The server's BYE goes where A registered from: the connection
+    // has moved, and takes it to A's new address.
+    expect(await call.hangup().timeout(_wait), 200);
+    await incoming.remoteHangup.timeout(_wait);
+    expect(aTransport.activeConnections, 1);
+  });
+
+  test('after the move the QUIC phone still calls out', () async {
+    final ringing = b.incomingCalls.first;
+    final call = await a.call(_bNumber);
+    final incoming = await ringing.timeout(_wait);
+    incoming.answer();
+    expect((await call.finalResponse.timeout(_wait)).statusCode, 200);
+    expect(await call.hangup().timeout(_wait), 200);
   });
 }

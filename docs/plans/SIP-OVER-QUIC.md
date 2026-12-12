@@ -44,13 +44,13 @@ What it provides that this plan needs:
 |---|---|
 | QUIC v1/v2 client and **server** (RFC 9000, 9369) | ✅ |
 | TLS 1.3 inside QUIC (RFC 9001), RSA or ECDSA server certificates from PEM | ✅ The SBC's Let's Encrypt RSA certificate works as is |
-| Certificate validation with a trust store | ✅ Roots must be supplied (no OS root store yet) |
+| Certificate validation with a trust store | ✅ Against supplied roots or the OS's (`loadSystemTrustStore`: Linux/BSD/macOS bundles, Android, Windows; not iOS) |
 | Loss recovery and congestion control (Reno, CUBIC, BBRv2) | ✅ |
 | `DATAGRAM` frames (RFC 9221), for media (RoQ) | ✅ |
 | 0-RTT | ✅ in-process (a public-server interop issue is open) |
 | Retry and `NEW_TOKEN` (address validation) | ✅ |
 | WebTransport over HTTP/3 (for browsers, Q4) | ✅ |
-| Connection migration | 🟨 The protocol state machine is ready; rebinding the socket when the network changes is the application's job, so the client transport must do it |
+| Connection migration | ✅ Path validation per challenge (`isPathChallengeAnswered`); routing by connection ID and the socket rebind are the transport's job, done in `sip_quic` and flutter_sip_ua |
 
 Open questions for the Q0 spike:
 - **CPU cost.** Packet protection runs in Dart (pointycastle). SIP
@@ -84,16 +84,26 @@ fallback if Q0 shows the pure-Dart cost is too high for media.
   INVITE's stream, then FIN). The responder ends its side with the final
   response; a final response repeated after that (a 2xx retransmission)
   is dropped, QUIC being reliable.
-- **Keep-alive:** the side that opened a connection sends a CRLF-only
-  stream every 25 s (RFC 5626 style; dart-quiche has no public PING), and
-  both sides set a 5-minute QUIC idle timeout.
+- **Keep-alive:** the side that opened a connection sends a QUIC PING
+  every 25 s, and both sides set a 5-minute QUIC idle timeout.
+- **Migration** (RFC 9000 §9): datagrams are matched to connections by
+  connection ID. When an authenticated 1-RTT packet newer than any before
+  comes from a new address, the server moves the connection there and
+  validates it with a PATH_CHALLENGE, sending at most three times what
+  it received from it until answered; an address that doesn't answer in
+  3 s is dropped for the last validated one. Replayed or delayed packets
+  move nothing; only clients migrate. Every address a client had stays an
+  alias of its connection, so the registrar's binding (the address it
+  registered from) keeps reaching it. Clients rebind their socket when
+  the host's addresses change or the socket fails (`rebind()`, and
+  `SipUserAgent.networkChanged()` in flutter_sip_ua), announcing the move
+  with a PING.
 - **Config:**
   `- {transport: quic, port: 443, certificate: ..., privateKey: ...}`
   next to `wss` on TCP 443; open `ufw allow 443/udp`.
 - **Security:** the same digest auth and guard as other transports. A
-  dialled peer's certificate is checked for validity and, when the caller
-  names it, its host name; full chain validation needs a trust store
-  (dart-quiche has no OS root store).
+  dialled peer's certificate chain is validated against the configured
+  roots or the OS's, and its host name when the caller names it.
 
 The ALPN, port and per-transaction streams differ from the first draft
 of this plan (`x-sip`, 5063, one stream per connection): chosen when Q1
@@ -105,18 +115,32 @@ started. Revisit them if the IETF takes up SIP over QUIC.
 |---|---|---|
 | Q0 Spike | A SIP-framed echo over dart-quiche (its `bin/echo_server.dart` as a start); measure handshake time, CPU per message and per media-sized datagram, and a client network switch with socket rebind | A short report: go or no-go, and whether media (Q3) is affordable in pure Dart |
 | Q1 Server transport ✅ | `sip_quic` with framing, connection table, keepalive; the PBX listens on QUIC | Loopback tests: register and call over QUIC; QUIC ⇄ UDP calls through the PBX (both ways, `quic_call_test.dart`) |
-| Q2 Client | QUIC transport in flutter_sip_ua (Android, iOS, Windows) | A call survives switching Wi-Fi off and on, on a real phone |
+| Q2 Client 🟨 | QUIC transport in flutter_sip_ua (Android, iOS, Windows) | A call survives switching Wi-Fi off and on, on a real phone (done: in tests, through a NAT rebinding and a socket rebind, locally and against the SBC) |
 | Q3 Media over QUIC | RoQ (RTP in QUIC datagrams, RFC 9221) between flutter_sip_ua and the relay, negotiated in SDP; relay converts to RTP/SRTP for other parties | Audio survives the same network switch |
 | Q4 Browsers (optional) | SIP over WebTransport (HTTP/3), if browser support and a use case exist | A browser registers over WebTransport |
 
 **Q1 done (Dec 2026)** without a separate Q0 report: SIP signalling is
 light, and the handshake costs are those measured for DTLS (about 12 ms
-of CPU on the 1-vCPU server). Not done yet: connection migration (the
-client has to rebind its socket, Q2), media (Q3). Gaps found in
-dart-quiche, for upstream: no public PING, no `installInitialKeys`
-export, no readable-stream event (the transport scans `streamIds`), a
-standalone FIN isn't visible to the application, and debug prints in
-the TLS code.
+of CPU on the 1-vCPU server). Not done yet: media (Q3).
+
+**Q2 (Dec 2026), all but the real-phone test:** connection migration in
+`sip_quic` (server and client sides) and the `SipQuicTransport` in
+flutter_sip_ua (`sip:host;transport=quic`), with chain validation against
+the OS roots. Tested: a NAT that changes its mapping, a client that
+rebinds its socket, a replayed packet, a diverted packet whose path never
+answers (`sip_quic`); a flutter_sip_ua call kept through a rebind
+(interop matrix); a call kept through a rebind against the SBC
+(`remote_quic_test`). The dart-quiche gaps found in Q1 are fixed upstream:
+`ping()`, `readableStreamIds`, the `installInitialKeys` export, a FIN
+written after the data (it was never sent: streams never closed), and
+the debug prints. Q2 also found and fixed a loss-recovery bug: data lost
+in 1-RTT packets after the handshake was never retransmitted (the
+dropped Initial space stayed in flight, so every PTO probed it).
+
+Left: the real-phone test (Wi-Fi off and on mid-call), iOS chain
+validation (no file access to its roots: validity and name only), a new
+connection ID per migration (the client keeps one, so an observer can
+link its addresses), and resetting congestion state on a path change.
 
 **Gate:** start Q0 when there is a concrete mobile client to serve. Q1
 onward only after a "go" from Q0. Track the IETF in case SIPCORE takes
