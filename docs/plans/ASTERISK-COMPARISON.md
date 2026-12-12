@@ -26,7 +26,7 @@ Status legend: ✅ have it · 🟨 partly · ⬜ not yet · ➖ out of scope
 | Media relay | Core bridging, `direct_media` | In-process relay ✅ | Level for audio |
 | SRTP | SDES and DTLS | SDES ✅, DTLS ✅ (`media: inprocess`, `srtp: dtls`) | DTLS-SRTP for WebRTC |
 | Codecs | G.711, G.722, G.729, GSM, iLBC, Opus (module), many more | G.711 µ/A, G.722 translation ✅; Opus ⬜ | Opus (U-015); G.729 now royalty-free, low priority |
-| WebRTC | `res_pjsip` + DTLS + ICE | Signalling over WSS ✅; DTLS-SRTP + ICE-lite ✅ (engine); Chrome/Edge media ✅ (`browser_call_test`), SIP.js and Firefox ⬜ | P3 |
+| WebRTC | `res_pjsip` + DTLS + ICE | Signalling over WSS ✅; DTLS-SRTP + ICE-lite ✅ (engine); Chrome/Edge media ✅ (`browser_call_test`), flutter_sip_ua web and Firefox ⬜ | P3 |
 | Video | Pass-through, ConfBridge SFU mode | ➖ (v1 non-goal) | Later: dart-webrtc SFU |
 | Call features | Everything | Transfer, forward, DND, waiting, groups, pickup, park, BLF, caller ID ✅ | Music on hold, paging, intercom, follow-me |
 | Applications | Voicemail, ConfBridge, Queue, IVR via dialplan, MixMonitor | ⬜ (P6) | **Biggest gap** |

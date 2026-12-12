@@ -199,11 +199,14 @@ above.
   `browser_call_test` drives headless Chrome or Edge over the DevTools
   protocol, its own ICE, DTLS-SRTP and RTP against the engine, a G.711
   phone on the other side, a tone heard both ways, both call directions
-  (tag `browser`; skipped where no Chromium is installed). Left: SIP.js
-  signalling in the page and Firefox (the exit), Opus transcoding.
+  (tag `browser`; skipped where no Chromium is installed). Left:
+  flutter_sip_ua's web build in the page (its signalling runs on web over
+  WSS; its media there is a stub until a WebRTC backend lands) and
+  Firefox (the exit), Opus transcoding.
 
-**Exit:** a browser running SIP.js calls a desk phone and vice versa,
-tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
+**Exit:** a browser running flutter_sip_ua (web build) calls a desk phone
+and vice versa, tested in Chrome, Edge and Firefox. Interop test is
+tagged `browser`.
 
 ### P4 — Media processing and secure SIP media 🟨
 
