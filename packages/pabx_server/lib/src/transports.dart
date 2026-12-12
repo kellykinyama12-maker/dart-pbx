@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:pabx_core/pabx_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:sip_quic/sip_quic.dart';
 import 'package:sip_transport/sip_transport.dart';
 
 /// Opens one transport per [PabxConfig.listeners] and merges them into a
@@ -67,6 +68,7 @@ TransportProtocol protocolOf(SipTransportKind kind) => switch (kind) {
       SipTransportKind.tls => TransportProtocol.tls,
       SipTransportKind.ws => TransportProtocol.ws,
       SipTransportKind.wss => TransportProtocol.wss,
+      SipTransportKind.quic => TransportProtocol.quic,
     };
 
 SipTransport _transport(
@@ -95,8 +97,20 @@ SipTransport _transport(
         bindPort: l.port,
         serverContext: _context(l, baseDir),
       );
+    case SipTransportKind.quic:
+      return QuicSipTransport(
+        bindAddress: bind,
+        port: l.port,
+        certificate: loadServerCertFromPem(
+          certPem: File(_path(l.certificate!, baseDir)).readAsStringSync(),
+          keyPem: File(_path(l.privateKey!, baseDir)).readAsStringSync(),
+        ),
+      );
   }
 }
+
+String _path(String file, String baseDir) =>
+    p.isAbsolute(file) ? file : p.normalize(p.join(baseDir, file));
 
 /// [l]'s certificate and key; as a [client] context it also trusts the
 /// platform roots and [trusted].
@@ -106,8 +120,7 @@ SecurityContext _context(
   bool client = false,
   List<String> trusted = const [],
 }) {
-  String path(String file) =>
-      p.isAbsolute(file) ? file : p.normalize(p.join(baseDir, file));
+  String path(String file) => _path(file, baseDir);
   final context = SecurityContext(withTrustedRoots: client)
     ..useCertificateChain(path(l.certificate!))
     ..usePrivateKey(path(l.privateKey!));

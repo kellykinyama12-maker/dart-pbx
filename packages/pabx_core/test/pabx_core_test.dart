@@ -367,11 +367,18 @@ void main() {
           {'transport': 'tls', 'certificate': 'c.pem', 'privateKey': 'k.pem'},
           {'transport': 'ws', 'port': 8088},
           {'transport': 'wss', 'certificate': 'c.pem', 'privateKey': 'k.pem'},
+          {'transport': 'quic', 'certificate': 'c.pem', 'privateKey': 'k.pem'},
         ],
       });
 
-      expect(config.listeners.map((l) => '$l'),
-          ['udp:5060', 'tcp:5060', 'tls:5061', 'ws:8088', 'wss:8443']);
+      expect(config.listeners.map((l) => '$l'), [
+        'udp:5060',
+        'tcp:5060',
+        'tls:5061',
+        'ws:8088',
+        'wss:8443',
+        'quic:443',
+      ]);
       expect(PabxConfig.fromJson(config.toJson()).toJson(), config.toJson());
     });
 
@@ -380,6 +387,11 @@ void main() {
         () => SipListener(transport: SipTransportKind.tls),
         throwsArgumentError,
         reason: 'TLS needs a certificate',
+      );
+      expect(
+        () => SipListener(transport: SipTransportKind.quic),
+        throwsArgumentError,
+        reason: 'so does QUIC',
       );
       expect(
         () => PabxConfig(domain: 'pbx.test', listeners: [

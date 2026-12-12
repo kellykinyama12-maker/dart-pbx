@@ -59,6 +59,16 @@ Future<void> main(List<String> args) async {
         okExitCodes: {0, 79});
   }
   if (interop) {
+    // Every interop suite starts the server with `dart run`; after a
+    // dependency change the first run rebuilds its snapshot, and several
+    // suites doing that at once can miss their start-up timeout. Build it
+    // once here (without a config it exits with 2 at once).
+    await _step(
+      'warm up pabx_server',
+      'dart',
+      ['run', 'pabx_server:pabx_server', '--config', 'does-not-exist.yaml'],
+      okExitCodes: const {2},
+    );
     // Real flutter_sip_ua phones against the real server; needs Flutter.
     // The PBX out of the media path; relaying it on worker isolates
     // (mediaWorkers: auto); relaying it on the main isolate; calls on two

@@ -44,6 +44,7 @@ pbx:
     - {transport: udp, port: 5060}
     - {transport: tls, port: 5061, certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}
     - {transport: wss, port: 443,  certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}
+    - {transport: quic, port: 443, certificate: /etc/pabx/tls/fullchain.pem, privateKey: /etc/pabx/tls/privkey.pem}   # UDP: ufw allow 443/udp
   media: inprocess                 # direct | inprocess | rtpengine
   rtpPorts: 10000-20000            # relay ports (inprocess); open them in the firewall
   ringTimeoutSeconds: 30           # unanswered calls give up after this
@@ -56,7 +57,7 @@ pbx:
 | `domain` | required | Phones register as `user@domain`. Digest passwords (HA1) are computed with it, so **changing it invalidates every HA1** |
 | `bindAddress` | `0.0.0.0` | |
 | `advertiseAddress` | bind address | Required with `0.0.0.0`: it is what the other side sends to. Use the public IP on a cloud server |
-| `listeners` | UDP on `sipPort` | One per transport: `udp`, `tcp`, `tls`, `ws`, `wss`. `tls` and `wss` need `certificate` (full chain) and `privateKey`; relative paths are relative to the config file |
+| `listeners` | UDP on `sipPort` | One per transport: `udp`, `tcp`, `tls`, `ws`, `wss`, `quic`. `tls`, `wss` and `quic` need `certificate` (full chain) and `privateKey`; relative paths are relative to the config file. `quic` is SIP over QUIC on UDP (default port 443, ALPN `sip`, one QUIC stream per transaction; see dart_sip's `sip_quic`); it can share port 443 with `wss`, which is TCP |
 | `sipPort` | 5060 | Only used without `listeners` |
 | `media` | `direct` | See [Concepts](00-CONCEPTS.md#-media). `inprocess` for anything on the internet and for Teams |
 | `rtpengineUrl` | | With `media: rtpengine`, e.g. `http://127.0.0.1:2223` |

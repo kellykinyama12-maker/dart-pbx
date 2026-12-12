@@ -1130,6 +1130,7 @@ final class CallRouter {
       (_, 'tcp') => TransportProtocol.tcp,
       (_, 'ws') => TransportProtocol.ws,
       (_, 'wss') => TransportProtocol.wss,
+      (_, 'quic') => TransportProtocol.quic,
       _ => null,
     };
     final address = InternetAddress.tryParse(uri.host);

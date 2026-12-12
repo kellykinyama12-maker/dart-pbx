@@ -56,7 +56,9 @@ final class VirtualPhone implements CallOwner {
     this.password,
     this.authUsername,
     Random? random,
-  })  : _random = random ?? Random(user.hashCode),
+    Scheduler? scheduler,
+  })  : _scheduler = scheduler ?? testbed.scheduler,
+        _random = random ?? Random(user.hashCode),
         _responder = DigestResponder(random: random ?? Random(user.hashCode));
 
   final Testbed testbed;
@@ -72,6 +74,9 @@ final class VirtualPhone implements CallOwner {
   /// Digest username when it differs from [user].
   final String? authUsername;
 
+  /// Timers of its transactions: the testbed's virtual clock, or e.g. a
+  /// `SystemScheduler` for a phone on a real transport.
+  final Scheduler _scheduler;
   final Random _random;
   final DigestResponder _responder;
   late final SipTransport _transport;
@@ -85,10 +90,14 @@ final class VirtualPhone implements CallOwner {
 
   Endpoint get localEndpoint => _transport.localEndpoint;
 
-  /// `sip:user@host:port` as advertised in Contact.
+  /// `sip:user@host:port` as advertised in Contact (with `transport=`
+  /// when it isn't UDP).
   String get contactUri {
     final ep = localEndpoint;
-    return 'sip:$user@${ep.address.address}:${ep.port}';
+    final transport = ep.protocol == TransportProtocol.udp
+        ? ''
+        : ';transport=${ep.protocol.token.toLowerCase()}';
+    return 'sip:$user@${ep.address.address}:${ep.port}$transport';
   }
 
   String get aor => 'sip:$user@$domain';
@@ -106,20 +115,22 @@ final class VirtualPhone implements CallOwner {
   /// Calls arriving at this phone, already answered with 180 Ringing.
   Stream<IncomingCall> get incomingCalls => _incoming.stream;
 
-  Future<void> start({Endpoint? endpoint}) async {
-    _transport = await testbed.transport(endpoint: endpoint);
+  /// Starts on [transport] (already started; e.g. a real one), else on a
+  /// new testbed transport at [endpoint].
+  Future<void> start({Endpoint? endpoint, SipTransport? transport}) async {
+    _transport = transport ?? await testbed.transport(endpoint: endpoint);
     _sub = _transport.incoming.listen(_onMessage);
     _uac = TransactionalUacRunner(
       transport: _transport,
       localContact: _localContact,
-      scheduler: testbed.scheduler,
+      scheduler: _scheduler,
       dialogStore: _dialogs,
     );
     _uas = TransactionalUasRunner(
       transport: _transport,
       dialogStore: _dialogs,
       localContact: _localContact,
-      scheduler: testbed.scheduler,
+      scheduler: _scheduler,
       onInvite: _onInvite,
       onAck: _onAck,
       onInDialogRequest: _onInDialog,
@@ -188,7 +199,8 @@ final class VirtualPhone implements CallOwner {
     final host = '${ep.address.address}:${ep.port}';
     final wire = StringBuffer()
       ..write('REGISTER sip:$domain SIP/2.0\r\n')
-      ..write('Via: SIP/2.0/UDP $host;branch=z9hG4bK-${_token()};rport\r\n')
+      ..write('Via: SIP/2.0/${ep.protocol.token} $host;'
+          'branch=z9hG4bK-${_token()};rport\r\n')
       ..write('Max-Forwards: 70\r\n')
       ..write('From: <$aor>;tag=$_fromTag\r\n')
       ..write('To: <$aor>\r\n')
@@ -353,7 +365,7 @@ final class VirtualPhone implements CallOwner {
     final via = ViaHeader(
       protocolName: 'SIP',
       protocolVersion: '2.0',
-      transport: 'UDP',
+      transport: ep.protocol.token,
       host: ep.address.address,
       port: ep.port,
       params: SipParams.fromEntries([

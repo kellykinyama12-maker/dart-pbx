@@ -49,6 +49,8 @@ dependencies:
     path: ../../../dart_sip/packages/sip_transaction
   sip_transport:
     path: ../../../dart_sip/packages/sip_transport
+  sip_quic:
+    path: ../../../dart_sip/packages/sip_quic
   yaml: ^3.1.2
 
 executables:

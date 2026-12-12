@@ -19,7 +19,11 @@ enum SipTransportKind {
   tcp(5060, secure: false),
   tls(5061, secure: true),
   ws(8080, secure: false),
-  wss(8443, secure: true);
+  wss(8443, secure: true),
+
+  /// SIP over QUIC (dart_sip's `sip_quic`: ALPN `sip`, one stream per
+  /// transaction), on UDP.
+  quic(443, secure: true);
 
   const SipTransportKind(this.defaultPort, {required this.secure});
 
@@ -68,10 +72,10 @@ final class SipListener {
   final SipTransportKind transport;
   final int port;
 
-  /// PEM certificate chain file (TLS, WSS).
+  /// PEM certificate chain file (TLS, WSS, QUIC).
   final String? certificate;
 
-  /// PEM private key file (TLS, WSS).
+  /// PEM private key file (TLS, WSS, QUIC).
   final String? privateKey;
 
   Map<String, Object?> toJson() => {
