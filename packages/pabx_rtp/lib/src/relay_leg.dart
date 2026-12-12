@@ -112,6 +112,15 @@ final class RelayLeg {
   /// set: a WebRTC party's ICE checks and DTLS handshake.
   void Function(Datagram datagram)? onControl;
 
+  /// Every datagram on the RTP socket goes to [onControl], not only
+  /// STUN and DTLS: the party's media comes inside another protocol
+  /// (RTP over QUIC), whose handler passes it on with [receiveMedia].
+  bool controlAll = false;
+
+  /// Where media for the party goes instead of the RTP socket, when set
+  /// (RTP over QUIC): false when it can't be sent. [target] isn't used.
+  bool Function(Uint8List data, {required bool rtcp})? sendMedia;
+
   /// RTCP shares the RTP port with the party (RFC 5761): it arrives and
   /// is sent there.
   bool rtcpMux = false;
@@ -187,17 +196,9 @@ final class RelayLeg {
     final control = onControl;
     if (control != null && !rtcp && dg.data.isNotEmpty) {
       final b = dg.data[0];
-      if (b < 4 || (b >= 20 && b <= 63)) return control(dg);
+      if (controlAll || b < 4 || (b >= 20 && b <= 63)) return control(dg);
     }
-    counters
-      ..packetsIn += 1
-      ..bytesIn += dg.data.length;
-    final clock = _clock;
-    if (clock == null) {
-      counters._lastMicros = LegCounters._mono.elapsedMicroseconds;
-    } else {
-      counters._lastAt = clock();
-    }
+    _count(dg.data.length);
     final stale = _stale;
     if (stale != null &&
         dg.address == stale.address &&
@@ -209,10 +210,41 @@ final class RelayLeg {
       counters.packetsDropped++;
       return;
     }
-    var data = dg.data;
+    _ingest(dg.data, rtcp: rtcp, dg: dg);
+  }
+
+  void _count(int bytes) {
+    counters
+      ..packetsIn += 1
+      ..bytesIn += bytes;
+    final clock = _clock;
+    if (clock == null) {
+      counters._lastMicros = LegCounters._mono.elapsedMicroseconds;
+    } else {
+      counters._lastAt = clock();
+    }
+  }
+
+  /// RTP or RTCP from the party that arrived inside another protocol
+  /// (see [controlAll]): relayed like media from the socket. RTCP is told
+  /// apart by its packet type (RFC 5761).
+  void receiveMedia(Uint8List data) {
+    if (_closed) return;
+    _count(data.length);
+    if (keysPending) {
+      counters.packetsDropped++;
+      return;
+    }
+    _ingest(data, rtcp: false);
+  }
+
+  void _ingest(Uint8List data, {required bool rtcp, Datagram? dg}) {
     // RTCP muxed on the RTP port: payload type byte 192-223 (RFC 5761).
     final isRtcp = rtcp ||
-        (rtcpMux && data.length >= 8 && data[1] >= 192 && data[1] <= 223);
+        ((rtcpMux || dg == null) &&
+            data.length >= 8 &&
+            data[1] >= 192 &&
+            data[1] <= 223);
     final inbound = srtpIn;
     if (inbound != null) {
       final clear =
@@ -225,7 +257,7 @@ final class RelayLeg {
       data = clear;
     }
     // Only authenticated packets may move the leg (with SRTP).
-    _latch(dg, rtcp: rtcp);
+    if (dg != null) _latch(dg, rtcp: rtcp);
     final p = peer;
     if (blocked || p == null) {
       counters.packetsDropped++;
@@ -266,6 +298,14 @@ final class RelayLeg {
   }
 
   bool _send(Uint8List data, {required bool rtcp}) {
+    final media = sendMedia;
+    if (media != null) {
+      if (_closed || keysPending || !media(data, rtcp: rtcp)) return false;
+      counters
+        ..packetsOut += 1
+        ..bytesOut += data.length;
+      return true;
+    }
     final t = _target;
     if (_closed || t == null || keysPending) return false;
     final outbound = srtpOut;

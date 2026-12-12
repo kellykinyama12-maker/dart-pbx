@@ -17,6 +17,7 @@ workspace:
   - packages/pabx_media_engine
   - packages/pabx_metrics
   - packages/pabx_presence
+  - packages/pabx_roq
   - packages/pabx_rtp
   - packages/pabx_server
   - packages/pabx_store

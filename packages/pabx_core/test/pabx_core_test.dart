@@ -94,6 +94,14 @@ void main() {
       expect(ext.toJson()['srtp'], 'dtls');
     });
 
+    test('reads srtp: roq (RTP over QUIC)', () {
+      final ext = Extension.fromJson(
+        {'number': '100', 'sipUser': 'a', 'ha1': _ha1, 'srtp': 'roq'},
+      );
+      expect(ext.srtp, SrtpPolicy.roq);
+      expect(ext.toJson()['srtp'], 'roq');
+    });
+
     test('reads forwarding, DND and call waiting', () {
       final ext = Extension.fromJson({
         'number': '101',

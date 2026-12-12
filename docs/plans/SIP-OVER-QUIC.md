@@ -8,7 +8,7 @@
 | Unreliable datagrams in QUIC | Standard: RFC 9221 |
 | HTTP/3, WebTransport | RFC 9114; WebTransport over HTTP/3 is an IETF draft with a W3C browser API |
 | **SIP over QUIC** | **No standard.** The IETF datatracker has no SIP-over-QUIC document, in SIPCORE or elsewhere |
-| RTP over QUIC (RoQ) | Internet-Draft `draft-ietf-avtcore-rtp-over-quic` (revision 14), in IESG evaluation |
+| RTP over QUIC (RoQ) | Internet-Draft `draft-ietf-avtcore-rtp-over-quic-14`, in IESG evaluation (no RFC yet: ALPN `roq-14`). SDP: `draft-dawkins-avtcore-sdp-rtp-quic-00` (expired; `QUIC/RTP/AVP`, `a=setup`, `a=connection`) |
 
 **What that means:** no phone, carrier, SBC or Microsoft Teams speaks
 SIP over QUIC, and none will soon. Anything we build talks only to our
@@ -116,12 +116,50 @@ started. Revisit them if the IETF takes up SIP over QUIC.
 | Q0 Spike | A SIP-framed echo over dart-quiche (its `bin/echo_server.dart` as a start); measure handshake time, CPU per message and per media-sized datagram, and a client network switch with socket rebind | A short report: go or no-go, and whether media (Q3) is affordable in pure Dart |
 | Q1 Server transport ✅ | `sip_quic` with framing, connection table, keepalive; the PBX listens on QUIC | Loopback tests: register and call over QUIC; QUIC ⇄ UDP calls through the PBX (both ways, `quic_call_test.dart`) |
 | Q2 Client 🟨 | QUIC transport in flutter_sip_ua (Android, iOS, Windows) | A call survives switching Wi-Fi off and on, on a real phone (done: in tests, through a NAT rebinding and a socket rebind, locally and against the SBC) |
-| Q3 Media over QUIC | RoQ (RTP in QUIC datagrams, RFC 9221) between flutter_sip_ua and the relay, negotiated in SDP; relay converts to RTP/SRTP for other parties | Audio survives the same network switch |
+| Q3 Media over QUIC ✅ | RoQ (RTP in QUIC datagrams, RFC 9221) between flutter_sip_ua and the relay, negotiated in SDP; relay converts to RTP/SRTP for other parties | Audio survives the same network switch (done: in tests; the real-phone test is Q2's) |
 | Q4 Browsers (optional) | SIP over WebTransport (HTTP/3), if browser support and a use case exist | A browser registers over WebTransport |
 
 **Q1 done (Dec 2026)** without a separate Q0 report: SIP signalling is
 light, and the handshake costs are those measured for DTLS (about 12 ms
-of CPU on the 1-vCPU server). Not done yet: media (Q3).
+of CPU on the 1-vCPU server).
+
+**Q3 (Dec 2026): RTP over QUIC**, per draft-ietf-avtcore-rtp-over-quic-14
+(ALPN `roq-14`, as the draft requires until it is an RFC):
+
+- **Wire format and endpoint** in dart-quiche (`package:dart_quiche/roq.dart`):
+  flow identifiers, DATAGRAM and unidirectional-stream framing, the draft's
+  error codes, and `RoqSession`, a QUIC endpoint on its owner's UDP socket
+  (server or client, certificate pinned by SDP fingerprint, migration as
+  for SIP: a newer packet from a new address moves the connection after a
+  PATH_CHALLENGE, within the 3x amplification limit).
+- **SDP** (draft-dawkins-avtcore-sdp-rtp-quic): `m=audio <port> QUIC/RTP/AVP`.
+  The PBX is always the QUIC server (`a=setup:passive`, `a=connection:new`,
+  `a=fingerprint` of its self-signed certificate, `a=rtcp-mux`); phones
+  dial it (`a=setup:active`, port 9). RTP and RTCP share flow 0; packets go
+  in DATAGRAMs, ones too big for a datagram on a stream of their own; both
+  are accepted. SRTP inside QUIC (`QUIC/RTP/SAVP`) and the PBX as QUIC
+  client get 501.
+- **PBX**: `pabx_roq`'s `RoqLeg` terminates the connection on the call's
+  media port (the whole socket is QUIC's: QUIC long headers can't be told
+  apart from RTP, RFC 9443) and the media engine converts to RTP/SRTP for
+  the other party. A RoQ offer is recognised from its SDP; `srtp: roq` on
+  an extension makes the PBX offer RoQ to it. RoQ needs `media: inprocess`:
+  with direct media a RoQ offer gets 488 (both ends would dial).
+- **flutter_sip_ua**: with `transport=quic` (and `rtpOverQuic`, on by
+  default) calls offer RoQ, falling back to RTP on 488; RoQ offers are
+  always accepted. The media socket carries the QUIC connection; on a
+  network change (`networkChanged()`, or the SIP transport noticing) it
+  moves to a new socket and the PBX follows.
+- **Tested**: wire format and sessions (dart-quiche), `RoqLeg` with
+  migration (pabx_roq), the engine both ways and its refusals, and real
+  audio on Windows (`audio_call_test`): a RoQ phone calling a UDP phone
+  through hold and a network change, a UDP phone calling a RoQ phone, and
+  RoQ to RoQ, each with no packet dropped.
+- **Gaps**: no RoQ-specific rate adaptation (QUIC's congestion control
+  doesn't count DATAGRAMs yet in dart-quiche), no video over RoQ, one RTP
+  session per connection (flow 0), and the PBX accepts the first client to
+  complete the handshake on the leg's port (as symmetric RTP latches): the
+  port is only in the SDP the phone receives.
 
 **Q2 (Dec 2026), all but the real-phone test:** connection migration in
 `sip_quic` (server and client sides) and the `SipQuicTransport` in

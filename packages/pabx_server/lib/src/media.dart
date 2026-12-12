@@ -148,5 +148,6 @@ MediaSecurityPolicy? _srtpPolicy(
               SrtpPolicy.required => MediaSecurity.srtp,
               SrtpPolicy.off => MediaSecurity.rtp,
               SrtpPolicy.dtls => MediaSecurity.dtls,
+              SrtpPolicy.roq => MediaSecurity.roq,
               SrtpPolicy.optional || null => null,
             };

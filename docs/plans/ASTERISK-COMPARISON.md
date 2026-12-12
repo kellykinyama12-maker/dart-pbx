@@ -19,7 +19,7 @@ Status legend: ✅ have it · 🟨 partly · ⬜ not yet · ➖ out of scope
 |---|---|---|---|
 | Language and runtime | C, multi-threaded, loadable modules | Pure Dart, one AOT binary, one isolate | Concurrency: [CONCURRENCY.md](CONCURRENCY.md) |
 | SIP stack | PJSIP (`res_pjsip`), mature | dart_sip, in-house | Breadth of RFCs and interop testing |
-| Transports | UDP, TCP, TLS, WS, WSS | UDP, TCP, TLS, WS, WSS ✅; SIP over QUIC ✅ (experimental, our clients only) | Ahead |
+| Transports | UDP, TCP, TLS, WS, WSS | UDP, TCP, TLS, WS, WSS ✅; SIP over QUIC ✅ and RTP over QUIC ✅ (draft-14; experimental, our clients only) | Ahead |
 | NAT handling | `rtp_symmetric`, `force_rport`, `rewrite_contact` options | Always on: replies on the registration flow, relay latches ✅ | Ahead: nothing to configure |
 | Teams Direct Routing | Possible with careful manual configuration; not certified | Built in: `type: teams` ✅ (not certified either) | Ahead |
 | Security | Manual; fail2ban via its logs; ACLs | Scanner guard + fail2ban jails, trunk trust per transport ✅ | Level; in-process rate limiting ⬜ |
