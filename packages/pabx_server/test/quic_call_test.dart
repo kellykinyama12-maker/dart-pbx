@@ -141,4 +141,14 @@ void main() {
     expect(await incoming.hangup().timeout(_wait), 200);
     await call.remoteHangup.timeout(_wait);
   });
+
+  test('after a network change the QUIC phone still registers', () async {
+    await aliceTransport.rebind();
+    final again = await alice.register().timeout(_wait);
+    expect(again.statusCode, 200);
+    // Its Contact didn't change with the socket: still one binding, not a
+    // second one the PBX would fork calls to.
+    expect(again.contacts, hasLength(1));
+    expect((await alice.unregister().timeout(_wait)).statusCode, 200);
+  });
 }

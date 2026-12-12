@@ -124,9 +124,9 @@ void main() {
     expect((await call.finalResponse.timeout(_wait)).statusCode, 200);
 
     // As on a network switch: a new socket, so a new address and port.
-    final before = aTransport.localEndpoint.port;
+    final before = aTransport.boundEndpoint.port;
     await aTransport.rebind();
-    expect(aTransport.localEndpoint.port, isNot(before));
+    expect(aTransport.boundEndpoint.port, isNot(before));
     await Future<void>.delayed(const Duration(seconds: 2));
 
     // The server's BYE goes where A registered from: the connection
