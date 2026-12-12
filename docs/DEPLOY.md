@@ -184,6 +184,42 @@ compared in constant time, each key has roles, an address with 5 bad
 keys in 10 minutes is refused for 10 minutes and banned by fail2ban
 (`pabx-ari`), and each key is rate limited.
 
+### TURN for browsers
+
+Browsers reach the PBX's media ports directly when UDP gets through. For
+those whose network blocks UDP (or only lets out TCP/443-style traffic),
+a `turn:` section runs a TURN relay (RFC 8656) in the PBX, over UDP, TCP
+and TLS. Its relays reach only the PBX's own RTP ports, never the rest of
+the network (other peers get 403). Needs `media: inprocess`.
+
+```bash
+openssl rand -hex 32 > /etc/pabx/turn.secret && chmod 600 /etc/pabx/turn.secret
+ufw allow 3478 && ufw allow 5349/tcp
+```
+
+```yaml
+turn:
+  udpPort: 3478
+  tcpPort: 3478
+  tlsPort: 5349          # the tls/wss listener's certificate
+  secretFile: turn.secret
+```
+
+Credentials are TURN REST, as coturn's `use-auth-secret`: the web app that
+gives a browser its SIP account also gives it
+
+```js
+{urls: ['turn:sbc.example.com:3478?transport=udp',
+        'turn:sbc.example.com:3478?transport=tcp',
+        'turns:sbc.example.com:5349'],
+ username: `${expiry}:${user}`,             // expiry: unix seconds
+ credential: base64(hmacSha1(secret, username))}
+```
+
+The call's leg stats (`GET /calls/{id}` on the engine, the ARI channel
+details) show `selected`: the address the browser's media comes from,
+the relay's when it went through TURN.
+
 ### Smoke test against the deployment
 
 ```bash

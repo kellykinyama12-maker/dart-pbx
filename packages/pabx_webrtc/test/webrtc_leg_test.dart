@@ -218,7 +218,7 @@ void main() {
 
   test('with ICE in the SDP, DTLS waits for a valid check', () async {
     final browserId = DtlsIdentity();
-    webrtc.remote(fingerprint: browserId.fingerprint, ice: true);
+    webrtc.remote(fingerprint: browserId.fingerprint, iceUfrag: 'them');
     final dtls = DtlsClient(
       _lo,
       browserLeg.rtpPort,
@@ -242,6 +242,40 @@ void main() {
     await _settle(100);
     expect(webrtc.connected, isTrue);
     expect(webrtc.selectedPort, dtls.socket.port);
+  });
+
+  test('an ICE restart: new credentials, media moves with the next check',
+      () async {
+    webrtc.remote(iceUfrag: 'them');
+    final before = webrtc.ice;
+    final wifi = await _Socket.bind();
+    addTearDown(wifi.socket.close);
+    await wifi.send(
+        check('${before.ufrag}:them', before.pwd), browserLeg.rtpPort);
+    await _settle();
+    expect(browserLeg.target!.rtpPort, wifi.port);
+
+    webrtc.remote(iceUfrag: 'them'); // a re-offer for hold, say
+    expect(webrtc.ice, same(before));
+    webrtc.remote(iceUfrag: 'them2');
+    expect(webrtc.ice.ufrag, isNot(before.ufrag));
+    expect(webrtc.ice.pwd, isNot(before.pwd));
+    expect(webrtc.iceRestarts, 1);
+    expect(browserLeg.target!.rtpPort, wifi.port,
+        reason: 'media stays until a check moves it');
+
+    final mobile = await _Socket.bind();
+    addTearDown(mobile.socket.close);
+    await mobile.send(
+        check('${before.ufrag}:them2', before.pwd, id: 2), browserLeg.rtpPort);
+    await _settle();
+    expect(StunMessage.parse(mobile.got.single.data)!.type, Stun.bindingError,
+        reason: 'the old credentials are gone');
+    await mobile.send(check('${webrtc.ice.ufrag}:them2', webrtc.ice.pwd, id: 3),
+        browserLeg.rtpPort);
+    await _settle();
+    expect(browserLeg.target!.rtpPort, mobile.port);
+    expect(webrtc.selectedPort, mobile.port);
   });
 
   test('consent expires 30 s after the last check, and comes back', () async {

@@ -701,14 +701,15 @@ void main() {
 
     /// A browser's SDP: Chrome-like, its address hidden (mDNS candidate,
     /// c=0.0.0.0), so the engine finds it by its packets.
-    String browserSdp(DtlsIdentity id, {String setup = 'actpass'}) =>
+    String browserSdp(DtlsIdentity id,
+            {String setup = 'actpass', String ufrag = 'brws'}) =>
         'v=0\r\no=- 46117 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
         'a=group:BUNDLE 0\r\na=extmap-allow-mixed\r\n'
         'a=msid-semantic: WMS stream\r\n'
         'm=audio 9 UDP/TLS/RTP/SAVPF 111 0 101\r\n'
         'c=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\n'
         'a=candidate:1 1 udp 2113937151 1f3d.local 50000 typ host\r\n'
-        'a=ice-ufrag:brws\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
+        'a=ice-ufrag:$ufrag\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
         'a=ice-options:trickle\r\n'
         'a=fingerprint:${id.fingerprint}\r\na=setup:$setup\r\n'
         'a=mid:0\r\n'
@@ -831,6 +832,31 @@ void main() {
       final stats = (call['legStats']! as Map)['a-leg'] as Map;
       expect(stats['dtlsConnected'], isTrue);
       expect(stats['srtp'], isTrue);
+
+      // The browser restarts ICE (a new network): the engine answers with
+      // new credentials of its own; DTLS and media carry on.
+      Future<String> reoffer(String ufrag) async {
+        await client.offer(OfferRequest(
+            callId: 'c1',
+            fromTag: 'a-leg',
+            sdp: browserSdp(browser, ufrag: ufrag)));
+        return (await client.answer(AnswerRequest(
+                callId: 'c1',
+                fromTag: 'a-leg',
+                toTag: 'b-leg',
+                sdp: phoneSdp('bob', bob.port))))
+            .sdp;
+      }
+
+      final same = await reoffer('brws');
+      expect(attr(same, 'ice-ufrag'), attr(toBrowser, 'ice-ufrag'));
+      final restarted = await reoffer('brws2');
+      expect(attr(restarted, 'ice-ufrag'), isNot(attr(toBrowser, 'ice-ufrag')));
+      expect(attr(restarted, 'ice-pwd'), isNot(attr(toBrowser, 'ice-pwd')));
+      expect(_audioPort(restarted), _audioPort(toBrowser));
+      final atBob2 = bob.next();
+      await sendFromBrowser(out.protectRtp(rtp(3, [4])));
+      expect((await atBob2).data, rtp(3, [4]));
     });
 
     test('a phone calls a browser (policy dtls)', () async {

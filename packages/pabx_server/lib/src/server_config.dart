@@ -35,6 +35,10 @@ import 'package:yaml/yaml.dart';
 ///   port: 8088                     # https://host:8088/ari/
 ///   keys:
 ///     - {name: wallboard, tokenSha256: <64 hex>, roles: [read, events]}
+/// turn:                            # TURN relay for browsers (media: inprocess)
+///   tcpPort: 3478                  # udpPort, tcpPort, tlsPort: at least one
+///   tlsPort: 5349                  # certificate of the tls/wss listener
+///   secretFile: turn.secret        # TURN REST shared secret (or secret:)
 /// dialplan:
 ///   emergencyNumbers: ['112']
 ///   emergencyTrunk: carrier
@@ -62,6 +66,7 @@ final class PabxServerConfig {
     this.cdr = const CdrConfig(),
     this.sipTrace,
     this.ari,
+    this.turn,
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
@@ -102,6 +107,9 @@ final class PabxServerConfig {
         traceJson == null ? null : SipTraceConfig.fromJson(traceJson, warnings);
     final ariJson = _section(doc, 'ari');
     final ari = ariJson == null ? null : AriConfig.fromJson(ariJson, warnings);
+    final turnJson = _section(doc, 'turn');
+    final turn =
+        turnJson == null ? null : TurnConfig.fromJson(turnJson, warnings);
     final extensions = [
       for (final (i, json) in _list(doc, 'extensions').indexed)
         _extension(json, pbx.domain, 'extensions[$i]', warnings),
@@ -115,6 +123,7 @@ final class PabxServerConfig {
       cdr: cdr,
       sipTrace: sipTrace,
       ari: ari,
+      turn: turn,
       extensions: extensions,
       trunks: [for (final t in _list(doc, 'trunks')) Trunk.fromJson(t)],
       inboundRoutes: [
@@ -142,6 +151,9 @@ final class PabxServerConfig {
 
   /// The ARI (REST and events); off when null.
   final AriConfig? ari;
+
+  /// The TURN relay for browsers; off when null.
+  final TurnConfig? turn;
   final List<Extension> extensions;
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
@@ -469,4 +481,93 @@ final class AriConfig {
   final bool tls;
   final int replayBuffer;
   final int maxClients;
+}
+
+/// The `turn:` section: a TURN relay (RFC 8656) for browsers whose UDP is
+/// blocked or that sit behind symmetric NATs. Relays reach only the PBX's
+/// own media ports. Credentials are TURN REST (time-limited usernames
+/// signed with the shared secret, as coturn's `use-auth-secret`): the web
+/// app that gives a browser its SIP account also gives it the username
+/// `<expiry>:<user>` and the credential `turnRestPassword(secret,
+/// username)` (base64 HMAC-SHA1).
+///
+/// ```yaml
+/// turn:
+///   udpPort: 3478
+///   tcpPort: 3478
+///   tlsPort: 5349            # the tls/wss listener's certificate
+///   secretFile: turn.secret  # or secret: <at least 16 characters>
+///   realm: pbx.example.com   # default: the PBX domain
+/// ```
+final class TurnConfig {
+  const TurnConfig({
+    this.udpPort,
+    this.tcpPort,
+    this.tlsPort,
+    this.secret,
+    this.secretFile,
+    this.realm,
+  });
+
+  factory TurnConfig.fromJson(
+    Map<String, Object?> json,
+    List<String> warnings,
+  ) {
+    int? port(String key) {
+      final v = json[key];
+      if (v == null) return null;
+      if (v is! int || v < 1 || v > 65535) {
+        throw FormatException('turn.$key must be a port number');
+      }
+      return v;
+    }
+
+    final udp = port('udpPort');
+    final tcp = port('tcpPort');
+    final tls = port('tlsPort');
+    if (udp == null && tcp == null && tls == null) {
+      throw const FormatException(
+        'turn needs at least one of udpPort, tcpPort, tlsPort',
+      );
+    }
+    final secret = json['secret'];
+    final secretFile = json['secretFile'];
+    if ((secret == null) == (secretFile == null)) {
+      throw const FormatException('turn needs one of secret, secretFile');
+    }
+    if (secret != null && (secret is! String || secret.length < 16)) {
+      throw const FormatException(
+        'turn.secret must be at least 16 characters',
+      );
+    }
+    if (secretFile != null && secretFile is! String) {
+      throw const FormatException('turn.secretFile must be a path');
+    }
+    if (secret != null) {
+      warnings.add('turn: shared secret in config; move it to secretFile');
+    }
+    final realm = json['realm'];
+    if (realm != null && realm is! String) {
+      throw const FormatException('turn.realm must be a string');
+    }
+    return TurnConfig(
+      udpPort: udp,
+      tcpPort: tcp,
+      tlsPort: tls,
+      secret: secret as String?,
+      secretFile: secretFile as String?,
+      realm: realm as String?,
+    );
+  }
+
+  final int? udpPort;
+  final int? tcpPort;
+  final int? tlsPort;
+  final String? secret;
+
+  /// Holds the secret (trimmed); relative to the config file.
+  final String? secretFile;
+
+  /// Default: the PBX domain.
+  final String? realm;
 }

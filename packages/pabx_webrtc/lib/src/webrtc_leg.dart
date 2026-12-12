@@ -35,8 +35,13 @@ final class WebRtcLeg {
   final mt.DtlsIdentity identity;
   final DateTime Function() _clock;
 
-  /// The PBX's ICE credentials toward the party (in the SDP it gets).
-  final ({String ufrag, String pwd}) ice;
+  /// The PBX's ICE credentials toward the party (in the SDP it gets); new
+  /// ones after the party restarts ICE.
+  ({String ufrag, String pwd}) ice;
+
+  /// ICE restarts the party asked for (a new `a=ice-ufrag` in its SDP).
+  int iceRestarts = 0;
+  String? _remoteUfrag;
 
   String? _fingerprint;
   mt.DtlsSrtpEndpoint? _dtls;
@@ -54,11 +59,19 @@ final class WebRtcLeg {
   /// Why DTLS failed, if it did.
   String? get failure => _dtls?.failure;
 
-  /// The party's `a=fingerprint` from its (latest) SDP; [ice]: its SDP
-  /// has ICE credentials, so DTLS waits for a valid check.
-  void remote({String? fingerprint, bool ice = false}) {
+  /// The party's `a=fingerprint` and `a=ice-ufrag` from its (latest) SDP.
+  /// With ICE, DTLS waits for a valid check. A ufrag that changed is an
+  /// ICE restart (RFC 8445 §9): the PBX takes new credentials too, and
+  /// media stays on the selected pair until a check picks another.
+  void remote({String? fingerprint, String? iceUfrag}) {
     _fingerprint = fingerprint;
-    _iceRequired = ice;
+    _iceRequired = iceUfrag != null;
+    final before = _remoteUfrag;
+    if (before != null && iceUfrag != null && iceUfrag != before) {
+      ice = mt.Stun.newCredentials();
+      iceRestarts++;
+    }
+    _remoteUfrag = iceUfrag;
     _dtls?.expectFingerprint(fingerprint);
   }
 
@@ -201,8 +214,11 @@ final class WebRtcLeg {
         if (_dtls?.handshakeTime case final t?)
           'dtlsHandshakeMs': t.inMilliseconds,
         'stunChecks': stunChecks,
+        if (selectedAddress case final a?)
+          'selected': '${a.address}:$selectedPort',
         if (stunRejected > 0) 'stunRejected': stunRejected,
         if (dtlsBeforeIce > 0) 'dtlsBeforeIce': dtlsBeforeIce,
+        if (iceRestarts > 0) 'iceRestarts': iceRestarts,
         if (consentExpired) 'consentExpired': true,
         'srtpRejected': leg.srtpRejected,
       };

@@ -115,7 +115,12 @@ InProcessMediaEngine inProcessMediaEngine(
       srtpPolicy: _srtpPolicy(srtpFor),
     );
 
-InternetAddress _mediaAddress(PabxConfig pbx, String? advertiseAddress) {
+InternetAddress _mediaAddress(PabxConfig pbx, String? advertiseAddress) =>
+    mediaAddressFor(pbx, advertiseAddress);
+
+/// The address SDP sends phones' media to: [advertiseAddress], else the
+/// bind address. Throws [FormatException] when neither is a usable IP.
+InternetAddress mediaAddressFor(PabxConfig pbx, String? advertiseAddress) {
   final host = advertiseAddress ?? pbx.bindAddress;
   final address = InternetAddress.tryParse(host);
   if (address == null || address.rawAddress.every((b) => b == 0)) {

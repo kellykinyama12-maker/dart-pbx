@@ -304,7 +304,7 @@ final class InProcessMediaEngine implements MediaEngine {
         webrtc = sender.webrtc[i] ??= WebRtcLeg(mine, dtlsIdentity);
         webrtc.remote(
           fingerprint: sdpAttribute(sdp, i, 'fingerprint'),
-          ice: sdpAttribute(sdp, i, 'ice-ufrag') != null,
+          iceUfrag: sdpAttribute(sdp, i, 'ice-ufrag'),
         );
         sender
           ..protos[i] = protos[i]

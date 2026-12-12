@@ -176,7 +176,7 @@ above.
   `actpass` in offers); `rtcp-mux`; Opus and PCMU/PCMA.
 - Bridging WebRTC ↔ RTP legs in `pabx_media_engine` (no transcode
   when codecs match).
-- TURN: document coturn deployment. Native TURN remains upstream work.
+- TURN: built in (`turn:`, below), relaying only to the media ports.
 - Upstream `dart-webrtc`: forward remote trickle candidates to the agent;
   add DTLS client role.
 - **Media done (Dec 2026):** with `media: inprocess` the engine
@@ -190,8 +190,13 @@ above.
   SDP has ICE credentials, DTLS is taken only from an address that passed
   a check; media to it stops when the selected pair goes 30 s without a
   valid check (RFC 7675 consent, the ICE-lite side's part) and resumes
-  with the next one. Left: real browsers (the exit), Opus transcoding,
-  trickle ICE, TURN.
+  with the next one. A browser's ICE restart (a new `a=ice-ufrag`) gets new
+  PBX credentials (RFC 8445 §9). Trickle ICE needs nothing more from an
+  ICE-lite PBX: it checks no candidates, and its answers end with
+  `a=end-of-candidates`. TURN: a `turn:` section runs a relay in the PBX
+  (dart-webrtc's `TurnServer`; UDP, TCP and TLS; TURN REST credentials)
+  that reaches only the media ports. Left: real browsers (the exit), Opus
+  transcoding.
 
 **Exit:** a browser running SIP.js calls a desk phone and vice versa,
 tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
