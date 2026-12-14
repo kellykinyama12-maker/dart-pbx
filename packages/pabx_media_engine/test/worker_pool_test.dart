@@ -124,6 +124,16 @@ void main() {
     expect((await atAlice).data.sublist(12), [4, 5]);
   });
 
+  test('DTMF a worker hears reaches the pool', () async {
+    final (_, answer) = await connect('c1');
+    final digit = pool.dtmf.first.timeout(const Duration(seconds: 2));
+    // Digit 9, ended, 50 ms at 8 kHz.
+    alice.send(_rtp(101, [9, 0x8A, 0x01, 0x90]), _port(answer));
+    final d = await digit;
+    expect((d.callId, d.caller, d.digit), ('c1', true, '9'));
+    expect(d.duration, const Duration(milliseconds: 50));
+  });
+
   test('spreads calls over workers; each stays on its worker', () async {
     for (var i = 0; i < 4; i++) {
       await connect('c$i');

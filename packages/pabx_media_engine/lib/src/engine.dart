@@ -7,6 +7,8 @@ import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_roq/pabx_roq.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
 import 'package:pabx_webrtc/pabx_webrtc.dart';
+import 'package:pure_dart_webrtc/rtp.dart' show Packet;
+import 'package:pure_dart_webrtc/rtp_codecs.dart' show DtmfDepacketizer;
 import 'package:sip_media/sip_media.dart';
 
 import 'sdp.dart';
@@ -105,6 +107,10 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 /// **Media timeout.** An answered call whose media stops for
 /// [mediaTimeout] (and is not on hold) is reported once on
 /// [mediaTimeouts].
+///
+/// **DTMF.** RFC 4733 digits a party sends (telephone-event, at any
+/// clock rate its SDP gives) are reported once each, when they end, on
+/// [dtmf]; the packets are relayed as before.
 final class InProcessMediaEngine implements MediaEngine {
   InProcessMediaEngine({
     required this.pool,
@@ -144,11 +150,15 @@ final class InProcessMediaEngine implements MediaEngine {
 
   final Map<String, _Call> _calls = {};
   final StreamController<String> _timeouts = StreamController.broadcast();
+  final StreamController<MediaDtmf> _dtmf = StreamController.broadcast();
   bool _closed = false;
 
   /// Call-IDs whose media timed out.
   @override
   Stream<String> get mediaTimeouts => _timeouts.stream;
+
+  @override
+  Stream<MediaDtmf> get dtmf => _dtmf.stream;
 
   /// Call-IDs the engine is relaying.
   @override
@@ -475,7 +485,52 @@ final class InProcessMediaEngine implements MediaEngine {
         ],
       );
     }
+    if (audio >= 0) {
+      // Each party sends telephone-events with the numbers of the SDP it
+      // received, which are usually its own: watch for both.
+      _watchDtmf(callId, call, sender, sdp, audio);
+      _watchDtmf(callId, call, peer, out, audio);
+    }
     return _json({'sdp': out});
+  }
+
+  /// Picks [party]'s RFC 4733 digits out of its audio leg [index], with
+  /// the telephone-event payload types (and their clocks) [sdp] gives.
+  void _watchDtmf(
+    String callId,
+    _Call call,
+    _Party party,
+    String sdp,
+    int index,
+  ) {
+    final formats = sdpFormats(sdp, index);
+    for (final pt in formats.payloadTypes) {
+      final map = formats.rtpmap[pt]?.toLowerCase();
+      if (map == null || !map.startsWith('telephone-event/')) continue;
+      party.dtmfPayloadTypes[pt] = formats.clockRate(pt) ?? 8000;
+    }
+    final leg = party.legs.elementAtOrNull(index);
+    if (leg == null || party.dtmfPayloadTypes.isEmpty) return;
+    leg.onRtp ??= (packet) {
+      if (packet.length < 16) return; // an RTP header and an event at least
+      final rate = party.dtmfPayloadTypes[packet[1] & 0x7F];
+      if (rate == null) return;
+      final Packet parsed;
+      try {
+        parsed = Packet.unmarshal(packet);
+      } on Object {
+        return;
+      }
+      final tone = party.dtmf.push(parsed);
+      if (tone == null || _dtmf.isClosed) return;
+      _dtmf.add(MediaDtmf(
+        callId: callId,
+        caller: party.tag == call.callerTag,
+        digit: tone.tone,
+        duration: Duration(microseconds: tone.duration * 1000000 ~/ rate),
+        at: _clock(),
+      ));
+    };
   }
 
   /// SRTP termination for stream [i] of [sender]'s offer to [peer]: the
@@ -817,6 +872,7 @@ final class InProcessMediaEngine implements MediaEngine {
     }
     _calls.clear();
     await _timeouts.close();
+    await _dtmf.close();
   }
 
   static RtpengineResponse _json(Map<String, Object?> body, [int code = 200]) =>
@@ -985,6 +1041,11 @@ final class _Party {
   int? payloadType;
   int? telephoneEvent;
   int telephoneEventRate = 8000;
+
+  /// Telephone-event payload types the party may send, with their clock
+  /// rates, and the digits being reassembled from them.
+  final Map<int, int> dtmfPayloadTypes = {};
+  final DtmfDepacketizer dtmf = DtmfDepacketizer();
 
   /// Per stream: whether the party uses SRTP with the engine (`null`
   /// until known), and the engine's SDES keys toward it.

@@ -16,8 +16,37 @@ abstract interface class MediaEngine implements RtpengineTransport {
   /// Call-IDs whose media timed out.
   Stream<String> get mediaTimeouts;
 
+  /// RFC 4733 digits the parties of relayed calls send, one per digit.
+  Stream<MediaDtmf> get dtmf;
+
   /// Call-IDs the engine is relaying.
   Iterable<String> get callIds;
+}
+
+/// A DTMF digit a party sent in its media (RFC 4733 telephone-event).
+final class MediaDtmf {
+  const MediaDtmf({
+    required this.callId,
+    required this.caller,
+    required this.digit,
+    required this.duration,
+    required this.at,
+  });
+
+  /// The call's Call-ID (as in the engine's requests).
+  final String callId;
+
+  /// The caller sent it; otherwise the callee.
+  final bool caller;
+
+  /// `0`-`9`, `*`, `#`, `A`-`D`.
+  final String digit;
+  final Duration duration;
+  final DateTime at;
+
+  @override
+  String toString() => 'DTMF $digit (${duration.inMilliseconds} ms) from the '
+      '${caller ? 'caller' : 'callee'} of $callId';
 }
 
 /// Media workers for a server with [cores] CPU cores: one per core but
@@ -159,6 +188,11 @@ final class MediaWorkerPool implements MediaEngine {
   @override
   Stream<String> get mediaTimeouts => _timeouts.stream;
 
+  final StreamController<MediaDtmf> _dtmf = StreamController.broadcast();
+
+  @override
+  Stream<MediaDtmf> get dtmf => _dtmf.stream;
+
   @override
   Iterable<String> get callIds => _assigned.keys;
 
@@ -172,6 +206,23 @@ final class MediaWorkerPool implements MediaEngine {
         ready[index]?.complete(port);
       case ('timeout', final String callId):
         if (!_timeouts.isClosed) _timeouts.add(callId);
+      case (
+          'dtmf',
+          final String callId,
+          final bool caller,
+          final String digit,
+          final int ms,
+          final int at,
+        ):
+        if (!_dtmf.isClosed) {
+          _dtmf.add(MediaDtmf(
+            callId: callId,
+            caller: caller,
+            digit: digit,
+            duration: Duration(milliseconds: ms),
+            at: DateTime.fromMicrosecondsSinceEpoch(at),
+          ));
+        }
       case ('closed', final int index):
         _workers.elementAtOrNull(index)?.closed.complete();
       case ['exit', final int index]:
@@ -328,6 +379,7 @@ final class MediaWorkerPool implements MediaEngine {
     _assigned.clear();
     _inbox.close();
     await _timeouts.close();
+    await _dtmf.close();
   }
 }
 
@@ -403,6 +455,16 @@ Future<void> _workerMain(_WorkerConfig c) async {
           },
   );
   engine.mediaTimeouts.listen((id) => c.toPool.send(('timeout', id)));
+  engine.dtmf.listen(
+    (d) => c.toPool.send((
+      'dtmf',
+      d.callId,
+      d.caller,
+      d.digit,
+      d.duration.inMilliseconds,
+      d.at.microsecondsSinceEpoch,
+    )),
+  );
   c.toPool.send(('ready', c.index, inbox.sendPort));
 
   await for (final msg in inbox) {

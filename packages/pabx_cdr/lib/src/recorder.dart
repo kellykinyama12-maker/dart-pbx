@@ -70,7 +70,7 @@ final class CdrRecorder {
       case CallEnded(:final callId):
         final call = _open.remove(callId);
         if (call != null) _write(call.finish(event));
-      case DeviceRegistered() || DeviceUnregistered():
+      case DeviceRegistered() || DeviceUnregistered() || DtmfReceived():
         break;
     }
   }

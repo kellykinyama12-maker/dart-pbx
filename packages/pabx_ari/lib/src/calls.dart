@@ -72,7 +72,7 @@ final class AriCalls {
         }
       case CallEnded():
         _byCallId.remove(e.callId);
-      case DeviceRegistered() || DeviceUnregistered():
+      case DeviceRegistered() || DeviceUnregistered() || DtmfReceived():
         break;
     }
   }
@@ -105,6 +105,13 @@ final class AriCalls {
       if (b['id'] == id) return b;
     }
     return null;
+  }
+
+  /// The ID of [callId]'s caller or callee channel, while it has one.
+  String? channelIdOf(String callId, {required bool caller}) {
+    final c = _byCallId[callId];
+    if (c == null || (caller ? c.caller : c.callee) == null) return null;
+    return 'ch${c.n}${caller ? 'a' : 'b'}';
   }
 
   /// IDs of the channels at [endpoint] (`extension/100`, `trunk/teams`).

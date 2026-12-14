@@ -243,7 +243,7 @@ The reference SIP client ([D-008](DECISIONS.md#d-008-flutter_sip_ua-is-the-refer
 
 | Commit | Item | Change |
 |---|---|---|
-| `b658d27` | U-047 | RTP payload formats, ported from rtp-packet (Apache-2.0, credited in NOTICE) and exported from `package:pure_dart_webrtc/rtp_codecs.dart`: G.711 PCMU/PCMA and G.722 (`packetizeG711`/`packetizeG722`); RFC 4733 telephone-event (`DtmfPacketizer` with a fixed event timestamp, triple end packet, long tones in segments, sequence numbers shared with the audio stream; `DtmfDepacketizer` reports each tone once); RFC 2198 RED (`RedPacketizer`, `RedDepacketizer` recovering lost frames); RFC 3640 AAC-hbr; RFC 7798 H.265. For P4.5 (DTMF to the call controller) and P4.6 (RED). Not used by `pabx_media` yet |
+| `b658d27` | U-047 | RTP payload formats, ported from rtp-packet (Apache-2.0, credited in NOTICE) and exported from `package:pure_dart_webrtc/rtp_codecs.dart`: G.711 PCMU/PCMA and G.722 (`packetizeG711`/`packetizeG722`); RFC 4733 telephone-event (`DtmfPacketizer` with a fixed event timestamp, triple end packet, long tones in segments, sequence numbers shared with the audio stream; `DtmfDepacketizer` reports each tone once); RFC 2198 RED (`RedPacketizer`, `RedDepacketizer` recovering lost frames); RFC 3640 AAC-hbr; RFC 7798 H.265. For P4.5 (DTMF to the call controller) and P4.6 (RED). `DtmfDepacketizer` is used by `pabx_media_engine` (P4.5); RED not yet |
 | `3e62cb5` | U-002 | DTLS: `dtls3` merged into `dtls/handshake/extensions/`; `dtls/cert/` and `dtls/client/` feature folders; dead copies removed |
 | `2f142f0` | U-002 | RTP: four packet implementations reduced to `lib/src/rtp/packet.dart`; new `lib/rtp.dart` export |
 | `10f9531` | U-001 | `lib/dart_webrtc.dart` exports the WebRTC API |

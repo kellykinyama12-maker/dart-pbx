@@ -347,7 +347,8 @@ The P4 media work this needs, in `pabx_media` and the engine:
   fallback; jitter buffer on terminated legs.
 - Recorder (WAV), silence detection (for `Record`'s end on silence).
 - ARI: `/channels/{id}/play`, `/playbacks`, `/record`, `/recordings`,
-  `/sounds` (upload), `ChannelDtmfReceived`, `/channels/{id}/dtmf`.
+  `/sounds` (upload), `ChannelDtmfReceived` (✅ landed early with P4.5:
+  RFC 4733 digits from calls), `/channels/{id}/dtmf`.
 - `pabx_apps`: `playback`, `background`, `read`, `sayDigits`,
   `sayNumber`, `sayAlpha`, `sendDtmf`, `record`, `echo`, `milliwatt`,
   `musicOnHold`; music on hold for held calls (closes P5.8).

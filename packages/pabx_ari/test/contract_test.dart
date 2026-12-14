@@ -61,6 +61,11 @@ void main() {
           callId: 'c', slot: '701', callerParked: false, parkedBy: ext)),
       AriEvent.of(CallEnded(at,
           callId: 'c', disposition: CallDisposition.busy, sipStatus: 486)),
+      AriEvent.of(DtmfReceived(at,
+          callId: 'c',
+          fromCaller: true,
+          digit: '#',
+          duration: const Duration(milliseconds: 120))),
       AriEvent.cdr(CdrRecord(
         callId: 'c',
         startedAt: at,
@@ -120,6 +125,34 @@ void main() {
     problems.addAll(api.validate(lost, api.schema('Event'), 'EventsLost'));
     expect(problems, isEmpty);
     expect(sent, documented, reason: 'every documented event is produced');
+  });
+
+  test('a DTMF digit names the channel of the party that pressed it', () {
+    final at = DateTime.utc(2026, 12, 14);
+    final calls = AriCalls()
+      ..onEvent(CallStarted(at,
+          callId: 'c1',
+          from: 'sip:100@pbx',
+          to: '101',
+          callerExtension: ExtensionNumber('100')))
+      ..onEvent(
+          CallAnswered(at, callId: 'c1', answeredBy: ExtensionNumber('101')));
+    AriEvent dtmf({required bool caller}) => AriEvent.of(
+        DtmfReceived(at,
+            callId: 'c1',
+            fromCaller: caller,
+            digit: '7',
+            duration: const Duration(milliseconds: 80)),
+        calls: calls);
+    final byCaller = dtmf(caller: true);
+    final byCallee = dtmf(caller: false);
+    final channels = calls.channels(callId: 'c1');
+    expect(byCaller.fields['channel'],
+        channels.firstWhere((c) => c['role'] == 'caller')['id']);
+    expect(byCallee.fields['channel'],
+        channels.firstWhere((c) => c['role'] == 'callee')['id']);
+    expect(byCaller.fields, containsPair('duration_ms', 80));
+    expect(byCaller.type, 'ChannelDtmfReceived');
   });
 
   test('the validator catches drift', () {

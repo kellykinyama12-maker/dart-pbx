@@ -210,6 +210,48 @@ void main() {
       expect(detail.legStats['b-leg']!.peerRtpPort, bob.port);
     });
 
+    test(
+        'reports RFC 4733 digits once each, from either party, still '
+        'relayed', () async {
+      final (offer, answer) = await connect();
+      final toBob = _audioPort(offer);
+      final toAlice = _audioPort(answer);
+      final digits = <MediaDtmf>[];
+      final sub = engine.dtmf.listen(digits.add);
+      addTearDown(sub.cancel);
+
+      /// [digit] for 100 ms as phones send it: start, an update, three
+      /// end packets, all with the event's start timestamp.
+      Future<void> press(_Phone phone, int port, int event, int ts) async {
+        var seq = 100;
+        List<int> pkt(int duration, {bool end = false}) => [
+              0x80, seq++ == 100 ? 0x80 | 101 : 101, 0, seq & 0xFF, //
+              ts >> 24 & 0xFF, ts >> 16 & 0xFF, ts >> 8 & 0xFF, ts & 0xFF,
+              0, 0, 0, 7, //
+              event, (end ? 0x80 : 0) | 10, duration >> 8, duration & 0xFF,
+            ];
+        for (final p in [
+          pkt(400),
+          pkt(800, end: true),
+          pkt(800, end: true),
+          pkt(800, end: true),
+        ]) {
+          phone.send(p, port);
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+      }
+
+      final relayed = bob.next();
+      await press(alice, toAlice, 5, 8000);
+      expect((await relayed).data[12], 5, reason: 'bob still gets it');
+      await press(bob, toBob, 11, 16000); // '#'
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(digits.map((d) => (d.callId, d.caller, d.digit)),
+          [('c1', true, '5'), ('c1', false, '#')]);
+      expect(digits.first.duration, const Duration(milliseconds: 100));
+    });
+
     test('blocks media from one party', () async {
       final (offer, answer) = await connect();
       await client.blockMedia(callId: 'c1', tag: 'a-leg');

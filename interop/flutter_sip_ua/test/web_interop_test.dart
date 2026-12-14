@@ -17,8 +17,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pabx_interop_flutter_sip_ua/headless_browser.dart';
 import 'package:pabx_interop_flutter_sip_ua/pbx_process.dart';
 import 'package:pabx_interop_flutter_sip_ua/softphone.dart';
+import 'package:pabx_ari_client/pabx_ari_client.dart';
 
 const _domain = 'pbx.test';
+const _ariKey = 'web-interop-ari-key-0123456789';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +40,7 @@ void main() {
       : null;
 
   late PbxProcess pbx;
+  late AriClient ari;
   late HttpServer site;
   late HeadlessBrowser browser;
   late Directory build;
@@ -70,6 +73,9 @@ void main() {
       }
       await res.close();
     });
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final ariPort = probe.port;
+    await probe.close();
     pbx = await PbxProcess.start(
       workspace: Directory('../..').absolute.path,
       domain: _domain,
@@ -77,12 +83,22 @@ void main() {
       // Browsers need the PBX's media engine: it terminates their
       // DTLS-SRTP.
       media: 'inprocess',
-      configBody: '''
+      configBody:
+          '''
+ari:
+  port: $ariPort
+  tls: false
+  keys:
+    - {name: web, token: $_ariKey, roles: [read, events]}
 extensions:
   - {number: '100', sipUser: alice, password: pw-alice, srtp: dtls}
   - {number: '101', sipUser: bob, password: pw-bob, srtp: dtls}
   - {number: '102', sipUser: carol, password: pw-carol}
 ''',
+    );
+    ari = AriClient(
+      Uri.parse('http://127.0.0.1:$ariPort/ari'),
+      apiKey: _ariKey,
     );
     browser = await HeadlessBrowser.launch(executable);
   });
@@ -90,6 +106,7 @@ extensions:
   tearDownAll(() async {
     if (executable == null) return;
     await browser.close();
+    ari.close();
     await pbx.stop();
     await site.close(force: true);
     await build.delete(recursive: true);
@@ -166,7 +183,11 @@ extensions:
     }
   }
 
-  test('a browser calls a browser: audio both ways, hold and resume', () async {
+  test('a browser calls a browser: audio both ways, hold and resume, keys '
+      'pressed reach the ARI', () async {
+    final events = <AriEventMessage>[];
+    final sub = ari.events(subscribe: {'calls'}).listen(events.add);
+    addTearDown(sub.cancel);
     final alice = await webPhone('alice');
     final bob = await webPhone('bob');
     final out = await alice.run("return await sipCall('101');") as String;
@@ -200,6 +221,27 @@ extensions:
       reason: 'audio flows again after the resume',
     );
     expect((await callState(alice, out))['state'], 'active');
+
+    // Keys pressed in each browser (RTCDTMFSender, RFC 4733) through the
+    // PBX's media engine.
+    await alice.run("return await sipDtmf('$out', '5');");
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await bob.run("return await sipDtmf('$inc', '#');");
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    List<Map<String, Object?>> dtmf() => [
+      for (final e in events)
+        if (e.type == 'ChannelDtmfReceived') e.json,
+    ];
+    while (dtmf().length < 2 && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    printOnFailure('ARI events: ${events.map((e) => e.json).join('\n')}');
+    expect(
+      [for (final d in dtmf()) (d['digit'], d['role'])],
+      [('5', 'caller'), ('#', 'callee')],
+    );
+    expect(dtmf().first['channel'], isA<String>());
+    expect(dtmf().first['duration_ms'] as int, greaterThan(50));
 
     await alice.run("sipHangup('$out'); return true;");
     await expectCall(bob, inc, 'ended');

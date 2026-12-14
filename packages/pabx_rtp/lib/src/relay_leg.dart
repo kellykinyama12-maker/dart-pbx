@@ -133,6 +133,11 @@ final class RelayLeg {
   /// party whose consent to receive expired (RFC 7675).
   bool sendPaused = false;
 
+  /// Sees every RTP packet from the party (not RTCP), decrypted, before
+  /// it is translated or forwarded; e.g. to pick out RFC 4733 DTMF. It
+  /// must not keep or change the packet.
+  void Function(Uint8List packet)? onRtp;
+
   MediaTarget? _target;
   MediaTarget? _signalled;
 
@@ -262,6 +267,7 @@ final class RelayLeg {
     }
     // Only authenticated packets may move the leg (with SRTP).
     if (dg != null) _latch(dg, rtcp: rtcp);
+    if (!isRtcp) onRtp?.call(data);
     final p = peer;
     if (blocked || p == null) {
       counters.packetsDropped++;

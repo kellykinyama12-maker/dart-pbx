@@ -208,7 +208,7 @@ Future<void> main(List<String> args) async {
   if (ariLog != null) {
     events.events.listen((event) {
       ariCalls?.onEvent(event);
-      ariLog.add(AriEvent.of(event));
+      ariLog.add(AriEvent.of(event, calls: ariCalls));
     });
   }
   final recorder = CdrRecorder(
@@ -272,6 +272,14 @@ Future<void> main(List<String> args) async {
         'call $callId: no media for ${pbx.mediaTimeout.inSeconds}s, hanging up');
     unawaited(stack.hangup(callId));
   });
+  // Keys pressed in calls (RFC 4733), for the ARI and the log.
+  engine?.dtmf.listen((d) => events.emit(DtmfReceived(
+        d.at,
+        callId: d.callId,
+        fromCaller: d.caller,
+        digit: d.digit,
+        duration: d.duration,
+      )));
 
   // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
   // Stalls (ticks > 20 ms late) are logged with what the process was
@@ -512,4 +520,6 @@ String _describe(PabxEvent event) => switch (event) {
       CallEnded(:final callId, :final disposition, :final sipStatus) =>
         'call $callId ended: ${disposition.name}'
             '${sipStatus == null ? '' : ' ($sipStatus)'}',
+      DtmfReceived(:final callId, :final fromCaller, :final digit) =>
+        'call $callId: ${fromCaller ? 'caller' : 'callee'} pressed $digit',
     };

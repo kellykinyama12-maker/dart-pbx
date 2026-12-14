@@ -127,6 +127,27 @@ final class CallParked extends PabxEvent {
 
 enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }
 
+/// A party of a call pressed a key: an RFC 4733 digit in its media, seen
+/// by the PBX's media engine (`media: inprocess`).
+final class DtmfReceived extends PabxEvent {
+  const DtmfReceived(
+    super.at, {
+    required this.callId,
+    required this.fromCaller,
+    required this.digit,
+    required this.duration,
+  });
+
+  final String callId;
+
+  /// The caller pressed it; otherwise the callee.
+  final bool fromCaller;
+
+  /// `0`-`9`, `*`, `#`, `A`-`D`.
+  final String digit;
+  final Duration duration;
+}
+
 final class CallEnded extends PabxEvent {
   const CallEnded(
     super.at, {

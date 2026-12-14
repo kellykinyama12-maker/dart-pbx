@@ -709,6 +709,7 @@ components:
         - $ref: '#/components/schemas/CallTransferred'
         - $ref: '#/components/schemas/CallParked'
         - $ref: '#/components/schemas/CallEnded'
+        - $ref: '#/components/schemas/ChannelDtmfReceived'
         - $ref: '#/components/schemas/CallRecord'
         - $ref: '#/components/schemas/TrunkHostChanged'
         - $ref: '#/components/schemas/GuardDetection'
@@ -770,6 +771,21 @@ components:
           type: string
           enum: [answered, busy, noAnswer, cancelled, rejected, failed]
         sip_status: {type: integer}
+    ChannelDtmfReceived:
+      description: >-
+        A party pressed a key: an RFC 4733 digit in its media, reported once
+        when it ends. Needs `media: inprocess` (the PBX sees the media).
+        `channel` is the party's channel while the call has one.
+      type: object
+      required: [call_id, role, digit, duration_ms]
+      properties:
+        call_id: {type: string}
+        channel: {type: string}
+        role: {type: string, enum: [caller, callee]}
+        digit:
+          type: string
+          enum: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#', A, B, C, D]
+        duration_ms: {type: integer}
     CallRecord:
       description: A finished call's record, in the CDR webhook's format.
       type: object

@@ -7,6 +7,8 @@ import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 
+import 'calls.dart';
+
 /// Event categories clients subscribe to (`/events?subscribe=`).
 abstract final class AriCategories {
   static const registrations = 'registrations';
@@ -54,8 +56,8 @@ final class AriEvent {
         ...fields,
       };
 
-  /// A PBX event ([EventBus]).
-  factory AriEvent.of(PabxEvent e) => switch (e) {
+  /// A PBX event ([EventBus]); [calls] names a DTMF digit's channel.
+  factory AriEvent.of(PabxEvent e, {AriCalls? calls}) => switch (e) {
         DeviceRegistered(:final extension, :final contact, :final expires) =>
           AriEvent('DeviceRegistered', AriCategories.registrations, e.at, {
             'extension': extension.value,
@@ -97,6 +99,14 @@ final class AriEvent {
             'call_id': e.callId,
             'disposition': e.disposition.name,
             'sip_status': e.sipStatus,
+          }),
+        DtmfReceived() =>
+          AriEvent('ChannelDtmfReceived', AriCategories.calls, e.at, {
+            'call_id': e.callId,
+            'channel': calls?.channelIdOf(e.callId, caller: e.fromCaller),
+            'role': e.fromCaller ? 'caller' : 'callee',
+            'digit': e.digit,
+            'duration_ms': e.duration.inMilliseconds,
           }),
       };
 
