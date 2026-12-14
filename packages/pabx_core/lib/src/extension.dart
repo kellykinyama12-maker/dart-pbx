@@ -47,7 +47,7 @@ enum SrtpPolicy {
 }
 
 /// Codec names an extension can list in [Extension.codecs].
-const supportedCodecs = ['pcmu', 'pcma', 'g722'];
+const supportedCodecs = ['pcmu', 'pcma', 'g722', 'opus'];
 
 /// Where an extension's calls go instead of (or after) ringing it.
 /// Targets are dial strings, routed as if the extension dialled them.
@@ -201,7 +201,8 @@ final class Extension {
   /// Codecs this extension's phones may use, in preference order (from
   /// [supportedCodecs]); `null` for whatever they offer. With
   /// `media: inprocess` the PBX translates when the other party has no
-  /// codec in common.
+  /// codec in common: `[opus]` keeps a browser on Opus (in-band FEC,
+  /// better audio over lossy paths) whatever the far end speaks.
   final List<String>? codecs;
 
   /// The number trunk calls present for this extension (its DID);

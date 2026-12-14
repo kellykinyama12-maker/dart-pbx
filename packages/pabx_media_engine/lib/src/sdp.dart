@@ -187,6 +187,25 @@ final class SdpFormats {
           if (rtpmap[pt]?.toLowerCase().startsWith('telephone-event/') ?? false)
             pt,
       ].firstOrNull;
+
+  /// The `telephone-event` payload type at clock [rate], else the first.
+  int? telephoneEventAt(int rate) {
+    final all = [
+      for (final pt in payloadTypes)
+        if (rtpmap[pt]?.toLowerCase().startsWith('telephone-event/') ?? false)
+          pt,
+    ];
+    return all.where((pt) => clockRate(pt) == rate).firstOrNull ??
+        all.firstOrNull;
+  }
+
+  /// The RTP clock rate `a=rtpmap` gives payload type [pt], if any.
+  int? clockRate(int? pt) {
+    final map = pt == null ? null : rtpmap[pt];
+    if (map == null) return null;
+    final parts = map.split('/');
+    return parts.length < 2 ? null : int.tryParse(parts[1]);
+  }
 }
 
 /// Formats of `m=` section [index] of [sdp].

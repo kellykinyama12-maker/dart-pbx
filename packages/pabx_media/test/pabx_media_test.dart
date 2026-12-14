@@ -120,6 +120,89 @@ void main() {
       expect(out.sublist(12, 24), p.sublist(12, 24));
       expect(out[1], 0);
     });
+
+    for (final (phone, rate) in [
+      (AudioCodec.pcmu, 8000),
+      (AudioCodec.g722, 16000)
+    ]) {
+      test(
+          'Opus (dynamic PT 109) to ${phone.name} and back carries the tone; '
+          'timestamps scale across a wraparound', () {
+        final encode = phone.newEncoder();
+        final decode = phone.newDecoder();
+        final toOpus = RtpTranscoder(
+          from: phone,
+          to: AudioCodec.opus,
+          toPayloadType: 109,
+        );
+        final fromOpus = RtpTranscoder(
+          from: AudioCodec.opus,
+          to: phone,
+          fromPayloadType: 109,
+        );
+        final sent = <int>[];
+        final received = <int>[];
+        // Phone timestamps (8 kHz clock) start just below 2^32.
+        const start = 0xFFFFFFFF - 5 * 160 + 1;
+        int? firstOpusTs;
+        for (var f = 0; f < 40; f++) {
+          final pcm = _sine(700, rate, rate ~/ 50, offset: f * rate ~/ 50);
+          final ts = (start + f * 160) & 0xFFFFFFFF;
+          final opus = toOpus.translate(
+            _rtp(phone.payloadType, encode(pcm), seq: f, ts: ts),
+          )!;
+          expect(opus[1] & 0x7F, 109);
+          final opusTs = ByteData.sublistView(opus).getUint32(4);
+          firstOpusTs ??= opusTs;
+          expect((opusTs - firstOpusTs) & 0xFFFFFFFF, f * 960,
+              reason: '20 ms is 960 ticks at 48 kHz, through the wrap');
+          final back = fromOpus.translate(opus)!;
+          expect(back[1] & 0x7F, phone.payloadType);
+          expect(ByteData.sublistView(back).getUint32(4),
+              (firstOpusTs + f * 160) & 0xFFFFFFFF,
+              reason: 'back at 160 ticks per 20 ms');
+          if (f >= 10) {
+            sent.addAll(pcm);
+            received.addAll(decode(back.sublist(12)));
+          }
+        }
+        // Opus's look-ahead delays the tone by a few ms.
+        expect(
+            _correlation(sent, received, maxLag: rate ~/ 50), greaterThan(0.9));
+      });
+    }
+
+    test('Opus: DTMF durations change clock; odd lengths are dropped', () {
+      final t = RtpTranscoder(
+        from: AudioCodec.opus,
+        to: AudioCodec.pcmu,
+        fromPayloadType: 111,
+        fromTelephoneEvent: 110,
+        toTelephoneEvent: 101,
+        fromTelephoneEventRate: 48000,
+      );
+      // 100 ms of digit 5 at 48 kHz: duration 4800.
+      final out = t.translate(_rtp(110, [5, 0x0A, 0x12, 0xC0]))!;
+      expect(out[1] & 0x7F, 101);
+      expect(ByteData.sublistView(out).getUint16(14), 800,
+          reason: '100 ms at 8 kHz');
+
+      final toOpus = RtpTranscoder(from: AudioCodec.pcmu, to: AudioCodec.opus);
+      final ulaw = G711Encoder(law: G711Law.uLaw);
+      expect(
+          toOpus.translate(_rtp(0, ulaw.encode(_sine(500, 8000, 240)))), isNull,
+          reason: '30 ms is not an Opus frame');
+      expect(toOpus.translate(_rtp(0, ulaw.encode(_sine(500, 8000, 80)))),
+          isNotNull,
+          reason: '10 ms is');
+      expect(toOpus.dropped, 1);
+    });
+
+    test('Opus without an rtpmap is not recognised by payload type', () {
+      expect(AudioCodec.fromFormat(111, null), isNull);
+      expect(AudioCodec.fromFormat(109, 'opus/48000/2'), AudioCodec.opus);
+      expect(AudioCodec.fromFormat(0, null), AudioCodec.pcmu);
+    });
   });
 
   test('Resampler: 8 -> 16 -> 8 kHz keeps a tone across frames', () {

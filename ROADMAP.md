@@ -206,8 +206,9 @@ above.
   compiles it to JavaScript and runs it in headless Chrome/Edge tabs
   against the real server: browser to browser (Opus relayed, audio both
   ways, hold and resume re-offers), a native flutter_sip_ua phone to a
-  browser and back; in every interop CI configuration. Left: Firefox
-  (the exit), Opus transcoding to G.711 phones.
+  browser and back; in every interop CI configuration. Opus translation
+  (P4.2): a browser kept on Opus (`codecs: [opus]`) talks to G.711 and
+  G.722 phones. Left: Firefox (the exit).
 
 **Exit:** a browser running flutter_sip_ua (web build) calls a desk phone
 and vice versa, tested in Chrome, Edge and Firefox. Interop tests:
@@ -393,6 +394,6 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward (`relay_perf_test.dart`) |
 | `dart:io` per-datagram cost (one event per packet; on Windows most back-to-back sends are refused) | Linux is the production platform; relay workers across isolates or FFI batch I/O for the P2 latency target |
 | Pure-Dart SRTP/DTLS throughput | Benchmark early in P2/P3; keep the rtpengine engine option as a fallback |
-| Transcoding CPU cost (Opus) | Pure-Dart Opus in `media-codecs` (bit-exact libopus port; no FFI); benchmark per-call cost before the P4.2 exit; avoid transcoding when codecs match |
+| Transcoding CPU cost (Opus) | Pure-Dart Opus in `media-codecs` (bit-exact libopus port; no FFI): ~0.3 ms CPU per call per 20 ms, 50–60 translated calls per core ([P4](docs/phases/P4.md#benchmark-linux-aot-relay_bench---mode-transcode)); avoid transcoding when codecs match; a per-worker cap is still to do |
 | `dart-webrtc` maturity (server-only DTLS, GCM-only SRTP) | Upstream items scheduled before the phases that need them |
 | Interop quirks with hardware phones | Interop matrix from P4; SDP normalisation layer in `pabx_media_engine` |

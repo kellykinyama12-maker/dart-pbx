@@ -141,7 +141,7 @@ void main() {
       expect(ext.codecs, ['g722', 'pcma']);
       expect(Extension.fromJson(ext.toJson()).codecs, ['g722', 'pcma']);
       for (final bad in [
-        ['opus'],
+        ['speex'],
         <String>[],
         'pcmu',
       ]) {

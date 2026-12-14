@@ -228,10 +228,11 @@ const _pageSetup = r'''
     check();
   });
   window.inbound = async () => {
-    for (const s of (await pc.getStats()).values()) {
+    const stats = await pc.getStats();
+    for (const s of stats.values()) {
       if (s.type === 'inbound-rtp' && s.kind === 'audio') {
         return {packets: s.packetsReceived, lost: s.packetsLost,
-                codec: s.codecId};
+                codec: stats.get(s.codecId)?.mimeType};
       }
     }
     return null;
@@ -316,6 +317,10 @@ void main() {
   late VirtualPhone bob;
   late String browserSdp;
 
+  /// The codecs each side of a call may use (`codecs:` on extensions);
+  /// null: whatever they offer.
+  List<String>? Function(bool caller)? codecs;
+
   setUp(() async {
     final store = InMemoryPabxStore();
     for (final (number, user, srtp) in [
@@ -352,6 +357,7 @@ void main() {
       config,
       srtpFor: (callId, {required caller}) =>
           stackRef?.srtpFor(callId, caller: caller),
+      codecsFor: (callId, {required caller}) => codecs?.call(caller),
     );
     transport = await openSipTransports(config);
     pbx = stackRef = PabxSipStack(
@@ -399,6 +405,7 @@ void main() {
   });
 
   tearDown(() async {
+    codecs = null;
     await alice.close();
     await bob.close();
     bobMedia.close();
@@ -408,8 +415,9 @@ void main() {
     await transport.close();
   });
 
-  /// Both ends hear the other's tone for a few seconds.
-  Future<void> talk(int phonePort) async {
+  /// Both ends hear the other's tone for a few seconds; the browser
+  /// receives [codec].
+  Future<void> talk(int phonePort, {String codec = 'audio/PCMU'}) async {
     await browser.run('await connected(); return true;').timeout(_wait);
     bobMedia.sendTo(phonePort);
     await Future<void>.delayed(const Duration(seconds: 3));
@@ -418,6 +426,7 @@ void main() {
     printOnFailure('browser: $inbound, heard $heard; console '
         '${browser.console}');
     expect(inbound['packets'], greaterThan(100), reason: 'SRTP from the PBX');
+    expect(inbound['codec'], codec);
     expect(heard, greaterThan(0.05), reason: "the phone's tone");
     expect(bobMedia.received, greaterThan(100), reason: 'RTP from the PBX');
     expect(bobMedia.peakRms, greaterThan(1000), reason: "the browser's tone");
@@ -448,6 +457,38 @@ void main() {
     await incoming.established.timeout(_wait);
 
     await talk(_mediaPort(offer));
+
+    expect(await call.hangup().timeout(_wait), 200);
+    await incoming.remoteHangup.timeout(_wait);
+  }, skip: executable == null ? 'no Chrome or Edge (set CHROME_PATH)' : null);
+
+  test('a browser kept on Opus calls a G.711 phone: the PBX translates',
+      () async {
+    codecs = (caller) => caller ? ['opus'] : ['pcmu'];
+    browserSdp = await browser.run('''
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered();
+      return pc.localDescription.sdp;
+    ''') as String;
+    final ringing = bob.incomingCalls.first;
+    final call = await alice.call('101');
+    final incoming = await ringing.timeout(_wait);
+    final offer = utf8.decode(incoming.invite.bodyBytes());
+    expect(offer, contains('PCMU/8000'));
+    expect(offer, isNot(contains('opus')));
+    incoming.answer();
+    final answer = await call.finalResponse.timeout(_wait);
+    final answerSdp = utf8.decode(answer.bodyBytes());
+    expect(answerSdp, contains('opus/48000/2'));
+    expect(answerSdp, isNot(contains('PCMU')));
+    await browser.run('''
+      await pc.setRemoteDescription({type: 'answer',
+          sdp: ${jsonEncode(answerSdp)}});
+      return true;
+    ''');
+    await incoming.established.timeout(_wait);
+
+    await talk(_mediaPort(offer), codec: 'audio/opus');
 
     expect(await call.hangup().timeout(_wait), 200);
     await incoming.remoteHangup.timeout(_wait);
