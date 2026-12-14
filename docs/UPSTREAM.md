@@ -5,6 +5,12 @@ row links back to an upstream item (`U-NNN`) in
 [ROADMAP.md §5](../ROADMAP.md#5-upstream-work-required). Commits are
 made locally and pushed by the owner.
 
+## media-codecs (branch `main`)
+
+| Commit | Item | Change |
+|---|---|---|
+| `5706e8b` | U-015 | Opus in pure Dart: a bit-exact port of libopus 1.5.2 (fixed point) replaces the libopus FFI encoder and decoder, so there is no native Opus build for Linux server images (or any Dart native platform) to make. Decoder: SILK, CELT, hybrid, PLC, in-band FEC; passes all RFC 8251 conformance vectors. Encoder: packet-identical to libopus for the same input and settings (CBR/VBR, FEC, DTX, 2.5–120 ms frames); `OpusEncoder` gains `application`, `complexity`, `vbr`, `inbandFec`, `packetLossPercent`, `dtx`, `lookahead`, `finalRange`, `reset`. libopus is gone from the native shim (`mc_opus_*` and `mc_have_opus` removed; `haveOpus` is always true on native). The existing constructor and `encode()` are unchanged, so `pabx_media` needs no change (analyze and tests pass). Not yet benchmarked: CPU cost per transcoded call |
+
 ## dart_sip (branch `main`)
 
 | Commit | Item | Change |

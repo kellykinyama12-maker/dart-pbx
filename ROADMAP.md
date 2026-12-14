@@ -332,7 +332,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-012 | `dart_sip` | `sip_b2bua` A-leg and B-leg on one shared transport (NAT-friendly) | P1 | ✅ `6a43893`, `da2ab8e` |
 | U-013 | `dart_sip` | `sip_b2bua` parallel/sequential forking to several targets (ring groups, multi-device extensions) | P1 / P5 | ✅ `ad4ef1e` |
 | U-014 | `dart_sip` | P23 persistence, P29 topology hiding | P7 | ⬜ |
-| U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
+| U-015 | `media-codecs` | Opus native build for Linux server images. Superseded: Opus is now pure Dart (bit-exact libopus 1.5.2 port), no native build needed | P4 | ✅ `5706e8b` |
 | U-016 | `dart_sip` | `sip_registrar`: digest username must own the AOR (security fix), plus an admission `policy` hook | P1 | ✅ `47259bd` |
 | U-017 | `dart_sip` | `sip_proxy.AuthRouter`: tie the digest username to the `From` identity (same class of gap as U-016; the PBX doesn't use the proxy) | P8 | ⬜ |
 | U-018 | `dart_sip` | `sip_registrar`: keep the REGISTER's source address (received/rport, or the connection for TCP/WS) in `Binding`, so calls reach devices behind NAT and WebRTC clients | P3 | ✅ `1c631df` |
@@ -393,6 +393,6 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward (`relay_perf_test.dart`) |
 | `dart:io` per-datagram cost (one event per packet; on Windows most back-to-back sends are refused) | Linux is the production platform; relay workers across isolates or FFI batch I/O for the P2 latency target |
 | Pure-Dart SRTP/DTLS throughput | Benchmark early in P2/P3; keep the rtpengine engine option as a fallback |
-| Transcoding CPU cost (Opus) | FFI Opus via `media-codecs`; avoid transcoding when codecs match |
+| Transcoding CPU cost (Opus) | Pure-Dart Opus in `media-codecs` (bit-exact libopus port; no FFI); benchmark per-call cost before the P4.2 exit; avoid transcoding when codecs match |
 | `dart-webrtc` maturity (server-only DTLS, GCM-only SRTP) | Upstream items scheduled before the phases that need them |
 | Interop quirks with hardware phones | Interop matrix from P4; SDP normalisation layer in `pabx_media_engine` |

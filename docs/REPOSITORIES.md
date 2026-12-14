@@ -9,7 +9,7 @@ same parent folder.
 | [dart_pabx](https://github.com/kellykinyama12-maker/dart-pbx) | The PBX: call routing, features, media relay, server, deployment, docs | — |
 | [dart_sip](https://github.com/KellyKinyama/dart_sip) | SIP stack: core, transport (UDP/TCP/TLS/WS/WSS), transactions, dialogs, registrar, B2BUA, auth, event packages | All call-control packages |
 | [dart-webrtc](https://github.com/KellyKinyama/dart-webrtc) | Pure-Dart WebRTC: ICE, DTLS-SRTP, RTP/RTCP | `pabx_webrtc` (P3) |
-| [media-codecs](https://github.com/kellykinyama12-maker/media-codecs) | Audio and video codecs (G.711, G.722, Opus, VP8/VP9, H.264) over FFI | `pabx_media` (codec translation) |
+| [media-codecs](https://github.com/kellykinyama12-maker/media-codecs) | Audio and video codecs: G.711, G.722 and Opus in pure Dart; VP8/VP9 and H.264 over FFI | `pabx_media` (codec translation) |
 | [dart-ffmpeg](https://github.com/kellykinyama12-maker/dart-ffmpeg) | FFmpeg bindings for media files | `pabx_apps` (prompts, recordings) |
 | [flutter_sip_ua](https://github.com/KellyKinyama/flutter_sip_ua) | Flutter SIP softphone (SIP, RTP, SDES-SRTP); the reference client for interop tests | `interop/flutter_sip_ua` |
 
