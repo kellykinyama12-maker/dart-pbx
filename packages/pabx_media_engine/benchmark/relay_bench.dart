@@ -20,8 +20,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:media_codecs/media_codecs.dart' show OpusEncoder;
 import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_metrics/pabx_metrics.dart';
@@ -42,6 +44,11 @@ enum BenchMode {
   /// Through the engine, callers on PCMU and callees on PCMA: every
   /// packet is translated.
   transcode,
+
+  /// Through the engine, callers on PCMU and callees on Opus: every
+  /// packet is translated, one Opus encode and one decode per call per
+  /// 20 ms.
+  opus,
 
   /// Through a [MediaWorkerPool]: the relay on worker isolates.
   pool,
@@ -141,10 +148,13 @@ Future<BenchResult> runRelayBench({
       : InProcessMediaEngine(
           pool: RtpPortPool(bindAddress: lo, minPort: 44000, maxPort: 47999),
           advertisedAddress: lo,
-          codecPolicy: mode == BenchMode.transcode
-              ? (_, {required caller}) =>
-                  [if (caller) AudioCodec.pcmu else AudioCodec.pcma]
-              : null,
+          codecPolicy: switch (mode) {
+            BenchMode.transcode => (_, {required caller}) =>
+                [if (caller) AudioCodec.pcmu else AudioCodec.pcma],
+            BenchMode.opus => (_, {required caller}) =>
+                [if (caller) AudioCodec.pcmu else AudioCodec.opus],
+            _ => null,
+          },
         );
   final client = RtpengineClient(transport: engine);
   final bare = <RawDatagramSocket>[];
@@ -174,12 +184,16 @@ Future<BenchResult> runRelayBench({
           });
           targets.add(s.port);
         }
-      case BenchMode.engine || BenchMode.transcode || BenchMode.pool:
-        final bobPt = mode == BenchMode.transcode ? 8 : 0;
+      case BenchMode.engine ||
+            BenchMode.transcode ||
+            BenchMode.opus ||
+            BenchMode.pool:
+        final bobPt = _calleePt(mode);
         for (var i = 0; i < calls; i++) {
           String sdp(int port, [int pt = 0]) =>
               'v=0\r\no=p 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
-              'c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio $port RTP/AVP $pt\r\n';
+              'c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio $port RTP/AVP $pt\r\n'
+              '${pt == 111 ? 'a=rtpmap:111 opus/48000/2\r\n' : ''}';
           final offer = await client.offer(
             OfferRequest(
               callId: 'c$i',
@@ -203,8 +217,8 @@ Future<BenchResult> runRelayBench({
     }
     final lag = LoopLagMonitor()..start();
     final sipLoad = _sipLoad(load);
-    // Callees (odd sockets) send PCMA when the engine translates.
-    toPhones.send((targets, mode == BenchMode.transcode ? 8 : 0));
+    // Callees (odd sockets) send PCMA or Opus when the engine translates.
+    toPhones.send((targets, _calleePt(mode)));
 
     await messages.moveNext();
     sipLoad?.cancel();
@@ -223,9 +237,16 @@ Future<BenchResult> runRelayBench({
   }
 }
 
+int _calleePt(BenchMode mode) => switch (mode) {
+      BenchMode.transcode => 8,
+      BenchMode.opus => 111,
+      _ => 0,
+    };
+
 /// The phones: 2 sockets per call, each sending one 172-byte G.711 packet
-/// per 20 ms with its send time (Âµs) as the RTP timestamp, and timing what
-/// comes back.
+/// (callees on Opus: 20 ms of a tone) per 20 ms with its send time (µs) as
+/// the SSRC, which translation keeps (the timestamp may be rescaled), and
+/// timing what comes back.
 Future<void> _phones((SendPort, int, int) args) async {
   final (toBench, calls, seconds) = args;
   final lo = InternetAddress.loopbackIPv4;
@@ -249,27 +270,40 @@ Future<void> _phones((SendPort, int, int) args) async {
       final dg = s.receive();
       if (dg == null) return;
       received++;
-      // The send time rides in the RTP timestamp, which translation keeps.
-      final sentAt = ByteData.sublistView(dg.data).getUint32(4);
+      final sentAt = ByteData.sublistView(dg.data).getUint32(8);
       latencies.add(clock.elapsedMicroseconds - sentAt);
     });
   }
 
+  // A real Opus frame, so the engine's decoder does its full work.
+  final opusFrame = OpusEncoder(sampleRate: 48000).encode(
+    Int16List.fromList([
+      for (var i = 0; i < 960; i++)
+        (8000 * sin(2 * pi * 440 * i / 48000)).round(),
+    ]),
+    960,
+  );
   var sent = 0;
+  var tick = 0;
   final end = clock.elapsed + Duration(seconds: seconds);
   var next = clock.elapsed;
   while (clock.elapsed < end) {
     // Spread each 20 ms tick's packets over the tick, as real phones are
     // not synchronised.
     for (var i = 0; i < sockets.length; i++) {
-      final packet = Uint8List(172)
+      final opus = i.isOdd && calleePt == 111;
+      final packet = Uint8List(opus ? 12 + opusFrame.length : 172)
         ..[0] = 0x80
         ..[1] = i.isOdd ? calleePt : 0;
-      ByteData.sublistView(packet).setUint32(4, clock.elapsedMicroseconds);
+      if (opus) packet.setRange(12, packet.length, opusFrame);
+      ByteData.sublistView(packet)
+        ..setUint32(4, tick * 160)
+        ..setUint32(8, clock.elapsedMicroseconds);
       queues[i].send(packet, lo, targets[i]);
       sent++;
       if (i % 20 == 19) await Future<void>.delayed(Duration.zero);
     }
+    tick++;
     next += const Duration(milliseconds: 20);
     final wait = next - clock.elapsed;
     if (wait > Duration.zero) await Future<void>.delayed(wait);

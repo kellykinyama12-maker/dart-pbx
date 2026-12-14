@@ -98,9 +98,10 @@ extensions:
     #   unreachable: '0977123456' # no device registered
     # dnd: false
     # callWaiting: true
-    # Codecs this extension's phones may use (pcmu, pcma, g722), preferred
+    # Codecs this extension's phones may use (pcmu, pcma, g722, opus), preferred
     # first. With media: inprocess the PBX translates between callers that
     # share no codec (never for SRTP calls, whose keys are end to end).
+    # [opus] keeps a browser (srtp: dtls) on Opus with any far end.
     # codecs: [g722, pcmu]
     # Caller ID: the number trunk calls present (else the trunk's
     # callerId), always withholding it, and the pickup group.

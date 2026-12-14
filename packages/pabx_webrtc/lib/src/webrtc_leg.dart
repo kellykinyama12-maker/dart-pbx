@@ -35,8 +35,13 @@ final class WebRtcLeg {
   final mt.DtlsIdentity identity;
   final DateTime Function() _clock;
 
-  /// The PBX's ICE credentials toward the party (in the SDP it gets).
-  final ({String ufrag, String pwd}) ice;
+  /// The PBX's ICE credentials toward the party (in the SDP it gets); new
+  /// ones after the party restarts ICE.
+  ({String ufrag, String pwd}) ice;
+
+  /// ICE restarts the party asked for (a new `a=ice-ufrag` in its SDP).
+  int iceRestarts = 0;
+  String? _remoteUfrag;
 
   String? _fingerprint;
   mt.DtlsSrtpEndpoint? _dtls;
@@ -54,10 +59,45 @@ final class WebRtcLeg {
   /// Why DTLS failed, if it did.
   String? get failure => _dtls?.failure;
 
-  /// The party's `a=fingerprint` from its (latest) SDP.
-  void remote({String? fingerprint}) {
+  /// The party's `a=fingerprint` and `a=ice-ufrag` from its (latest) SDP.
+  /// With ICE, DTLS waits for a valid check. A ufrag that changed is an
+  /// ICE restart (RFC 8445 §9): the PBX takes new credentials too, and
+  /// media stays on the selected pair until a check picks another.
+  void remote({String? fingerprint, String? iceUfrag}) {
     _fingerprint = fingerprint;
+    _iceRequired = iceUfrag != null;
+    final before = _remoteUfrag;
+    if (before != null && iceUfrag != null && iceUfrag != before) {
+      ice = mt.Stun.newCredentials();
+      iceRestarts++;
+    }
+    _remoteUfrag = iceUfrag;
     _dtls?.expectFingerprint(fingerprint);
+  }
+
+  bool _iceRequired = false;
+
+  /// DTLS datagrams dropped because no ICE check had succeeded yet.
+  int dtlsBeforeIce = 0;
+
+  /// How long the selected pair may go without a valid check before the
+  /// party's consent to receive media expires (RFC 7675 §5.1).
+  static const consentTimeout = Duration(seconds: 30);
+
+  /// Media to the party stopped: no valid check from the selected pair
+  /// for [consentTimeout]. A new one resumes it.
+  bool consentExpired = false;
+  DateTime? _consentAt;
+  Timer? _consentTimer;
+
+  /// Expires consent if the selected pair has been silent too long
+  /// (run every few seconds once ICE is in use).
+  void checkConsent() {
+    final at = _consentAt;
+    if (at == null || consentExpired) return;
+    if (_clock().difference(at) <= consentTimeout) return;
+    consentExpired = true;
+    leg.sendPaused = true;
   }
 
   void _onControl(Datagram dg) {
@@ -65,6 +105,11 @@ final class WebRtcLeg {
     // DTLS: from where ICE chose, once it has.
     final a = selectedAddress;
     if (a != null && (dg.address != a || dg.port != selectedPort)) return;
+    if (a == null && _iceRequired) {
+      // ICE first: an address that answered no check could be anyone's.
+      dtlsBeforeIce++;
+      return;
+    }
     var dtls = _dtls;
     if (dtls == null || (dtls.failed && _isClientHello(dg.data))) {
       // A failed attempt (someone else first, say) doesn't lock the
@@ -149,6 +194,17 @@ final class WebRtcLeg {
       selectedPort = dg.port;
       leg.latchTo(dg.address, dg.port);
     }
+    if (dg.address == selectedAddress && dg.port == selectedPort) {
+      _consentAt = lastCheckAt;
+      _consentTimer ??= Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => checkConsent(),
+      );
+      if (consentExpired) {
+        consentExpired = false;
+        leg.sendPaused = false;
+      }
+    }
   }
 
   Map<String, Object?> toJson() => {
@@ -158,14 +214,21 @@ final class WebRtcLeg {
         if (_dtls?.handshakeTime case final t?)
           'dtlsHandshakeMs': t.inMilliseconds,
         'stunChecks': stunChecks,
+        if (selectedAddress case final a?)
+          'selected': '${a.address}:$selectedPort',
         if (stunRejected > 0) 'stunRejected': stunRejected,
+        if (dtlsBeforeIce > 0) 'dtlsBeforeIce': dtlsBeforeIce,
+        if (iceRestarts > 0) 'iceRestarts': iceRestarts,
+        if (consentExpired) 'consentExpired': true,
         'srtpRejected': leg.srtpRejected,
       };
 
   void close() {
+    _consentTimer?.cancel();
     _dtls?.close();
     leg
       ..onControl = null
-      ..keysPending = false;
+      ..keysPending = false
+      ..sendPaused = false;
   }
 }

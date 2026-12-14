@@ -35,6 +35,8 @@ dependencies:
   pabx_store:
     path: ../pabx_store
   path: ^1.9.0
+  pure_dart_webrtc:
+    path: ../../../dart-webrtc
   sip_auth:
     path: ../../../dart_sip/packages/sip_auth
   sip_b2bua:
@@ -57,6 +59,8 @@ executables:
   pabx_server:
 
 dev_dependencies:
+  pabx_webrtc:
+    path: ../pabx_webrtc
   lints: ^5.0.0
   pabx_ari_client:
     path: ../pabx_ari_client

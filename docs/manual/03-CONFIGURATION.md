@@ -139,7 +139,7 @@ extensions:
     srtp: optional             # off | optional | required | dtls | roq
     maxDevices: 3              # phones that may register at once
     pickupGroup: office        # *8 picks up calls ringing in the group
-    codecs: [g722, pcmu]       # allowed codecs, preferred first
+    codecs: [g722, pcmu]       # allowed codecs, preferred first (pcmu, pcma, g722, opus)
     forward:
       busy: '101'
       noAnswer: '101'

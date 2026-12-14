@@ -5,8 +5,8 @@ import 'dart:typed_data';
 ///
 /// Up: linear interpolation. Down: a 7-tap half-band low-pass
 /// `[-1, 0, 9, 16, 9, 0, -1] / 32`, then every second sample. Adequate
-/// for telephony (G.711 <-> G.722); a polyphase resampler comes with
-/// Opus (48 kHz).
+/// for telephony (G.711 <-> G.722). Opus needs none: it codes at the rate
+/// of the codec it's translated to.
 final class Resampler {
   Resampler(this.fromRate, this.toRate) {
     if (!{8000, 16000}.contains(fromRate) || !{8000, 16000}.contains(toRate)) {

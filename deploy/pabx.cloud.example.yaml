@@ -35,6 +35,14 @@ cdr:
 #   port: 8088
 #   keys:
 #     - {name: wallboard, tokenSha256: <sha256, 64 hex>, roles: [read, events]}
+# TURN relay for browsers whose UDP is blocked (docs/DEPLOY.md):
+# `openssl rand -hex 32 > /etc/pabx/turn.secret`, `ufw allow 3478`,
+# `ufw allow 5349/tcp`. Relays reach only the media ports.
+# turn:
+#   udpPort: 3478
+#   tcpPort: 3478
+#   tlsPort: 5349
+#   secretFile: turn.secret
 dialplan:
   features: {parkSlots: '701-705'}
   # outboundRules:

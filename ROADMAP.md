@@ -176,7 +176,7 @@ above.
   `actpass` in offers); `rtcp-mux`; Opus and PCMU/PCMA.
 - Bridging WebRTC ↔ RTP legs in `pabx_media_engine` (no transcode
   when codecs match).
-- TURN: document coturn deployment. Native TURN remains upstream work.
+- TURN: built in (`turn:`, below), relaying only to the media ports.
 - Upstream `dart-webrtc`: forward remote trickle candidates to the agent;
   add DTLS client role.
 - **Media done (Dec 2026):** with `media: inprocess` the engine
@@ -186,11 +186,34 @@ above.
   `media_termination`, shared with rtpengine_dart), checks its certificate
   against its SDP fingerprint, and keys the leg's own SRTP
   (`SRTP_AES128_CM_HMAC_SHA1_80`); rtcp-mux; the other party sees plain RTP
-  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. Left: real
-  browsers (the exit), Opus transcoding, trickle ICE, TURN.
+  or SDES. Handshake ~12 ms CPU on the 1-vCPU server. When the browser's
+  SDP has ICE credentials, DTLS is taken only from an address that passed
+  a check; media to it stops when the selected pair goes 30 s without a
+  valid check (RFC 7675 consent, the ICE-lite side's part) and resumes
+  with the next one. A browser's ICE restart (a new `a=ice-ufrag`) gets new
+  PBX credentials (RFC 8445 §9). Trickle ICE needs nothing more from an
+  ICE-lite PBX: it checks no candidates, and its answers end with
+  `a=end-of-candidates`. TURN: a `turn:` section runs a relay in the PBX
+  (dart-webrtc's `TurnServer`; UDP, TCP and TLS; TURN REST credentials)
+  that reaches only the media ports. A real browser is tested:
+  `browser_call_test` drives headless Chrome or Edge over the DevTools
+  protocol, its own ICE, DTLS-SRTP and RTP against the engine, a G.711
+  phone on the other side, a tone heard both ways, both call directions
+  (tag `browser`; skipped where no Chromium is installed).
+  **flutter_sip_ua's web build** (Dec 2026): its `SipUserAgent` in the
+  page over WS, media in the browser's `RTCPeerConnection`
+  (`WebRtcMedia`). `interop/flutter_sip_ua/test/web_interop_test.dart`
+  compiles it to JavaScript and runs it in headless Chrome/Edge tabs
+  against the real server: browser to browser (Opus relayed, audio both
+  ways, hold and resume re-offers), a native flutter_sip_ua phone to a
+  browser and back; in every interop CI configuration. Opus translation
+  (P4.2): a browser kept on Opus (`codecs: [opus]`) talks to G.711 and
+  G.722 phones. Left: Firefox (the exit).
 
-**Exit:** a browser running SIP.js calls a desk phone and vice versa,
-tested in Chrome, Edge and Firefox. Interop test is tagged `interop`.
+**Exit:** a browser running flutter_sip_ua (web build) calls a desk phone
+and vice versa, tested in Chrome, Edge and Firefox. Interop tests:
+`web_interop_test` (flutter_sip_ua) and `browser_call_test` (tag
+`browser`).
 
 ### P4 — Media processing and secure SIP media 🟨
 
@@ -310,7 +333,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-012 | `dart_sip` | `sip_b2bua` A-leg and B-leg on one shared transport (NAT-friendly) | P1 | ✅ `6a43893`, `da2ab8e` |
 | U-013 | `dart_sip` | `sip_b2bua` parallel/sequential forking to several targets (ring groups, multi-device extensions) | P1 / P5 | ✅ `ad4ef1e` |
 | U-014 | `dart_sip` | P23 persistence, P29 topology hiding | P7 | ⬜ |
-| U-015 | `media-codecs` | Opus native build for Linux server images | P4 | ⬜ |
+| U-015 | `media-codecs` | Opus native build for Linux server images. Superseded: Opus is now pure Dart (bit-exact libopus 1.5.2 port), no native build needed | P4 | ✅ `5706e8b` |
 | U-016 | `dart_sip` | `sip_registrar`: digest username must own the AOR (security fix), plus an admission `policy` hook | P1 | ✅ `47259bd` |
 | U-017 | `dart_sip` | `sip_proxy.AuthRouter`: tie the digest username to the `From` identity (same class of gap as U-016; the PBX doesn't use the proxy) | P8 | ⬜ |
 | U-018 | `dart_sip` | `sip_registrar`: keep the REGISTER's source address (received/rport, or the connection for TCP/WS) in `Binding`, so calls reach devices behind NAT and WebRTC clients | P3 | ✅ `1c631df` |
@@ -371,6 +394,6 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | Dart GC pauses cause audio jitter | Pooled buffers (pattern from the ion SFU's `BytePool`), media in dedicated isolates, measure p99 packet latency from P2 onward (`relay_perf_test.dart`) |
 | `dart:io` per-datagram cost (one event per packet; on Windows most back-to-back sends are refused) | Linux is the production platform; relay workers across isolates or FFI batch I/O for the P2 latency target |
 | Pure-Dart SRTP/DTLS throughput | Benchmark early in P2/P3; keep the rtpengine engine option as a fallback |
-| Transcoding CPU cost (Opus) | FFI Opus via `media-codecs`; avoid transcoding when codecs match |
+| Transcoding CPU cost (Opus) | Pure-Dart Opus in `media-codecs` (bit-exact libopus port; no FFI): ~0.3 ms CPU per call per 20 ms, 50–60 translated calls per core ([P4](docs/phases/P4.md#benchmark-linux-aot-relay_bench---mode-transcode)); avoid transcoding when codecs match; a per-worker cap is still to do |
 | `dart-webrtc` maturity (server-only DTLS, GCM-only SRTP) | Upstream items scheduled before the phases that need them |
 | Interop quirks with hardware phones | Interop matrix from P4; SDP normalisation layer in `pabx_media_engine` |

@@ -66,8 +66,11 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 /// first. If the callee picks one the caller offered, media is relayed
 /// unchanged as before; otherwise the caller is answered with its own
 /// first codec and an [RtpTranscoder] translates each direction (G.711
-/// µ-law / A-law, G.722; DTMF payload types mapped). End-to-end SRTP
-/// streams (`a=crypto`) are never transcoded.
+/// µ-law / A-law, G.722, Opus; DTMF payload types mapped, and DTMF
+/// durations and timestamps rescaled across clock rates). Each party
+/// keeps the payload types its own SDP gave (Opus's is dynamic: 111 in
+/// Chrome, 109 in Firefox). End-to-end SRTP streams (`a=crypto`) are
+/// never transcoded.
 ///
 /// **SRTP termination.** With an [srtpPolicy], a party that must use SRTP
 /// while the other uses plain RTP (or the reverse) gets its own SDES keys
@@ -302,7 +305,10 @@ final class InProcessMediaEngine implements MediaEngine {
       if (isDtlsProto(protos[i])) {
         fromWebRtc = true;
         webrtc = sender.webrtc[i] ??= WebRtcLeg(mine, dtlsIdentity);
-        webrtc.remote(fingerprint: sdpAttribute(sdp, i, 'fingerprint'));
+        webrtc.remote(
+          fingerprint: sdpAttribute(sdp, i, 'fingerprint'),
+          iceUfrag: sdpAttribute(sdp, i, 'ice-ufrag'),
+        );
         sender
           ..protos[i] = protos[i]
           ..mids[i] = sdpAttribute(sdp, i, 'mid') ?? '$i'
@@ -627,11 +633,14 @@ final class InProcessMediaEngine implements MediaEngine {
     if (mine == null && theirs == null) return sdp;
 
     final formats = sdpFormats(sdp, audio);
-    final offered = <AudioCodec>{
-      for (final pt in formats.payloadTypes)
-        if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?)
-          if (mine == null || mine.contains(c)) c,
-    }.toList();
+    // The sender's codecs, each with the payload type its SDP gave it.
+    final pts = <AudioCodec, int>{};
+    for (final pt in formats.payloadTypes) {
+      if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?) {
+        if (mine == null || mine.contains(c)) pts.putIfAbsent(c, () => pt);
+      }
+    }
+    final offered = pts.keys.toList();
     if (offered.isEmpty) return sdp;
     final toPeer = theirs == null
         ? offered
@@ -640,16 +649,41 @@ final class InProcessMediaEngine implements MediaEngine {
             if (!secure) ...theirs.where((c) => !offered.contains(c)),
           ];
     if (toPeer.isEmpty) return sdp;
-    final te = formats.telephoneEvent;
-    call.pendingOffer = (sender, offered, te);
+    // DTMF toward the peer at the clock of the codec it's offered first
+    // (a browser offers telephone-event at 48 kHz for Opus and 8 for G.711).
+    final te = formats.telephoneEventAt(toPeer.first.clockRate);
+    call.pendingOffer = (sender, offered, te, pts, formats);
+    // Codecs the engine adds (to translate) get their default payload
+    // type, or for a dynamic one a free one if what goes on uses it.
+    final used = {
+      for (final c in toPeer)
+        if (pts[c] case final pt?) pt,
+      if (te != null) te,
+    };
+    final added = <AudioCodec, int>{};
+    for (final c in toPeer.where((c) => !pts.containsKey(c))) {
+      var pt = c.payloadType;
+      if (c.isDynamic && used.contains(pt)) {
+        pt = [for (var p = 96; p < 128; p++) p].firstWhere(
+          (p) => !used.contains(p),
+          orElse: () => c.payloadType,
+        );
+      }
+      used.add(pt);
+      added[c] = pt;
+    }
     return setSdpFormats(
       sdp,
       audio,
-      payloadTypes: [for (final c in toPeer) c.payloadType, if (te != null) te],
+      payloadTypes: [
+        for (final c in toPeer) pts[c] ?? added[c]!,
+        if (te != null) te,
+      ],
       add: [
-        for (final c in toPeer)
-          if (!formats.payloadTypes.contains(c.payloadType))
-            'a=rtpmap:${c.payloadType} ${c.rtpmap}',
+        for (final MapEntry(key: c, value: pt) in added.entries) ...[
+          'a=rtpmap:$pt ${c.rtpmap}',
+          if (c.fmtp case final f?) 'a=fmtp:$pt $f',
+        ],
       ],
     );
   }
@@ -667,42 +701,64 @@ final class InProcessMediaEngine implements MediaEngine {
     final pending = call.pendingOffer;
     if (pending == null || pending.$1 != peer) return sdp;
     call.pendingOffer = null;
-    final (_, offered, offeredTe) = pending;
+    final (_, offered, offeredTe, offeredPts, offeredFormats) = pending;
     final formats = sdpFormats(sdp, audio);
-    final picked = [
-      for (final pt in formats.payloadTypes)
-        if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?) c,
-    ].firstOrNull;
+    AudioCodec? picked;
+    int? pickedPt;
+    for (final pt in formats.payloadTypes) {
+      if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?) {
+        picked = c;
+        pickedPt = pt;
+        break;
+      }
+    }
     if (picked == null) return sdp;
     final answeredTe = formats.telephoneEvent;
     final dtmf = offeredTe != null && answeredTe != null;
     sender
       ..codec = picked
-      ..telephoneEvent = dtmf ? answeredTe : null;
+      ..payloadType = pickedPt
+      ..telephoneEvent = dtmf ? answeredTe : null
+      ..telephoneEventRate = formats.clockRate(answeredTe) ?? 8000;
     if (offered.contains(picked)) {
       peer
         ..codec = picked
-        ..telephoneEvent = dtmf ? offeredTe : null;
+        ..payloadType = offeredPts[picked]
+        ..telephoneEvent = dtmf ? offeredTe : null
+        ..telephoneEventRate = offeredFormats.clockRate(offeredTe) ?? 8000;
       return sdp;
     }
 
+    // Translated: the offerer keeps its first codec, and its DTMF at that
+    // codec's clock.
     final mine = offered.first;
+    final mineTe = offeredFormats.telephoneEventAt(mine.clockRate);
     peer
       ..codec = mine
-      ..telephoneEvent = dtmf ? offeredTe : null;
+      ..payloadType = offeredPts[mine]
+      ..telephoneEvent = dtmf ? mineTe : null
+      ..telephoneEventRate = offeredFormats.clockRate(mineTe) ?? 8000;
     final fromPeer = peer.legs[audio]!;
     final fromSender = sender.legs[audio]!;
     fromPeer.rtpTransform = RtpTranscoder(
       from: mine,
       to: picked,
+      fromPayloadType: peer.payloadType,
+      toPayloadType: sender.payloadType,
       fromTelephoneEvent: peer.telephoneEvent,
       toTelephoneEvent: sender.telephoneEvent,
+      fromTelephoneEventRate: peer.telephoneEventRate,
+      toTelephoneEventRate: sender.telephoneEventRate,
     ).translate;
     fromSender.rtpTransform = RtpTranscoder(
       from: picked,
       to: mine,
+      fromPayloadType: sender.payloadType,
+      toPayloadType: peer.payloadType,
       fromTelephoneEvent: sender.telephoneEvent,
       toTelephoneEvent: peer.telephoneEvent,
+      fromTelephoneEventRate: sender.telephoneEventRate,
+      toTelephoneEventRate: peer.telephoneEventRate,
     ).translate;
     call.transcoding = true;
     return _toEstablished(sdp, audio, peer);
@@ -714,16 +770,20 @@ final class InProcessMediaEngine implements MediaEngine {
     final codec = to.codec;
     if (codec == null || !_callOf(to).transcoding) return sdp;
     final te = to.telephoneEvent;
+    final pt = to.payloadType ?? codec.payloadType;
     final formats = sdpFormats(sdp, audio);
+    final described = formats.rtpmap[pt] == codec.rtpmap;
     return setSdpFormats(
       sdp,
       audio,
-      payloadTypes: [codec.payloadType, if (te != null) te],
+      payloadTypes: [pt, if (te != null) te],
       add: [
-        if (formats.rtpmap[codec.payloadType] != codec.rtpmap)
-          'a=rtpmap:${codec.payloadType} ${codec.rtpmap}',
+        if (!described) ...[
+          'a=rtpmap:$pt ${codec.rtpmap}',
+          if (codec.fmtp case final f?) 'a=fmtp:$pt $f',
+        ],
         if (te != null && !formats.payloadTypes.contains(te)) ...[
-          'a=rtpmap:$te telephone-event/8000',
+          'a=rtpmap:$te telephone-event/${to.telephoneEventRate}',
           'a=fmtp:$te 0-15',
         ],
       ],
@@ -783,7 +843,13 @@ final class _Call {
 
   /// The initial offer while codecs are negotiated: who offered, the
   /// codecs it may use (its preference order), its telephone-event PT.
-  (_Party, List<AudioCodec>, int?)? pendingOffer;
+  (
+    _Party,
+    List<AudioCodec>,
+    int?,
+    Map<AudioCodec, int>,
+    SdpFormats
+  )? pendingOffer;
 
   /// Streams whose offer the engine converted, until the next offer: the
   /// `a=crypto` to answer a secure offerer with, `null` when the answerer
@@ -912,10 +978,13 @@ final class _Party {
   final Map<int, String> mids = {};
   bool bundle = false;
 
-  /// The codec and telephone-event PT this party's leg uses, once
-  /// negotiated through a [CodecPolicy].
+  /// The codec this party's leg uses, once negotiated through a
+  /// [CodecPolicy], with the payload type its SDP gave it; its
+  /// telephone-event payload type and clock.
   AudioCodec? codec;
+  int? payloadType;
   int? telephoneEvent;
+  int telephoneEventRate = 8000;
 
   /// Per stream: whether the party uses SRTP with the engine (`null`
   /// until known), and the engine's SDES keys toward it.

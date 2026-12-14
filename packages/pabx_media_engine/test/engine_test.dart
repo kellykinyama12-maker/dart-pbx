@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_quiche/dart_quiche.dart'
@@ -459,6 +460,142 @@ void main() {
       expect(detail.keys, unorderedEquals(['a-leg', 'b-leg']));
     });
 
+    // A browser's audio formats (Firefox numbering): Opus at 109 and
+    // telephone-event at both clocks.
+    String opusSdp(String user, int port) =>
+        'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+        'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+        'm=audio $port RTP/AVP 109 0 110 126\r\n'
+        'a=rtpmap:109 opus/48000/2\r\na=fmtp:109 useinbandfec=1\r\n'
+        'a=rtpmap:0 PCMU/8000\r\n'
+        'a=rtpmap:110 telephone-event/48000\r\na=fmtp:110 0-15\r\n'
+        'a=rtpmap:126 telephone-event/8000\r\na=fmtp:126 0-15\r\n';
+    String pcmuSdp(String user, int port) =>
+        'v=0\r\no=$user 1 1 IN IP4 127.0.0.1\r\ns=-\r\n'
+        'c=IN IP4 127.0.0.1\r\nt=0 0\r\n'
+        'm=audio $port RTP/AVP 0 126\r\n'
+        'a=rtpmap:0 PCMU/8000\r\n'
+        'a=rtpmap:126 telephone-event/8000\r\na=fmtp:126 0-15\r\n';
+    Uint8List rtpAt(int pt, int seq, int ts, List<int> payload) {
+      final p = Uint8List(12 + payload.length)
+        ..[0] = 0x80
+        ..[1] = pt
+        ..setRange(12, 12 + payload.length, payload);
+      ByteData.sublistView(p)
+        ..setUint16(2, seq)
+        ..setUint32(4, ts)
+        ..setUint32(8, 0x0B0E);
+      return p;
+    }
+
+    double rms(Int16List pcm) => sqrt(
+          pcm.fold<double>(0, (s, v) => s + v * v) / pcm.length,
+        );
+
+    test(
+        'an Opus caller kept on Opus talks to a G.711 phone: its payload '
+        'types, timestamps and DTMF clock', () async {
+      policy[true] = [AudioCodec.opus];
+      policy[false] = [AudioCodec.pcmu];
+      final offer = (await client.offer(OfferRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              sdp: opusSdp('alice', alice.port))))
+          .sdp;
+      expect(pts(offer), [0, 126], reason: 'PCMU, DTMF at 8 kHz');
+      expect(offer, isNot(contains('opus')));
+      expect(offer, isNot(contains('telephone-event/48000')));
+      final answer = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: pcmuSdp('bob', bob.port))))
+          .sdp;
+      expect(pts(answer), [109, 110], reason: "alice's own numbers");
+      expect(answer, contains('a=rtpmap:109 opus/48000/2'));
+      expect(answer, contains('a=fmtp:109 minptime=10;useinbandfec=1'));
+      expect(answer, contains('a=rtpmap:110 telephone-event/48000'));
+      expect(answer, isNot(contains('PCMU')));
+
+      final toAlicePort = parseSdpMedia(answer).first.port;
+      final toBobPort = parseSdpMedia(offer).first.port;
+      final opusOut = OpusEncoder(sampleRate: 48000);
+      final opusIn = OpusDecoder(sampleRate: 48000);
+      final ulaw = G711Encoder();
+      final unulaw = G711Decoder();
+      var heardAtBob = 0.0, heardAtAlice = 0.0;
+      for (var f = 0; f < 10; f++) {
+        final atBob = bob.next();
+        final tone48 = Int16List.fromList([
+          for (var i = 0; i < 960; i++)
+            (8000 * sin(2 * pi * 600 * (f * 960 + i) / 48000)).round(),
+        ]);
+        alice.send(rtpAt(109, f, 48000 + f * 960, opusOut.encode(tone48, 960)),
+            toAlicePort);
+        final b = (await atBob).data;
+        expect(b[1] & 0x7F, 0);
+        expect(ByteData.sublistView(b).getUint32(4), 48000 + f * 160);
+        heardAtBob = rms(unulaw.decode(b.sublist(12)));
+
+        final atAlice = alice.next();
+        final tone8 = Int16List.fromList([
+          for (var i = 0; i < 160; i++)
+            (8000 * sin(2 * pi * 600 * (f * 160 + i) / 8000)).round(),
+        ]);
+        bob.send(rtpAt(0, f, 8000 + f * 160, ulaw.encode(tone8)), toBobPort);
+        final a = (await atAlice).data;
+        expect(a[1] & 0x7F, 109);
+        expect(ByteData.sublistView(a).getUint32(4), 8000 + f * 960);
+        heardAtAlice = rms(opusIn.decode(a.sublist(12)));
+      }
+      expect(heardAtBob, greaterThan(3000), reason: "alice's tone");
+      expect(heardAtAlice, greaterThan(3000), reason: "bob's tone");
+
+      // 100 ms of digit 5 at 48 kHz reaches bob as 100 ms at 8 kHz.
+      final dtmf = bob.next();
+      alice.send(
+          rtpAt(110, 10, 48000 + 9600, [5, 0x0A, 0x12, 0xC0]), toAlicePort);
+      final d = (await dtmf).data;
+      expect(d[1] & 0x7F, 126);
+      expect(ByteData.sublistView(d).getUint16(14), 800);
+      final detail = jsonDecode(utf8.decode((await engine.request(
+              const RtpengineRequest(method: 'GET', path: '/calls/c1')))
+          .bodyBytes)) as Map<String, Object?>;
+      expect(((detail['legStats']! as Map)['a-leg'] as Map)['codec'], 'OPUS');
+    });
+
+    test('a G.711 caller to an Opus-only callee: the engine offers Opus',
+        () async {
+      policy[false] = [AudioCodec.opus];
+      final offer = (await client.offer(OfferRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              sdp: pcmuSdp('alice', alice.port))))
+          .sdp;
+      expect(pts(offer), [111, 126]);
+      expect(offer, contains('a=rtpmap:111 opus/48000/2'));
+      expect(offer, contains('a=fmtp:111 minptime=10;useinbandfec=1'));
+      // The callee answers with its own number for Opus (RFC 3264 lets it).
+      final answer = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: opusSdp('bob', bob.port))))
+          .sdp;
+      expect(pts(answer), [0, 126]);
+      final toBobPort = parseSdpMedia(offer).first.port;
+      final atBob = bob.next();
+      alice.send(rtpAt(0, 1, 160, G711Encoder().encode(Int16List(160))),
+          parseSdpMedia(answer).first.port);
+      expect((await atBob).data[1] & 0x7F, 109, reason: "bob's own number");
+      final atAlice = alice.next();
+      bob.send(
+          rtpAt(109, 1, 960,
+              OpusEncoder(sampleRate: 48000).encode(Int16List(960), 960)),
+          toBobPort);
+      expect((await atAlice).data[1] & 0x7F, 0);
+    });
+
     test('never translates SRTP', () async {
       policy[false] = [AudioCodec.pcma];
       final (offer, _) = await call(
@@ -701,14 +838,15 @@ void main() {
 
     /// A browser's SDP: Chrome-like, its address hidden (mDNS candidate,
     /// c=0.0.0.0), so the engine finds it by its packets.
-    String browserSdp(DtlsIdentity id, {String setup = 'actpass'}) =>
+    String browserSdp(DtlsIdentity id,
+            {String setup = 'actpass', String ufrag = 'brws'}) =>
         'v=0\r\no=- 46117 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
         'a=group:BUNDLE 0\r\na=extmap-allow-mixed\r\n'
         'a=msid-semantic: WMS stream\r\n'
         'm=audio 9 UDP/TLS/RTP/SAVPF 111 0 101\r\n'
         'c=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\n'
         'a=candidate:1 1 udp 2113937151 1f3d.local 50000 typ host\r\n'
-        'a=ice-ufrag:brws\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
+        'a=ice-ufrag:$ufrag\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
         'a=ice-options:trickle\r\n'
         'a=fingerprint:${id.fingerprint}\r\na=setup:$setup\r\n'
         'a=mid:0\r\n'
@@ -738,8 +876,32 @@ void main() {
       DtlsIdentity id,
       String toBrowser,
     ) async {
-      final dtls =
-          DtlsClient(_lo, _audioPort(toBrowser), certificate: id.certificate);
+      final dtls = DtlsClient(
+        _lo,
+        _audioPort(toBrowser),
+        certificate: id.certificate,
+        // ICE first, as a browser does: the engine takes DTLS only from an
+        // address that passed a check.
+        beforeHandshake: (s) async {
+          final check = Stun.build(
+            Stun.bindingRequest,
+            Uint8List(12)..[11] = 1,
+            [
+              (
+                Stun.username,
+                Uint8List.fromList(
+                    utf8.encode('${attr(toBrowser, 'ice-ufrag')}:brws')),
+              ),
+              (Stun.useCandidate, Uint8List(0)),
+            ],
+            key: attr(toBrowser, 'ice-pwd'),
+          );
+          while (s.send(check, _lo, _audioPort(toBrowser)) == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 2));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        },
+      );
       addTearDown(dtls.close);
       await dtls.connect().timeout(const Duration(seconds: 20));
       final got = StreamController<Uint8List>.broadcast();
@@ -807,6 +969,31 @@ void main() {
       final stats = (call['legStats']! as Map)['a-leg'] as Map;
       expect(stats['dtlsConnected'], isTrue);
       expect(stats['srtp'], isTrue);
+
+      // The browser restarts ICE (a new network): the engine answers with
+      // new credentials of its own; DTLS and media carry on.
+      Future<String> reoffer(String ufrag) async {
+        await client.offer(OfferRequest(
+            callId: 'c1',
+            fromTag: 'a-leg',
+            sdp: browserSdp(browser, ufrag: ufrag)));
+        return (await client.answer(AnswerRequest(
+                callId: 'c1',
+                fromTag: 'a-leg',
+                toTag: 'b-leg',
+                sdp: phoneSdp('bob', bob.port))))
+            .sdp;
+      }
+
+      final same = await reoffer('brws');
+      expect(attr(same, 'ice-ufrag'), attr(toBrowser, 'ice-ufrag'));
+      final restarted = await reoffer('brws2');
+      expect(attr(restarted, 'ice-ufrag'), isNot(attr(toBrowser, 'ice-ufrag')));
+      expect(attr(restarted, 'ice-pwd'), isNot(attr(toBrowser, 'ice-pwd')));
+      expect(_audioPort(restarted), _audioPort(toBrowser));
+      final atBob2 = bob.next();
+      await sendFromBrowser(out.protectRtp(rtp(3, [4])));
+      expect((await atBob2).data, rtp(3, [4]));
     });
 
     test('a phone calls a browser (policy dtls)', () async {

@@ -368,6 +368,32 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  TurnServer? turnServer;
+  if (config.turn case final t?) {
+    final baseDir = File(configPath).absolute.parent.path;
+    try {
+      turnServer = await startTurnServer(
+        t,
+        pbx,
+        advertiseAddress: config.advertiseAddress,
+        tlsContext: t.tlsPort == null
+            ? null
+            : listenerTlsContext(pbx, baseDir: baseDir),
+        baseDir: baseDir,
+      );
+      _log(
+        'info',
+        'TURN on ${[
+          if (t.udpPort case final p?) 'udp:$p',
+          if (t.tcpPort case final p?) 'tcp:$p',
+          if (t.tlsPort case final p?) 'tls:$p',
+        ].join(', ')} (relays to the media ports only)',
+      );
+    } on Object catch (e) {
+      _log('error', 'cannot start TURN: $e');
+    }
+  }
+
   // Registrar bindings expire lazily; sweeping publishes the expiries.
   final sweeper = Timer.periodic(
     const Duration(seconds: 30),
@@ -407,6 +433,7 @@ Future<void> main(List<String> args) async {
     await s.cancel();
   }
   await ariServer?.close();
+  await turnServer?.close();
   await stack.stop();
   await engine?.close();
   await traceServer?.close();

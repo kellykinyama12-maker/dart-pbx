@@ -215,4 +215,105 @@ void main() {
     await _settle();
     expect(browserLeg.counters.packetsOut, 0);
   });
+
+  test('with ICE in the SDP, DTLS waits for a valid check', () async {
+    final browserId = DtlsIdentity();
+    webrtc.remote(fingerprint: browserId.fingerprint, iceUfrag: 'them');
+    final dtls = DtlsClient(
+      _lo,
+      browserLeg.rtpPort,
+      certificate: browserId.certificate,
+      srtpProfiles: const [0x0001],
+    );
+    addTearDown(dtls.close);
+    final connected = dtls.connect();
+    await _settle(300);
+    expect(webrtc.dtlsBeforeIce, greaterThan(0));
+    expect(webrtc.connected, isFalse);
+    expect(browserLeg.target, isNull, reason: 'DTLS latched nothing');
+
+    // The check from the same socket; the ClientHello's resend completes.
+    while (dtls.socket.send(check('${webrtc.ice.ufrag}:them', webrtc.ice.pwd),
+            _lo, browserLeg.rtpPort) ==
+        0) {
+      await _settle(2);
+    }
+    await connected.timeout(const Duration(seconds: 20));
+    await _settle(100);
+    expect(webrtc.connected, isTrue);
+    expect(webrtc.selectedPort, dtls.socket.port);
+  });
+
+  test('an ICE restart: new credentials, media moves with the next check',
+      () async {
+    webrtc.remote(iceUfrag: 'them');
+    final before = webrtc.ice;
+    final wifi = await _Socket.bind();
+    addTearDown(wifi.socket.close);
+    await wifi.send(
+        check('${before.ufrag}:them', before.pwd), browserLeg.rtpPort);
+    await _settle();
+    expect(browserLeg.target!.rtpPort, wifi.port);
+
+    webrtc.remote(iceUfrag: 'them'); // a re-offer for hold, say
+    expect(webrtc.ice, same(before));
+    webrtc.remote(iceUfrag: 'them2');
+    expect(webrtc.ice.ufrag, isNot(before.ufrag));
+    expect(webrtc.ice.pwd, isNot(before.pwd));
+    expect(webrtc.iceRestarts, 1);
+    expect(browserLeg.target!.rtpPort, wifi.port,
+        reason: 'media stays until a check moves it');
+
+    final mobile = await _Socket.bind();
+    addTearDown(mobile.socket.close);
+    await mobile.send(
+        check('${before.ufrag}:them2', before.pwd, id: 2), browserLeg.rtpPort);
+    await _settle();
+    expect(StunMessage.parse(mobile.got.single.data)!.type, Stun.bindingError,
+        reason: 'the old credentials are gone');
+    await mobile.send(check('${webrtc.ice.ufrag}:them2', webrtc.ice.pwd, id: 3),
+        browserLeg.rtpPort);
+    await _settle();
+    expect(browserLeg.target!.rtpPort, mobile.port);
+    expect(webrtc.selectedPort, mobile.port);
+  });
+
+  test('consent expires 30 s after the last check, and comes back', () async {
+    var now = DateTime(2026);
+    webrtc.close();
+    webrtc = WebRtcLeg(browserLeg, identity, clock: () => now);
+    final browser = await _Socket.bind();
+    addTearDown(browser.socket.close);
+    Future<void> consent(int id) => browser.send(
+          check('${webrtc.ice.ufrag}:them', webrtc.ice.pwd, id: id),
+          browserLeg.rtpPort,
+        );
+    await consent(1);
+    await _settle();
+    browserLeg.keysPending = false; // as if DTLS were done; plain RTP here
+    browser.got.clear();
+    Future<int> media(int seq) async {
+      await phone.send(_rtp(seq), phoneLeg.rtpPort);
+      await _settle(50);
+      final n = browser.got.length;
+      browser.got.clear();
+      return n;
+    }
+
+    expect(await media(1), 1);
+    now = now.add(const Duration(seconds: 25));
+    webrtc.checkConsent();
+    expect(webrtc.consentExpired, isFalse);
+    now = now.add(const Duration(seconds: 6));
+    webrtc.checkConsent();
+    expect(webrtc.consentExpired, isTrue);
+    expect(await media(2), 0, reason: 'no media without consent');
+    expect(webrtc.toJson(), containsPair('consentExpired', true));
+
+    await consent(2);
+    await _settle();
+    browser.got.clear();
+    expect(webrtc.consentExpired, isFalse);
+    expect(await media(3), 1);
+  });
 }
