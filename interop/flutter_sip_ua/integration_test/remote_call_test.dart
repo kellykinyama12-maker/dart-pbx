@@ -92,6 +92,11 @@ void main() {
     await bob.ua.answer(inc.id);
     await alice.expectState(out, CallState.active);
     await Future<void>.delayed(_talk);
+    // A key each way (RFC 4733); the PBX logs them (`caller pressed 5`).
+    await alice.ua.sendDtmf(out.id, '5');
+    await bob.ua.sendDtmf(inc.id, '#');
+    // The end packets reach the PBX before the hang-up does.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     if (_networkChange) {
       // Alice moves to a new socket, as on a Wi-Fi to mobile data switch.
       await alice.ua.networkChanged();
