@@ -1,5 +1,5 @@
 name: pabx_testkit
-description: 'Test harness for dart_pabx: virtual SIP phones, RTP generators, tone/DTMF detectors, scenario runner.'
+description: 'Test harness for dart_pabx: virtual SIP phones, RTP generators, tone/DTMF detectors, VP8 test video, scenario runner.'
 version: 0.0.1
 publish_to: none
 resolution: workspace
@@ -8,8 +8,12 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
+  media_codecs:
+    path: ../../../media-codecs
   pabx_rtp:
     path: ../pabx_rtp
+  pure_dart_webrtc:
+    path: ../../../dart-webrtc
   sip_auth:
     path: ../../../dart_sip/packages/sip_auth
   sip_core:

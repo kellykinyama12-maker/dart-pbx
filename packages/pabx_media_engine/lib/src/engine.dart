@@ -439,11 +439,16 @@ final class InProcessMediaEngine implements MediaEngine {
       ports: ports,
       replaceOrigin: flags['replaceOrigin'] != false,
     );
-    // Toward a browser: the engine's own WebRTC transport.
+    // Toward a browser: the engine's own WebRTC transport, one per stream.
+    // Bundling several streams would have the browser send them all to
+    // the first one's leg, so only a lone stream is answered bundled; a
+    // browser offering BUNDLE (policy balanced) then keeps a transport
+    // per stream.
     final bundled = [
       for (final (i, _) in toWebRtc)
         if (op == 'answer' && peer.bundle) peer.mids[i] ?? '$i',
     ];
+    if (bundled.length > 1) bundled.clear();
     for (final (i, webrtc) in toWebRtc) {
       out = setSdpWebRtc(
         out,

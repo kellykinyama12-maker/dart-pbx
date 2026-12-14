@@ -14,6 +14,7 @@ import 'package:media_codecs/media_codecs.dart';
 import 'package:pabx_media/pabx_media.dart';
 import 'package:pabx_media_engine/pabx_media_engine.dart';
 import 'package:pabx_rtp/pabx_rtp.dart';
+import 'package:pabx_testkit/pabx_testkit.dart';
 import 'package:pabx_webrtc/pabx_webrtc.dart';
 // ignore: implementation_imports
 import 'package:pure_dart_webrtc/src/dtls/client/dtls_client.dart';
@@ -71,6 +72,39 @@ final class _Phone {
 }
 
 int _audioPort(String sdp) => parseSdpMedia(sdp).first.port;
+
+const _videoLine = 'm=video %d RTP/%s 96\r\na=rtpmap:96 VP8/90000\r\n';
+
+/// [frames] of test video from [sender] at [from] to the engine's [port];
+/// returns what [at] decoded ([protect] / [unprotect]: SRTP on the way).
+Future<VideoReceiver> _video(
+  _Phone from,
+  int port,
+  _Phone at, {
+  int frames = 20,
+  Uint8List Function(Uint8List)? protect,
+  Uint8List? Function(Uint8List)? unprotect,
+}) async {
+  final sender = VideoSender(keyframeInterval: 10);
+  final receiver = VideoReceiver(payloadType: 96);
+  final sub = at._rx.stream.listen(
+    (d) {
+      final p = unprotect == null ? d.data : unprotect(d.data);
+      if (p != null) receiver.push(p);
+    },
+  );
+  for (var i = 0; i < frames; i++) {
+    for (final p in sender.packets()) {
+      from.send(protect == null ? p : protect(p), port);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 200));
+  await sub.cancel();
+  sender.close();
+  receiver.close();
+  return receiver;
+}
 
 Uint8List _b(String s) => Uint8List.fromList(utf8.encode(s));
 
@@ -208,6 +242,39 @@ void main() {
       expect(detail.legStats['a-leg']!.packetsIn, 1);
       expect(detail.legStats['b-leg']!.packetsOut, 1);
       expect(detail.legStats['b-leg']!.peerRtpPort, bob.port);
+    });
+
+    test('VP8 video both ways arrives whole and moving', () async {
+      final aliceCam = await _Phone.bind();
+      final bobCam = await _Phone.bind();
+      addTearDown(aliceCam.close);
+      addTearDown(bobCam.close);
+      final offer = await client.offer(OfferRequest(
+        callId: 'c1',
+        fromTag: 'a-leg',
+        sdp: _sdp('alice', alice.port) +
+            _videoLine
+                .replaceFirst('%d', '${aliceCam.port}')
+                .replaceFirst('%s', 'AVP'),
+      ));
+      final answer = await client.answer(AnswerRequest(
+        callId: 'c1',
+        fromTag: 'a-leg',
+        toTag: 'b-leg',
+        sdp: _sdp('bob', bob.port) +
+            _videoLine
+                .replaceFirst('%d', '${bobCam.port}')
+                .replaceFirst('%s', 'AVP'),
+      ));
+      final toBob = parseSdpMedia(offer.sdp)[1].port;
+      final toAlice = parseSdpMedia(answer.sdp)[1].port;
+
+      final atBob = await _video(aliceCam, toAlice, bobCam);
+      final atAlice = await _video(bobCam, toBob, aliceCam);
+      for (final r in [atBob, atAlice]) {
+        expect(r.numbers, [for (var i = 0; i < 20; i++) i]);
+        expect(r.sawMovingPictures(), isTrue, reason: 'PSNR ${r.minPsnr}');
+      }
     });
 
     test(
@@ -819,6 +886,50 @@ void main() {
       expect((await atAlice).data, rtp(5, [7]));
     });
 
+    test('VP8 video from an RTP caller to an SRTP callee and back', () async {
+      security[false] = MediaSecurity.srtp;
+      final aliceCam = await _Phone.bind();
+      final bobCam = await _Phone.bind();
+      addTearDown(aliceCam.close);
+      addTearDown(bobCam.close);
+      final bobAudioKey = SrtpKeyMaterial.random();
+      final bobKey = SrtpKeyMaterial.random();
+      String video(int port, SrtpKeyMaterial? key) =>
+          _videoLine
+              .replaceFirst('%d', '$port')
+              .replaceFirst('%s', key == null ? 'AVP' : 'SAVP') +
+          (key == null
+              ? ''
+              : 'a=crypto:1 ${suite.sdpName} inline:${key.inline}|2^31\r\n');
+      final toBob =
+          await offer(sdp('alice', alice.port) + video(aliceCam.port, null));
+      expect(toBob, contains('RTP/SAVP 96'));
+      final toAlice = await answer(
+          sdp('bob', bob.port, key: bobAudioKey) + video(bobCam.port, bobKey));
+      expect(toAlice, isNot(contains('a=crypto')));
+      final engineVideoKey =
+          SrtpKeyMaterial.fromInline(sdpCryptos(toBob, 1).single.inlineKey)!;
+
+      final bobIn = SrtpContext(suite, engineVideoKey);
+      final atBob = await _video(
+        aliceCam,
+        parseSdpMedia(toAlice)[1].port,
+        bobCam,
+        unprotect: bobIn.unprotectRtp,
+      );
+      final bobOut = SrtpContext(suite, bobKey);
+      final atAlice = await _video(
+        bobCam,
+        parseSdpMedia(toBob)[1].port,
+        aliceCam,
+        protect: bobOut.protectRtp,
+      );
+      for (final r in [atBob, atAlice]) {
+        expect(r.numbers, [for (var i = 0; i < 20; i++) i]);
+        expect(r.sawMovingPictures(), isTrue, reason: 'PSNR ${r.minPsnr}');
+      }
+    });
+
     test('an SRTP caller reaches an RTP callee', () async {
       security[false] = MediaSecurity.rtp;
       final aliceKey = SrtpKeyMaterial.random();
@@ -1029,6 +1140,38 @@ void main() {
         got,
       );
     }
+
+    test(
+        'a browser offering audio and video BUNDLEd gets a transport per '
+        'stream', () async {
+      final browser = DtlsIdentity();
+      final bundled = browserSdp(browser)
+          .replaceFirst('a=group:BUNDLE 0', 'a=group:BUNDLE 0 1');
+      final offer = '$bundled'
+          'm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\n'
+          'a=ice-ufrag:brws\r\na=ice-pwd:browserpasswordbrowserpw\r\n'
+          'a=fingerprint:${browser.fingerprint}\r\na=setup:actpass\r\n'
+          'a=mid:1\r\na=sendrecv\r\na=rtcp-mux\r\n'
+          'a=rtpmap:96 VP8/90000\r\n';
+      final toBob = (await client
+              .offer(OfferRequest(callId: 'c1', fromTag: 'a-leg', sdp: offer)))
+          .sdp;
+      expect(toBob, contains(' RTP/AVP 96\r\n'));
+      final toBrowser = (await client.answer(AnswerRequest(
+              callId: 'c1',
+              fromTag: 'a-leg',
+              toTag: 'b-leg',
+              sdp: '${phoneSdp('bob', bob.port)}'
+                  'm=video ${bob.port + 2} RTP/AVP 96\r\n'
+                  'a=rtpmap:96 VP8/90000\r\n')))
+          .sdp;
+      final media = parseSdpMedia(toBrowser);
+      expect(media.map((m) => m.kind), ['audio', 'video']);
+      expect(media[1].port, isNot(media[0].port));
+      expect(attr(toBrowser, 'group'), isNull,
+          reason: 'bundled, the browser would send video to the audio leg');
+      expect(RegExp('a=mid:').allMatches(toBrowser), hasLength(2));
+    });
 
     test('a browser calls a phone: neither sees the other transport', () async {
       final browser = DtlsIdentity();

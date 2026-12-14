@@ -96,14 +96,23 @@ final class _Browser {
     final portFile = File('${profile.path}${Platform.pathSeparator}'
         'DevToolsActivePort');
     final deadline = DateTime.now().add(_wait);
-    while (!portFile.existsSync() || portFile.readAsLinesSync().length < 2) {
+    // The browser may still be writing the file (Windows: locked).
+    List<String> lines() {
+      try {
+        return portFile.existsSync() ? portFile.readAsLinesSync() : const [];
+      } on FileSystemException {
+        return const [];
+      }
+    }
+
+    while (lines().length < 2) {
       if (DateTime.now().isAfter(deadline)) {
         process.kill();
         throw StateError('the browser never opened its DevTools port');
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    final port = int.parse(portFile.readAsLinesSync().first);
+    final port = int.parse(lines().first);
     final http = HttpClient();
     try {
       final req = await http.getUrl(Uri.parse('http://127.0.0.1:$port/json'));
@@ -239,6 +248,104 @@ const _pageSetup = r'''
   };
   return true;
 ''';
+
+/// Adds a camera to the page before it offers: a 176x144 canvas whose
+/// top row of 16x16 blocks shows the frame number in binary (as
+/// [TestPattern] draws it), a square moving below. Video the page gets is
+/// drawn to a canvas and the numbers in it collected in `seen`.
+const _pageVideo = r'''
+  const W = 176, H = 144, BITS = 11;
+  const cam = document.createElement('canvas');
+  cam.width = W; cam.height = H;
+  const g = cam.getContext('2d');
+  let n = 0;
+  setInterval(() => {
+    g.fillStyle = '#606060'; g.fillRect(0, 0, W, H);
+    for (let b = 0; b < BITS; b++) {
+      g.fillStyle = (n >> (BITS - 1 - b)) & 1 ? '#fff' : '#000';
+      g.fillRect(b * 16, 0, 16, 16);
+    }
+    g.fillStyle = '#fff'; g.fillRect((n * 4) % (W - 32), 48, 32, 32);
+    n = (n + 1) % (1 << BITS);
+  }, 66);
+  const camStream = cam.captureStream(15);
+  pc.addTrack(camStream.getVideoTracks()[0], camStream);
+
+  window.seen = [];
+  const audioOnTrack = pc.ontrack;
+  pc.ontrack = (e) => {
+    if (e.track.kind !== 'video') return audioOnTrack(e);
+    const v = document.createElement('video');
+    v.muted = true;
+    v.srcObject = new MediaStream([e.track]);
+    v.play().catch(() => {});
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const cg = c.getContext('2d', {willReadFrequently: true});
+    setInterval(() => {
+      if (v.videoWidth === 0) return;
+      cg.drawImage(v, 0, 0, W, H);
+      const px = cg.getImageData(0, 0, W, 16).data;
+      let num = 0;
+      for (let b = 0; b < BITS; b++) {
+        const i = (8 * W + b * 16 + 8) * 4;
+        const y = (px[i] + px[i + 1] + px[i + 2]) / 3;
+        if (y > 90 && y < 160) return;
+        num = num << 1 | (y >= 160 ? 1 : 0);
+      }
+      if (window.seen[window.seen.length - 1] !== num) window.seen.push(num);
+    }, 30);
+  };
+  window.inboundVideo = async () => {
+    for (const s of (await pc.getStats()).values()) {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') {
+        return {frames: s.framesDecoded, width: s.frameWidth,
+                packets: s.packetsReceived};
+      }
+    }
+    return null;
+  };
+  return true;
+''';
+
+/// A video phone's camera and screen: [TestPattern] VP8 out, what comes
+/// in reassembled and decoded.
+final class _VideoPhone {
+  _VideoPhone._(this.socket, this.payloadType)
+      : receiver = VideoReceiver(payloadType: payloadType) {
+    socket.listen((e) {
+      if (e != RawSocketEvent.read) return;
+      for (Datagram? d; (d = socket.receive()) != null;) {
+        receiver.push(d!.data);
+      }
+    });
+  }
+
+  static Future<_VideoPhone> bind(int payloadType) async =>
+      _VideoPhone._(await RawDatagramSocket.bind(_lo, 0), payloadType);
+
+  final RawDatagramSocket socket;
+  final int payloadType;
+  final VideoReceiver receiver;
+  late final VideoSender _sender =
+      VideoSender(payloadType: payloadType, keyframeInterval: 15);
+  Timer? _timer;
+
+  void sendTo(int port) {
+    _timer = Timer.periodic(const Duration(milliseconds: 66), (_) {
+      for (final p in _sender.packets()) {
+        socket.send(p, _lo, port);
+      }
+    });
+  }
+
+  void close() {
+    _timer?.cancel();
+    _sender.close();
+    receiver.close();
+    socket.close();
+  }
+}
 
 /// A G.711 phone's media: a 1 kHz tone out, what comes in decoded.
 final class _RtpPhone {
@@ -489,6 +596,62 @@ void main() {
     await incoming.established.timeout(_wait);
 
     await talk(_mediaPort(offer), codec: 'audio/opus');
+
+    expect(await call.hangup().timeout(_wait), 200);
+    await incoming.remoteHangup.timeout(_wait);
+  }, skip: executable == null ? 'no Chrome or Edge (set CHROME_PATH)' : null);
+
+  test(
+      'a browser with a camera calls a video phone: VP8 both ways, '
+      'decoded by the other side', () async {
+    expect(await browser.run(_pageVideo), isTrue);
+    browserSdp = await browser.run('''
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered();
+      return pc.localDescription.sdp;
+    ''') as String;
+    final ringing = bob.incomingCalls.first;
+    final call = await alice.call('101');
+    final incoming = await ringing.timeout(_wait);
+    final offer = utf8.decode(incoming.invite.bodyBytes());
+    final vp8 = int.parse(RegExp(r'^a=rtpmap:(\d+) VP8/90000', multiLine: true)
+        .firstMatch(offer)![1]!);
+    final video = await _VideoPhone.bind(vp8);
+    addTearDown(video.close);
+    incoming.answer(
+      sdp: '${bobMedia.sdp()}'
+          'm=video ${video.socket.port} RTP/AVP $vp8\r\n'
+          'a=rtpmap:$vp8 VP8/90000\r\na=sendrecv\r\n',
+    );
+    final answer = await call.finalResponse.timeout(_wait);
+    final answerSdp = utf8.decode(answer.bodyBytes());
+    expect(answerSdp, contains('m=video '));
+    await browser.run('''
+      await pc.setRemoteDescription({type: 'answer',
+          sdp: ${jsonEncode(answerSdp)}});
+      return true;
+    ''');
+    await incoming.established.timeout(_wait);
+    await browser.run('await connected(); return true;').timeout(_wait);
+    video.sendTo(int.parse(
+        RegExp(r'^m=video (\d+)', multiLine: true).firstMatch(offer)![1]!));
+    await Future<void>.delayed(const Duration(seconds: 4));
+
+    final inbound = await browser.run('return await inboundVideo();') as Map?;
+    final seen = (await browser.run('return seen;') as List).cast<int>();
+    final got = video.receiver;
+    printOnFailure('browser: $inbound, seen $seen; phone: ${got.packets} '
+        'packets, ${got.numbers}, skipped ${got.skipped}; console '
+        '${browser.console}');
+    // The browser's VP8 (libvpx), decoded by the pure-Dart decoder.
+    final numbers = got.numbers.whereType<int>().toList();
+    expect(numbers.length, greaterThan(20));
+    expect(numbers, orderedEquals(numbers.toSet().toList()..sort()));
+    // The pure-Dart encoder's VP8, decoded by the browser.
+    expect(inbound?['frames'], greaterThan(20));
+    expect(inbound?['width'], 176);
+    expect(seen.length, greaterThan(10));
+    expect(seen, orderedEquals(seen.toSet().toList()..sort()));
 
     expect(await call.hangup().timeout(_wait), 200);
     await incoming.remoteHangup.timeout(_wait);

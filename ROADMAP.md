@@ -90,7 +90,7 @@ through the `RtpengineTransport` interface
 | `pabx_cdr` | Call detail records, CSV/JSON/webhook export | `pabx_core` |
 | `pabx_admin` | Live SIP trace over WebSocket (`sip_trace` CLI); the REST API moved to `pabx_ari` | `pabx_core`, `pabx_store` |
 | `pabx_server` | Config loading, process wiring, `bin/pabx_server.dart`, Docker image | all |
-| `pabx_testkit` | Virtual SIP phones, RTP generators, tone/DTMF detectors, scenario DSL on `sip_testnet` | `sip_testnet`, `pabx_rtp` |
+| `pabx_testkit` | Virtual SIP phones, RTP generators, tone/DTMF detectors, VP8 test video (pure-Dart encoder and decoder, frames that carry their number), scenario DSL on `sip_testnet` | `sip_testnet`, `pabx_rtp`, `media_codecs`, `dart-webrtc` |
 
 Dependency rule: media packages (`pabx_rtp`, `pabx_webrtc`, `pabx_media`)
 never import signalling or domain packages. This keeps them reusable and
@@ -199,7 +199,16 @@ above.
   `browser_call_test` drives headless Chrome or Edge over the DevTools
   protocol, its own ICE, DTLS-SRTP and RTP against the engine, a G.711
   phone on the other side, a tone heard both ways, both call directions
-  (tag `browser`; skipped where no Chromium is installed).
+  (tag `browser`; skipped where no Chromium is installed). **Video**
+  (Dec 2026): a browser with a camera calls a video phone, VP8 both
+  ways; the phone (`pabx_testkit` `VideoSender` / `VideoReceiver`, the
+  pure-Dart VP8 of `media-codecs`) decodes the browser's frames and the
+  browser decodes the phone's, each reading the frame numbers drawn in
+  the picture: all arrive, in order. It found that answering a browser's
+  audio+video offer with `a=group:BUNDLE` sent its video to the audio
+  leg: the engine terminates a transport per stream, so several streams
+  are now answered unbundled (a browser's default `balanced` policy
+  allows it).
   **flutter_sip_ua's web build** (Dec 2026): its `SipUserAgent` in the
   page over WS, media in the browser's `RTCPeerConnection`
   (`WebRtcMedia`). `interop/flutter_sip_ua/test/web_interop_test.dart`
