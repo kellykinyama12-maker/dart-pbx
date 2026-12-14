@@ -187,6 +187,9 @@ dialplan:
     directedPickup: '**'
     parkSlots: '701-705'
     parkTimeoutSeconds: 60
+    inCallTransfer: '##'                   # off unless set
+    inCallPark: '#72'                      # off unless set
+    inCallDigitTimeoutSeconds: 3
 ```
 
 **Patterns** use Asterisk syntax and start with `_`:
@@ -213,6 +216,14 @@ for `memberRingSeconds` each. Nobody answering sends the call to
 `*8` picks up a call ringing in your pickup group; `**101` picks up a
 call ringing at 101. Transfer a call to a park slot to park it, and dial
 the slot to retrieve it.
+
+**In-call codes** are keys an extension presses during an answered call
+(RFC 4733, SIP INFO or in-band tones): `##102#` hands the other party to
+102 and hangs you up (a blind transfer; without the `#` it goes after
+`inCallDigitTimeoutSeconds`); `#72` parks the other party in a free slot.
+They must start with `*` or `#`, are off until set, and never work for a
+trunk party. The keys still reach the other party. RFC 4733 and in-band
+keys need `media: inprocess`.
 
 ## 🌍 `trunks` and `inboundRoutes`
 

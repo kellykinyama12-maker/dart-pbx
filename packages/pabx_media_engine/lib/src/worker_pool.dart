@@ -31,6 +31,7 @@ final class MediaDtmf {
     required this.digit,
     required this.duration,
     required this.at,
+    this.inband = false,
   });
 
   /// The call's Call-ID (as in the engine's requests).
@@ -44,9 +45,13 @@ final class MediaDtmf {
   final Duration duration;
   final DateTime at;
 
+  /// Heard as a tone in the audio, not sent as an RFC 4733 event.
+  final bool inband;
+
   @override
-  String toString() => 'DTMF $digit (${duration.inMilliseconds} ms) from the '
-      '${caller ? 'caller' : 'callee'} of $callId';
+  String toString() =>
+      'DTMF $digit (${duration.inMilliseconds} ms${inband ? ', in-band' : ''}) '
+      'from the ${caller ? 'caller' : 'callee'} of $callId';
 }
 
 /// Media workers for a server with [cores] CPU cores: one per core but
@@ -213,6 +218,7 @@ final class MediaWorkerPool implements MediaEngine {
           final String digit,
           final int ms,
           final int at,
+          final bool inband,
         ):
         if (!_dtmf.isClosed) {
           _dtmf.add(MediaDtmf(
@@ -221,6 +227,7 @@ final class MediaWorkerPool implements MediaEngine {
             digit: digit,
             duration: Duration(milliseconds: ms),
             at: DateTime.fromMicrosecondsSinceEpoch(at),
+            inband: inband,
           ));
         }
       case ('closed', final int index):
@@ -463,6 +470,7 @@ Future<void> _workerMain(_WorkerConfig c) async {
       d.digit,
       d.duration.inMilliseconds,
       d.at.microsecondsSinceEpoch,
+      d.inband,
     )),
   );
   c.toPool.send(('ready', c.index, inbox.sendPort));

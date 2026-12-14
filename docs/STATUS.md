@@ -12,7 +12,7 @@ missing. Updated 2026-12-03. Details live in the [phase logs](phases/),
 | [P1](phases/P1.md) Basic calling MVP | 🟨 | Code complete. Interop checks 1–11 are automated with real flutter_sip_ua phones; 12–15 (restart, trunk out/in, emergency) need a real carrier |
 | [P2](phases/P2.md) In-process media engine | 🟨 | Relay, latching, media timeout, codec policy done; latency target (<1 ms added) and RTCP generation open |
 | P3 WebRTC endpoints | ⬜ | Not started |
-| [P4](phases/P4.md) Media processing | 🟨 | P4.1 G.711 µ-law ↔ A-law ↔ G.722 translation and P4.3 RTP ⇄ SRTP termination done; Opus, DTMF, tones open |
+| [P4](phases/P4.md) Media processing | 🟨 | P4.1 G.711 µ-law ↔ A-law ↔ G.722 translation, P4.2 Opus, P4.3 RTP ⇄ SRTP termination and P4.5 DTMF (RFC 4733, INFO, in-band, in-call codes) done; jitter buffer, tones open |
 | [P5](phases/P5.md) Call features | 🟨 | P5.1–P5.7 done; P5.8 music on hold waits for PBX media playback (P4) |
 | P6 Applications | ⬜ | IVR, voicemail, conference, queues, recording |
 | P7 Administration | ⬜ | SQL store, REST/WebSocket admin API, provisioning |
@@ -201,8 +201,8 @@ docs use `sbc.example.com` and `203.0.113.10`.
    ([TEAMS-DIRECT-ROUTING.md](TEAMS-DIRECT-ROUTING.md)).
 2. P1 exit with a real carrier: trunk registration and outbound digest
    (U-020), checks 12–15.
-3. P4 media termination: a player (music on hold, tones), RFC 4733
-   DTMF events. Unblocks P5.8 and P6.
+3. P4 media termination: a player (music on hold, tones). Unblocks P5.8
+   and P6 (DTMF events are done, P4.5).
 4. P8 `sip_guard`: in-process rate limiting (banning is done by fail2ban).
 5. P2 latency: relay across isolates or batched socket I/O.
 6. P7 admin API and SQL store.

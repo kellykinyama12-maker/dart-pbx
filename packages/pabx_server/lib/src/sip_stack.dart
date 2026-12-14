@@ -15,6 +15,7 @@ import 'package:sip_transport/sip_transport.dart';
 
 import 'call_engine.dart';
 import 'call_workers.dart';
+import 'in_call_features.dart';
 import 'transports.dart';
 
 /// The PBX's SIP side on one transport (decision D-006), normally the
@@ -38,6 +39,10 @@ import 'transports.dart';
 /// its own [PabxCallEngine]; [media] is the engine their media anchors
 /// use. [router] then only answers trunk lookups on this isolate.
 ///
+/// Keys extensions press in answered calls drive [inCallFeatures]
+/// (transfer, park) when the dial plan has their codes; [log] reports
+/// what they did.
+///
 /// The caller owns [transport]: start it before [start] and close it
 /// after [stop].
 final class PabxSipStack {
@@ -54,8 +59,17 @@ final class PabxSipStack {
     this.media,
     String? contactHost,
     void Function(Object error, StackTrace stack)? onError,
+    void Function(String message)? log,
   })  : events = events ?? EventBus(),
         _onError = onError {
+    inCallFeatures = InCallFeatures(
+      codes: dialplanConfig.features,
+      callState: (id) => activity.callState(id),
+      transfer: redirect,
+      park: (id, {required parkCaller}) => park(id, parkCaller: parkCaller),
+      log: log,
+      onError: onError,
+    );
     this.locations = EventingLocationService(
       inner: locations ?? InMemoryLocationService(),
       extensions: store.extensions,
@@ -187,6 +201,10 @@ final class PabxSipStack {
   final void Function(Object error, StackTrace stack)? _onError;
   final List<StreamSubscription<Object?>> _workerSubs = [];
 
+  /// In-call feature codes pressed by extensions.
+  late final InCallFeatures inCallFeatures;
+  StreamSubscription<PabxEvent>? _featureSub;
+
   /// Who is in which call, as busy lamps see it: this isolate's calls, or
   /// every call worker's, merged.
   ActivityView get activity => _merged ?? router.activity;
@@ -305,9 +323,14 @@ final class PabxSipStack {
     await blf.start();
     _demux.start();
     await trunks.start();
+    if (inCallFeatures.enabled) {
+      _featureSub = events.events.listen(inCallFeatures.onEvent);
+    }
   }
 
   Future<void> stop() async {
+    await _featureSub?.cancel();
+    inCallFeatures.close();
     for (final s in _workerSubs) {
       await s.cancel();
     }

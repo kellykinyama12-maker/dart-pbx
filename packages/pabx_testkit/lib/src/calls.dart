@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:sip_core/sip_core.dart';
 import 'package:sip_dialog/sip_dialog.dart';
@@ -8,7 +9,13 @@ import 'package:sip_transport/sip_transport.dart';
 
 /// Operations a call needs from the phone that owns it.
 abstract interface class CallOwner {
-  Future<int> sendInDialog(Dialog dialog, String method, Endpoint destination);
+  Future<int> sendInDialog(
+    Dialog dialog,
+    String method,
+    Endpoint destination, {
+    List<int> body,
+    String? contentType,
+  });
   void forget(Dialog dialog);
 }
 
@@ -54,6 +61,18 @@ final class OutgoingCall {
     final status = await _owner.sendInDialog(d, 'BYE', destination);
     if (status >= 200 && status < 300) _owner.forget(d);
     return status;
+  }
+
+  /// Sends INFO with [body] on the established call (by default a
+  /// `application/dtmf-relay` key press). Returns its final status.
+  Future<int> info(
+    String body, {
+    String contentType = 'application/dtmf-relay',
+  }) {
+    final d = dialog;
+    if (d == null) throw StateError('call is not established');
+    return _owner.sendInDialog(d, 'INFO', destination,
+        body: utf8.encode(body), contentType: contentType);
   }
 
   // ---- used by VirtualPhone ----
@@ -135,6 +154,15 @@ final class IncomingCall {
     if (status >= 200 && status < 300) _owner.forget(context.dialog);
     return status;
   }
+
+  /// Sends INFO with [body] on the established call (by default a
+  /// `application/dtmf-relay` key press). Returns its final status.
+  Future<int> info(
+    String body, {
+    String contentType = 'application/dtmf-relay',
+  }) =>
+      _owner.sendInDialog(context.dialog, 'INFO', inbound.source,
+          body: utf8.encode(body), contentType: contentType);
 
   // ---- used by VirtualPhone ----
 

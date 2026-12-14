@@ -252,6 +252,69 @@ void main() {
       expect(digits.first.duration, const Duration(milliseconds: 100));
     });
 
+    test(
+        'hears tones in the audio of parties without telephone-event, '
+        'not when it is negotiated', () async {
+      final digits = <MediaDtmf>[];
+      final sub = engine.dtmf.listen(digits.add);
+      addTearDown(sub.cancel);
+      String pcmuOnly(String user, int port) => _sdp(user, port)
+          .replaceAll(' 0 101', ' 0')
+          .replaceAll('a=rtpmap:101 telephone-event/8000\r\n', '');
+      const tones = {'7': (852, 1209), '0': (941, 1336)};
+      final ulaw = G711Encoder(law: G711Law.uLaw);
+      var seq = 0;
+      var ts = 0;
+      Future<void> key(_Phone phone, int port, String digit) async {
+        for (var f = 0; f < 7; f++) {
+          final pcm = Int16List(160);
+          if (f < 4) {
+            final (low, high) = tones[digit]!;
+            for (var i = 0; i < 160; i++) {
+              final t = (ts + i) / 8000;
+              pcm[i] =
+                  (6000 * sin(2 * pi * low * t) + 6000 * sin(2 * pi * high * t))
+                      .round();
+            }
+          }
+          phone.send([
+            0x80, 0, seq >> 8 & 0xFF, seq & 0xFF, //
+            ts >> 24 & 0xFF, ts >> 16 & 0xFF, ts >> 8 & 0xFF, ts & 0xFF,
+            0, 0, 0, 9,
+            ...ulaw.encode(pcm),
+          ], port);
+          seq++;
+          ts += 160;
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+      }
+
+      final offer = await client.offer(OfferRequest(
+        callId: 'c1',
+        fromTag: 'a-leg',
+        sdp: pcmuOnly('alice', alice.port),
+      ));
+      final answer = await client.answer(AnswerRequest(
+        callId: 'c1',
+        fromTag: 'a-leg',
+        toTag: 'b-leg',
+        sdp: pcmuOnly('bob', bob.port),
+      ));
+      await key(alice, _audioPort(answer.sdp), '7');
+      await key(bob, _audioPort(offer.sdp), '0');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(digits.map((d) => (d.caller, d.digit, d.inband)),
+          [(true, '7', true), (false, '0', true)]);
+      expect(digits.first.duration.inMilliseconds, closeTo(80, 30));
+
+      digits.clear();
+      final (offer2, answer2) = await connect(callId: 'c2');
+      await key(alice, _audioPort(answer2), '7');
+      await key(bob, _audioPort(offer2), '0');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(digits, isEmpty, reason: 'telephone-event negotiated');
+    });
+
     test('blocks media from one party', () async {
       final (offer, answer) = await connect();
       await client.blockMedia(callId: 'c1', tag: 'a-leg');

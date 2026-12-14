@@ -414,4 +414,25 @@ void main() {
       );
     });
   });
+
+  test('SIP INFO DTMF bodies', () {
+    (String, int)? read(String? type, String body) => switch (dtmfFromInfo(
+          type,
+          body,
+        )) {
+          final d? => (d.digit, d.duration.inMilliseconds),
+          null => null,
+        };
+    expect(read('application/dtmf-relay', 'Signal=5\r\nDuration=160\r\n'),
+        ('5', 160));
+    expect(
+        read('Application/DTMF-Relay', 'signal= #\nduration = 90'), ('#', 90));
+    expect(read('application/dtmf-relay', 'Signal=11'), ('#', 250),
+        reason: 'event code; default duration');
+    expect(read('application/dtmf', '*'), ('*', 250));
+    expect(read('application/dtmf-relay', 'Signal=x'), isNull);
+    expect(read('application/dtmf-relay', 'Duration=100'), isNull);
+    expect(read('text/plain', '5'), isNull);
+    expect(read(null, '5'), isNull);
+  });
 }

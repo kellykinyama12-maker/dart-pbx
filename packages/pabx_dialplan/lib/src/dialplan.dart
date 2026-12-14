@@ -249,11 +249,30 @@ final class FeatureCodes {
     this.directedPickup = '**',
     List<String> parkSlots = const [],
     this.parkTimeout = const Duration(seconds: 60),
+    this.inCallTransfer = '',
+    this.inCallPark = '',
+    this.inCallDigitTimeout = const Duration(seconds: 3),
   }) : parkSlots = List.unmodifiable(parkSlots) {
     for (final code in [withhold, pickup, directedPickup, ...parkSlots]) {
       if (!RegExp(r'^[0-9*#]+$').hasMatch(code)) {
         throw FormatException('feature code must be digits, * or #', code);
       }
+    }
+    for (final code in [inCallTransfer, inCallPark]) {
+      if (code.isNotEmpty && !RegExp(r'^[*#][0-9*#]*$').hasMatch(code)) {
+        throw FormatException(
+            'in-call feature code must start with * or #, then digits, * '
+            'or #',
+            code);
+      }
+    }
+    if (inCallTransfer.isNotEmpty &&
+        inCallPark.isNotEmpty &&
+        (inCallTransfer.startsWith(inCallPark) ||
+            inCallPark.startsWith(inCallTransfer))) {
+      throw FormatException(
+          'in-call feature codes must not be prefixes of each other',
+          '$inCallTransfer $inCallPark');
     }
   }
 
@@ -277,12 +296,20 @@ final class FeatureCodes {
     if (timeout is! int || timeout < 5) {
       throw const FormatException('features.parkTimeoutSeconds: >= 5');
     }
+    final digitTimeout = json['inCallDigitTimeoutSeconds'] ?? 3;
+    if (digitTimeout is! int || digitTimeout < 1 || digitTimeout > 30) {
+      throw const FormatException(
+          'features.inCallDigitTimeoutSeconds: 1 to 30');
+    }
     return FeatureCodes(
       withhold: code('withhold', '*67'),
       pickup: code('pickup', '*8'),
       directedPickup: code('directedPickup', '**'),
       parkSlots: slots,
       parkTimeout: Duration(seconds: timeout),
+      inCallTransfer: code('inCallTransfer', ''),
+      inCallPark: code('inCallPark', ''),
+      inCallDigitTimeout: Duration(seconds: digitTimeout),
     );
   }
 
@@ -312,6 +339,20 @@ final class FeatureCodes {
   /// A parked call rings back whoever parked it after this long.
   final Duration parkTimeout;
 
+  /// Pressed by an extension in an answered call, followed by a number
+  /// and `#`: the extension leaves, the other party is sent to the number
+  /// (a blind transfer). Empty: off.
+  final String inCallTransfer;
+
+  /// Pressed by an extension in an answered call: the other party is
+  /// parked in a free [parkSlots] slot and the extension leaves. Empty:
+  /// off.
+  final String inCallPark;
+
+  /// The most time between the keys of an in-call feature code; a
+  /// transfer number not ended with `#` is dialled after it.
+  final Duration inCallDigitTimeout;
+
   /// [dialled] without the withhold prefix, and whether it had it.
   (String, bool) stripWithhold(String dialled) => withhold.isNotEmpty &&
           dialled.startsWith(withhold) &&
@@ -325,6 +366,9 @@ final class FeatureCodes {
         'directedPickup': directedPickup,
         if (parkSlots.isNotEmpty) 'parkSlots': parkSlots,
         'parkTimeoutSeconds': parkTimeout.inSeconds,
+        if (inCallTransfer.isNotEmpty) 'inCallTransfer': inCallTransfer,
+        if (inCallPark.isNotEmpty) 'inCallPark': inCallPark,
+        'inCallDigitTimeoutSeconds': inCallDigitTimeout.inSeconds,
       };
 }
 

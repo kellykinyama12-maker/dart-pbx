@@ -127,8 +127,20 @@ final class CallParked extends PabxEvent {
 
 enum CallDisposition { answered, busy, noAnswer, cancelled, rejected, failed }
 
-/// A party of a call pressed a key: an RFC 4733 digit in its media, seen
-/// by the PBX's media engine (`media: inprocess`).
+/// How a DTMF digit reached the PBX.
+enum DtmfSource {
+  /// RFC 4733 telephone-event in the party's media.
+  rfc4733,
+
+  /// SIP INFO (`application/dtmf-relay`, `application/dtmf`).
+  info,
+
+  /// A tone in the party's audio, heard by the PBX.
+  inband,
+}
+
+/// A party of a call pressed a key. RFC 4733 and in-band digits need the
+/// PBX's media engine (`media: inprocess`); SIP INFO digits don't.
 final class DtmfReceived extends PabxEvent {
   const DtmfReceived(
     super.at, {
@@ -136,6 +148,7 @@ final class DtmfReceived extends PabxEvent {
     required this.fromCaller,
     required this.digit,
     required this.duration,
+    this.source = DtmfSource.rfc4733,
   });
 
   final String callId;
@@ -146,6 +159,48 @@ final class DtmfReceived extends PabxEvent {
   /// `0`-`9`, `*`, `#`, `A`-`D`.
   final String digit;
   final Duration duration;
+  final DtmfSource source;
+}
+
+/// The digit of a SIP INFO DTMF body: `application/dtmf-relay`
+/// (`Signal=5`, `Duration=160` ms) or `application/dtmf` (the digit
+/// alone); `null` for anything else.
+({String digit, Duration duration})? dtmfFromInfo(
+  String? contentType,
+  String body,
+) {
+  final type = contentType?.split(';').first.trim().toLowerCase();
+  String? signal;
+  var ms = 250;
+  switch (type) {
+    case 'application/dtmf-relay':
+      for (final line in body.split(RegExp(r'\r?\n'))) {
+        final eq = line.indexOf('=');
+        if (eq < 0) continue;
+        final key = line.substring(0, eq).trim().toLowerCase();
+        final value = line.substring(eq + 1).trim();
+        if (key == 'signal') signal = value;
+        if (key == 'duration') ms = int.tryParse(value) ?? ms;
+      }
+    case 'application/dtmf':
+      signal = body.trim();
+    default:
+      return null;
+  }
+  final digit = switch (signal?.toUpperCase()) {
+    // Some phones send events by number (RFC 4733's codes).
+    '10' => '*',
+    '11' => '#',
+    '12' => 'A',
+    '13' => 'B',
+    '14' => 'C',
+    '15' => 'D',
+    final s? when RegExp(r'^[0-9*#A-D]$').hasMatch(s) => s,
+    _ => null,
+  };
+  return digit == null
+      ? null
+      : (digit: digit, duration: Duration(milliseconds: ms.clamp(0, 60000)));
 }
 
 final class CallEnded extends PabxEvent {

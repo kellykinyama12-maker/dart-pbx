@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:pabx_core/pabx_core.dart';
 import 'package:pabx_dialplan/pabx_dialplan.dart';
@@ -6,6 +7,7 @@ import 'package:pabx_server/pabx_server.dart';
 import 'package:pabx_store/pabx_store.dart';
 import 'package:pabx_testkit/pabx_testkit.dart';
 import 'package:sip_auth/sip_auth.dart';
+import 'package:sip_core/sip_core.dart';
 import 'package:sip_testnet/sip_testnet.dart';
 import 'package:sip_transport/sip_transport.dart';
 import 'package:test/test.dart';
@@ -76,6 +78,11 @@ void main() {
       dialplanConfig: DialplanConfig(
         emergencyNumbers: {'112'},
         emergencyTrunk: TrunkId('carrier'),
+        features: FeatureCodes(
+          inCallTransfer: '##',
+          inCallPark: '#72',
+          parkSlots: ['701'],
+        ),
         outboundRules: [
           OutboundRule(
             pattern: DialPattern('_0Z.'),
@@ -305,5 +312,56 @@ void main() {
 
     expect((await bed.run(call.finalResponse)).statusCode, 407);
     expect(callLog(), isEmpty, reason: 'auth failures are not calls');
+  });
+
+  /// [press]es keys as SIP INFO (application/dtmf-relay).
+  Future<void> keys(
+      String digits, Future<int> Function(String body) info) async {
+    for (final k in digits.split('')) {
+      expect(await bed.run(info('Signal=$k\r\nDuration=160\r\n')), 200);
+    }
+  }
+
+  test('13. SIP INFO keys: reported, relayed, and ## transfers', () async {
+    final alice = await phone('alice');
+    final bob = await phone('bob');
+    final carol = await phone('carol');
+    final (call, incoming) = await ring(alice, '101', bob);
+    incoming.answer();
+    await bed.run(call.finalResponse);
+    await bed.run(incoming.established);
+    final atBob = <SipRequest>[];
+    bob.inDialogRequests.listen(atBob.add);
+
+    final carolRings = carol.incomingCalls.first;
+    await keys('5##102#', (b) => call.info(b));
+    final digits = [
+      for (final e in pbxEvents)
+        if (e case DtmfReceived(:final digit, :final source, fromCaller: true))
+          '$digit/${source.name}',
+    ];
+    expect(digits,
+        ['5/info', '#/info', '#/info', '1/info', '0/info', '2/info', '#/info']);
+    expect(atBob.where((r) => r.method == 'INFO'), hasLength(7));
+    expect(utf8.decode(atBob.first.bodyBytes()), contains('Signal=5'));
+
+    final transferred = await bed.run(carolRings);
+    expect(transferred.from.uri.user, '101', reason: 'bob stays');
+    transferred.answer();
+    await bed.run(call.remoteHangup);
+    await bed.run(transferred.established);
+  });
+
+  test('14. #72 from the callee parks the caller', () async {
+    final alice = await phone('alice');
+    final bob = await phone('bob');
+    final (call, incoming) = await ring(alice, '101', bob);
+    incoming.answer();
+    await bed.run(call.finalResponse);
+    await bed.run(incoming.established);
+
+    await keys('#72', (b) => incoming.info(b));
+    await bed.run(incoming.remoteHangup);
+    expect(pbx.activity.parkedAt('701'), isNotNull);
   });
 }

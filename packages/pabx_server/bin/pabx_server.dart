@@ -237,6 +237,7 @@ Future<void> main(List<String> args) async {
     media: engineTransport,
     contactHost: config.advertiseAddress,
     onError: (e, st) => _log('error', '$e'),
+    log: (m) => _log('info', m),
   );
   events.events.listen((event) {
     _log('event', _describe(event));
@@ -279,6 +280,7 @@ Future<void> main(List<String> args) async {
         fromCaller: d.caller,
         digit: d.digit,
         duration: d.duration,
+        source: d.inband ? DtmfSource.inband : DtmfSource.rfc4733,
       )));
 
   // Event-loop lag and load, logged every minute (CONCURRENCY.md, C0).
@@ -520,6 +522,12 @@ String _describe(PabxEvent event) => switch (event) {
       CallEnded(:final callId, :final disposition, :final sipStatus) =>
         'call $callId ended: ${disposition.name}'
             '${sipStatus == null ? '' : ' ($sipStatus)'}',
-      DtmfReceived(:final callId, :final fromCaller, :final digit) =>
-        'call $callId: ${fromCaller ? 'caller' : 'callee'} pressed $digit',
+      DtmfReceived(
+        :final callId,
+        :final fromCaller,
+        :final digit,
+        :final source,
+      ) =>
+        'call $callId: ${fromCaller ? 'caller' : 'callee'} pressed $digit '
+            '(${source.name})',
     };

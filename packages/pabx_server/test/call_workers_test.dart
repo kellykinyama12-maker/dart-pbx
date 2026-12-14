@@ -285,17 +285,60 @@ $body''';
       ))
           .statusCode;
 
-  String _inDialog(String method, SipResponse ok, int cseq) => '''
+  String _inDialog(String method, SipResponse ok, int cseq, {String? dtmf}) {
+    final body = dtmf == null ? '' : 'Signal=$dtmf\r\nDuration=160\r\n';
+    return '''
 $method ${_remoteTarget(ok)} SIP/2.0
-Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-${ok.callId}-$method;rport
+Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-${ok.callId}-$method$cseq;rport
 Max-Forwards: 70
 From: ${ok.firstHeader('from')!.value()}
 To: ${ok.firstHeader('to')!.value()}
 Call-ID: ${ok.callId}
 CSeq: $cseq $method
-Content-Length: 0
+${dtmf == null ? '' : 'Content-Type: application/dtmf-relay\n'}Content-Length: ${body.length}
 
-''';
+$body''';
+  }
+
+  /// Sends a key press as INFO in the call [ok] answered (the caller's
+  /// side); returns the final status.
+  Future<int> infoAsCaller(SipResponse ok, int cseq, String digit) async =>
+      (await _transact(
+        _inDialog('INFO', ok, cseq, dtmf: digit),
+        ok.callId!,
+        'INFO',
+        (r) => r.statusCode >= 200,
+      ))
+          .statusCode;
+
+  /// Sends a key press as INFO in the call [invite] brought, which this
+  /// peer answered (the callee's side); returns the final status.
+  Future<int> infoAsCallee(SipRequest invite, int cseq, String digit) async {
+    final body = 'Signal=$digit\r\nDuration=160\r\n';
+    final target = RegExp('<([^>]+)>')
+            .firstMatch(invite.firstHeader('contact')!.value())
+            ?.group(1) ??
+        'sip:pbx@127.0.0.1:$pbxPort';
+    final text = '''
+INFO $target SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-${invite.callId}-info$cseq;rport
+Max-Forwards: 70
+From: ${invite.firstHeader('to')!.value()};tag=p-${invite.callId.hashCode}
+To: ${invite.firstHeader('from')!.value()}
+Call-ID: ${invite.callId}
+CSeq: $cseq INFO
+Content-Type: application/dtmf-relay
+Content-Length: ${body.length}
+
+$body''';
+    return (await _transact(
+      text,
+      invite.callId!,
+      'INFO',
+      (r) => r.statusCode >= 200,
+    ))
+        .statusCode;
+  }
 
   /// Where in-dialog requests go: the PBX's Contact in [ok].
   String _remoteTarget(SipResponse ok) =>
@@ -422,7 +465,9 @@ void main() {
         transport = await openSipTransports(config, baseDir: '.');
         pbx = PabxSipStack(
           config: config,
-          dialplanConfig: DialplanConfig(),
+          dialplanConfig: DialplanConfig(
+            features: FeatureCodes(inCallPark: '#72', parkSlots: ['701']),
+          ),
           store: store,
           transport: transport,
           locations: locations,
@@ -478,6 +523,49 @@ void main() {
           everyElement(CallDisposition.answered),
         );
         await _until(() => pbx.activeCalls == 0);
+      });
+
+      test(
+          'INFO keys are reported wherever the call runs; the '
+          "extension's #72 parks, the trunk's does not", () async {
+        final ok = await carrier.call('+260211000100', 'wk-keys');
+        await _until(() => pbx.activeCalls == 1);
+        var cseq = 2;
+        for (final k in '#72'.split('')) {
+          expect(await carrier.infoAsCaller(ok, cseq++, k), 200);
+        }
+        await _until(
+          () => events.whereType<DtmfReceived>().length == 3,
+        );
+        expect(
+          events.whereType<DtmfReceived>().map(
+                (e) => '${e.digit}/${e.source.name}/${e.fromCaller}',
+              ),
+          ['#/info/true', '7/info/true', '2/info/true'],
+        );
+
+        final invite = phone.received
+            .whereType<SipRequest>()
+            .firstWhere((m) => m.method == 'INVITE');
+        // Workers learn the call answered from the worker's report.
+        await _until(
+            () => pbx.activity.callState('wk-keys')?.answered ?? false);
+        expect(pbx.activity.parkedAt('701'), isNull);
+        for (final k in '#72'.split('')) {
+          expect(await phone.infoAsCallee(invite, cseq++, k), 200);
+        }
+        await _until(() => pbx.activity.parkedAt('701') == 'wk-keys');
+        await _until(
+          () => phone.received.any(
+            (m) => m is SipRequest && m.method == 'BYE',
+          ),
+        );
+        expect(
+          carrier.received.any((m) => m is SipRequest && m.method == 'BYE'),
+          isFalse,
+          reason: 'the caller waits in the slot',
+        );
+        await carrier.hangup(ok);
       });
 
       test('hangup reaches the call wherever it runs', () async {

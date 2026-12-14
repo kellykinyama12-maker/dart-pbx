@@ -19,6 +19,9 @@ abstract interface class ActivityView {
 
   /// Who waits in parked call [callId] (the side that didn't park it).
   NameAddr? parkedIdentity(String callId);
+
+  /// Call [callId]'s parties now; `null` for an unknown call.
+  CallState? callState(String callId);
 }
 
 /// The parties of a call, as [ActivityView] queries see them.
@@ -190,6 +193,9 @@ final class ExtensionActivity implements ActivityView {
   @override
   List<ExtensionDialog> dialogsOf(ExtensionNumber number) =>
       dialogsIn(_states, number);
+
+  @override
+  CallState? callState(String callId) => _calls[callId];
 
   /// Called by the router for every call it routes. [callerIdentity] is
   /// who the callee sees.

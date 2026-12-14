@@ -228,8 +228,8 @@ Log: [docs/phases/P4.md](docs/phases/P4.md). Started early (after P5.1):
     (needed for mixing, recording and IVR).
   - Transcoding matrix: PCMU ↔ PCMA ↔ G.722 ↔ Opus, with resampling
     (8 / 16 / 48 kHz).
-  - RFC 4733 telephone-event send/receive, SIP INFO DTMF, in-band
-    Goertzel detector as fallback.
+  - ✅ DTMF receive (P4.5): RFC 4733 telephone-event, SIP INFO, in-band
+    Goertzel detector as fallback; in-call feature codes. Sending: open.
   - Tone generator for dial, ringback, busy and congestion, with locale
     tone plans.
 - ✅ `pabx_rtp`: SRTP `AES_CM_128_HMAC_SHA1_80/32` and SDES keying

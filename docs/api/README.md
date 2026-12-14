@@ -170,7 +170,7 @@ started (older ones are in the CSV and webhook).
 | Category | Events |
 |---|---|
 | `registrations` | `DeviceRegistered`, `DeviceUnregistered` |
-| `calls` | `CallStarted`, `CallAnswered`, `CallTransferred`, `CallParked`, `CallEnded`, `ChannelDtmfReceived` (a key pressed in a call; needs `media: inprocess`) |
+| `calls` | `CallStarted`, `CallAnswered`, `CallTransferred`, `CallParked`, `CallEnded`, `ChannelDtmfReceived` (a key pressed in a call, with `source`: `rfc4733` or `inband` need `media: inprocess`, `info` doesn't) |
 | `cdr` | `CallRecord` (the CDR, as the webhook sends it) |
 | `trunks` | `TrunkHostChanged` |
 | `security` | `GuardDetection` (scanners, failed logins) |

@@ -110,7 +110,9 @@ typedef MediaSecurityPolicy = MediaSecurity? Function(
 ///
 /// **DTMF.** RFC 4733 digits a party sends (telephone-event, at any
 /// clock rate its SDP gives) are reported once each, when they end, on
-/// [dtmf]; the packets are relayed as before.
+/// [dtmf]; the packets are relayed as before. A party whose SDP has no
+/// telephone-event can only send tones in its audio: its G.711, G.722 or
+/// Opus is decoded and a [DtmfDetector] listens ([MediaDtmf.inband]).
 final class InProcessMediaEngine implements MediaEngine {
   InProcessMediaEngine({
     required this.pool,
@@ -488,33 +490,66 @@ final class InProcessMediaEngine implements MediaEngine {
     if (audio >= 0) {
       // Each party sends telephone-events with the numbers of the SDP it
       // received, which are usually its own: watch for both.
-      _watchDtmf(callId, call, sender, sdp, audio);
-      _watchDtmf(callId, call, peer, out, audio);
+      _watchDtmf(callId, call, sender, sdp, audio, own: true);
+      _watchDtmf(callId, call, peer, out, audio, own: false);
     }
     return _json({'sdp': out});
   }
 
   /// Picks [party]'s RFC 4733 digits out of its audio leg [index], with
-  /// the telephone-event payload types (and their clocks) [sdp] gives.
+  /// the telephone-event payload types (and their clocks) [sdp] gives;
+  /// [sdp] is the party's [own] or the one it was sent. Without
+  /// telephone-event in both, the party's tones are listened for instead.
   void _watchDtmf(
     String callId,
     _Call call,
     _Party party,
     String sdp,
-    int index,
-  ) {
+    int index, {
+    required bool own,
+  }) {
     final formats = sdpFormats(sdp, index);
+    var events = false;
     for (final pt in formats.payloadTypes) {
       final map = formats.rtpmap[pt]?.toLowerCase();
-      if (map == null || !map.startsWith('telephone-event/')) continue;
-      party.dtmfPayloadTypes[pt] = formats.clockRate(pt) ?? 8000;
+      if (map != null && map.startsWith('telephone-event/')) {
+        party.dtmfPayloadTypes[pt] = formats.clockRate(pt) ?? 8000;
+        events = true;
+      } else if (AudioCodec.fromFormat(pt, formats.rtpmap[pt]) case final c?) {
+        party.audioCodecs[pt] = c;
+      }
+    }
+    if (own) {
+      party.sendsEvents = events;
+    } else {
+      party.getsEvents = events;
     }
     final leg = party.legs.elementAtOrNull(index);
-    if (leg == null || party.dtmfPayloadTypes.isEmpty) return;
+    if (leg == null) return;
+    void report(String digit, Duration duration, {bool inband = false}) {
+      if (_dtmf.isClosed) return;
+      _dtmf.add(MediaDtmf(
+        callId: callId,
+        caller: party.tag == call.callerTag,
+        digit: digit,
+        duration: duration,
+        at: _clock(),
+        inband: inband,
+      ));
+    }
+
     leg.onRtp ??= (packet) {
-      if (packet.length < 16) return; // an RTP header and an event at least
-      final rate = party.dtmfPayloadTypes[packet[1] & 0x7F];
-      if (rate == null) return;
+      if (packet.length < 16) return; // an RTP header and a payload at least
+      final pt = packet[1] & 0x7F;
+      final rate = party.dtmfPayloadTypes[pt];
+      if (rate == null) {
+        if (party.sendsEvents == false || party.getsEvents == false) {
+          for (final d in party.listen(pt, packet)) {
+            report(d.digit, d.duration, inband: true);
+          }
+        }
+        return;
+      }
       final Packet parsed;
       try {
         parsed = Packet.unmarshal(packet);
@@ -522,14 +557,11 @@ final class InProcessMediaEngine implements MediaEngine {
         return;
       }
       final tone = party.dtmf.push(parsed);
-      if (tone == null || _dtmf.isClosed) return;
-      _dtmf.add(MediaDtmf(
-        callId: callId,
-        caller: party.tag == call.callerTag,
-        digit: tone.tone,
-        duration: Duration(microseconds: tone.duration * 1000000 ~/ rate),
-        at: _clock(),
-      ));
+      if (tone == null) return;
+      report(
+        tone.tone,
+        Duration(microseconds: tone.duration * 1000000 ~/ rate),
+      );
     };
   }
 
@@ -1046,6 +1078,42 @@ final class _Party {
   /// rates, and the digits being reassembled from them.
   final Map<int, int> dtmfPayloadTypes = {};
   final DtmfDepacketizer dtmf = DtmfDepacketizer();
+
+  /// Whether its own SDP, and the SDP it was sent, had telephone-event
+  /// (null: not seen yet).
+  bool? sendsEvents;
+  bool? getsEvents;
+
+  /// The audio codecs its SDP gave, by payload type: for listening to a
+  /// party without telephone-event for tones ([listen]).
+  final Map<int, AudioCodec> audioCodecs = {};
+  final Map<int, Int16List Function(Uint8List)> _decoders = {};
+  final Map<int, DtmfDetector> _detectors = {};
+
+  /// Digits heard in RTP [packet] of payload type [pt] (audio in a codec
+  /// the party's SDP gave; others are ignored).
+  List<DetectedDtmf> listen(int pt, Uint8List packet) {
+    final codec = audioCodecs[pt];
+    if (codec == null || packet[0] >> 6 != 2) return const [];
+    var start = 12 + 4 * (packet[0] & 0x0F);
+    if (packet[0] & 0x10 != 0) {
+      if (packet.length < start + 4) return const [];
+      start += 4 + 4 * (packet[start + 2] << 8 | packet[start + 3]);
+    }
+    var end = packet.length;
+    if (packet[0] & 0x20 != 0) end -= packet[end - 1];
+    if (end <= start) return const [];
+    // Opus is decoded at 8 kHz: DTMF is all below 2 kHz.
+    final rate = codec == AudioCodec.opus ? 8000 : codec.sampleRate;
+    try {
+      final pcm = (_decoders[pt] ??= codec.newDecoder(rate: rate))(
+        Uint8List.sublistView(packet, start, end),
+      );
+      return (_detectors[rate] ??= DtmfDetector(sampleRate: rate)).process(pcm);
+    } on Object {
+      return const []; // not decodable: not this codec after all
+    }
+  }
 
   /// Per stream: whether the party uses SRTP with the engine (`null`
   /// until known), and the engine's SDES keys toward it.

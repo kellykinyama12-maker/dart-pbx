@@ -120,6 +120,11 @@ final class VirtualPhone implements CallOwner {
   /// Calls arriving at this phone, already answered with 180 Ringing.
   Stream<IncomingCall> get incomingCalls => _incoming.stream;
 
+  /// Requests received inside this phone's calls (BYE, INFO, re-INVITE…).
+  Stream<SipRequest> get inDialogRequests => _inDialog.stream;
+  final StreamController<SipRequest> _inDialog =
+      StreamController<SipRequest>.broadcast(sync: true);
+
   /// Starts on [transport] (already started; e.g. a real one), else on a
   /// new testbed transport at [endpoint].
   Future<void> start({Endpoint? endpoint, SipTransport? transport}) async {
@@ -149,6 +154,7 @@ final class VirtualPhone implements CallOwner {
     await _uas.stop();
     await _uac.stop();
     await _incoming.close();
+    await _inDialog.close();
     await _sub?.cancel();
     _sub = null;
     for (final c in _pending.values) {
@@ -328,6 +334,7 @@ final class VirtualPhone implements CallOwner {
 
   UasReply _onInDialog(Dialog dialog, InboundSipMessage inbound) {
     final req = inbound.message as SipRequest;
+    if (!_inDialog.isClosed) _inDialog.add(req);
     switch (req.method) {
       case 'BYE':
         _outgoing.remove(dialog.id)?.remoteHungUp();
@@ -364,8 +371,10 @@ final class VirtualPhone implements CallOwner {
   Future<int> sendInDialog(
     Dialog dialog,
     String method,
-    Endpoint destination,
-  ) async {
+    Endpoint destination, {
+    List<int> body = const [],
+    String? contentType,
+  }) async {
     final ep = localEndpoint;
     final via = ViaHeader(
       protocolName: 'SIP',
@@ -381,6 +390,8 @@ final class VirtualPhone implements CallOwner {
       method: method,
       via: via,
       contact: _localContact,
+      body: body,
+      contentType: contentType,
     );
     final request = const SipParser().parse(bytes) as SipRequest;
     final tx = _uac.manager.createNonInviteClient(

@@ -69,13 +69,18 @@ dialplan:
   # number once, *8 to pick up a call ringing in your pickupGroup,
   # **<ext> to pick up a call ringing at <ext>. Transfer a call to a park
   # slot to park it; dial the slot to retrieve it. Unretrieved calls ring
-  # back whoever parked them after parkTimeoutSeconds.
+  # back whoever parked them after parkTimeoutSeconds. In a call, an
+  # extension presses inCallTransfer then a number and # to hand the other
+  # party over, or inCallPark to park it (both off unless set).
   # features:
   #   withhold: '*67'
   #   pickup: '*8'
   #   directedPickup: '**'
   #   parkSlots: '701-709'
   #   parkTimeoutSeconds: 60
+  #   inCallTransfer: '##'
+  #   inCallPark: '#72'
+  #   inCallDigitTimeoutSeconds: 3
 
 extensions:
   # Passwords are accepted for a quick start; the server logs the HA1 to

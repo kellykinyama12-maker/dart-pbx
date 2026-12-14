@@ -107,6 +107,7 @@ final class AriEvent {
             'role': e.fromCaller ? 'caller' : 'callee',
             'digit': e.digit,
             'duration_ms': e.duration.inMilliseconds,
+            'source': e.source.name,
           }),
       };
 

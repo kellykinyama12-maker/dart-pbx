@@ -171,6 +171,9 @@ final class FakeView implements ActivityView {
 
   @override
   NameAddr? parkedIdentity(String callId) => null;
+
+  @override
+  CallState? callState(String callId) => null;
 }
 
 /// alice (100) called 0977123456 via the carrier: answered.

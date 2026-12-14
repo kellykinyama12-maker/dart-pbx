@@ -221,4 +221,106 @@ void main() {
     expect(_correlation(sent, back, maxLag: 8), greaterThan(0.99));
     expect(() => Resampler(8000, 48000), throwsArgumentError);
   });
+
+  group('DtmfDetector', () {
+    const low = {
+      '1': 697, '2': 697, '3': 697, 'A': 697, //
+      '4': 770, '5': 770, '6': 770, 'B': 770,
+      '7': 852, '8': 852, '9': 852, 'C': 852,
+      '*': 941, '0': 941, '#': 941, 'D': 941,
+    };
+    const high = {
+      '1': 1209, '4': 1209, '7': 1209, '*': 1209, //
+      '2': 1336, '5': 1336, '8': 1336, '0': 1336,
+      '3': 1477, '6': 1477, '9': 1477, '#': 1477,
+      'A': 1633, 'B': 1633, 'C': 1633, 'D': 1633,
+    };
+
+    /// [digit] for [ms] at [rate] (each tone 4000 peak, high 2 dB lower,
+    /// as phones send them), then [gapMs] of silence.
+    List<int> key(String digit, int rate,
+        {int ms = 100, int gapMs = 60, double twistDb = -2}) {
+      final n = rate * ms ~/ 1000;
+      final h = pow(10, twistDb / 20);
+      return [
+        for (var i = 0; i < n; i++)
+          (4000 * sin(2 * pi * low[digit]! * i / rate) +
+                  4000 * h * sin(2 * pi * high[digit]! * i / rate))
+              .round(),
+        ...List.filled(rate * gapMs ~/ 1000, 0),
+      ];
+    }
+
+    /// Feeds [samples] in 20 ms packets; returns the digits heard.
+    List<DetectedDtmf> hear(List<int> samples, {int rate = 8000}) {
+      final d = DtmfDetector(sampleRate: rate);
+      final out = <DetectedDtmf>[];
+      final frame = rate ~/ 50;
+      for (var i = 0; i < samples.length; i += frame) {
+        out.addAll(d.process(Int16List.fromList(
+            samples.sublist(i, min(i + frame, samples.length)))));
+      }
+      if (d.flush() case final last?) out.add(last);
+      return out;
+    }
+
+    test('every key through G.711, one report each with its length', () {
+      const all = '123A456B789C*0#D';
+      final ulaw = G711Encoder(law: G711Law.uLaw);
+      final decode = G711Decoder(law: G711Law.uLaw);
+      final audio = [
+        for (final k in all.split(''))
+          ...decode.decode(ulaw.encode(Int16List.fromList(key(k, 8000)))),
+      ];
+      final heard = hear(audio);
+      expect(heard.map((d) => d.digit).join(), all);
+      for (final d in heard) {
+        expect(d.duration.inMilliseconds, inInclusiveRange(76, 128));
+      }
+    });
+
+    test('at 16 kHz (G.722), with the twist limits', () {
+      expect(
+          hear([...key('5', 16000), ...key('9', 16000, twistDb: 3)],
+                  rate: 16000)
+              .map((d) => d.digit),
+          ['5', '9']);
+      expect(hear(key('5', 8000, twistDb: -12)), isEmpty,
+          reason: 'high tone 12 dB down');
+      expect(hear(key('5', 8000, twistDb: 6)), isEmpty,
+          reason: 'high tone 6 dB up');
+    });
+
+    test('not for a blip, one tone, a chord, speech-like sound or noise', () {
+      expect(hear(key('5', 8000, ms: 25)), isEmpty, reason: '25 ms');
+      final rng = Random(7);
+      const n = 8000;
+      List<int> wave(double Function(int i) f) =>
+          [for (var i = 0; i < n; i++) f(i).round().clamp(-32768, 32767)];
+      expect(hear(wave((i) => 8000 * sin(2 * pi * 770 * i / 8000))), isEmpty,
+          reason: 'a single DTMF tone');
+      expect(
+          hear(wave((i) =>
+              4000 * sin(2 * pi * 770 * i / 8000) +
+              4000 * sin(2 * pi * 1336 * i / 8000) +
+              4000 * sin(2 * pi * 1100 * i / 8000))),
+          isEmpty,
+          reason: 'a third tone takes a third of the energy');
+      expect(
+          hear(wave((i) => [
+                for (var h = 1; h <= 20; h++)
+                  2000 / h * sin(2 * pi * 140 * h * i / 8000),
+              ].reduce((a, b) => a + b))),
+          isEmpty,
+          reason: 'a voice-like harmonic series at 140 Hz');
+      expect(hear(wave((_) => (rng.nextDouble() - 0.5) * 16000)), isEmpty,
+          reason: 'noise');
+      expect(hear(List.filled(n, 0)), isEmpty);
+    });
+
+    test('a short pause between the same key is two presses', () {
+      final heard = hear([...key('7', 8000, gapMs: 60), ...key('7', 8000)]);
+      expect(heard.map((d) => d.digit), ['7', '7']);
+    });
+  });
 }

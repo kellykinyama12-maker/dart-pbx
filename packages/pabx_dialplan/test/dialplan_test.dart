@@ -195,6 +195,28 @@ void main() {
           throwsFormatException);
     });
 
+    test('in-call codes: off by default, start with * or #, no prefixes', () {
+      final off = FeatureCodes.fromJson({});
+      expect((off.inCallTransfer, off.inCallPark), ('', ''));
+      expect(off.inCallDigitTimeout, const Duration(seconds: 3));
+      final f = FeatureCodes.fromJson({
+        'inCallTransfer': '##',
+        'inCallPark': '#72',
+        'inCallDigitTimeoutSeconds': 5,
+      });
+      expect((f.inCallTransfer, f.inCallPark), ('##', '#72'));
+      expect(FeatureCodes.fromJson(f.toJson()).inCallDigitTimeout,
+          const Duration(seconds: 5));
+      for (final bad in [
+        {'inCallTransfer': '72'},
+        {'inCallTransfer': '#', 'inCallPark': '#72'},
+        {'inCallDigitTimeoutSeconds': 0},
+      ]) {
+        expect(() => FeatureCodes.fromJson(bad), throwsFormatException,
+            reason: '$bad');
+      }
+    });
+
     test('emergency uses the pinned trunk even when it is disabled', () async {
       final plan = Dialplan(
         DialplanConfig(

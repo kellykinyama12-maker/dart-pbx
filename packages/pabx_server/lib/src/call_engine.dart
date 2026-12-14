@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:pabx_call/pabx_call.dart';
 import 'package:pabx_core/pabx_core.dart';
@@ -82,6 +83,12 @@ final class PabxCallEngine {
       allowFor: (peer) => router.trunkAt(peer.address)?.allowRefer == false
           ? _allowWithoutRefer
           : B2bua.defaultAllow,
+      // DTMF INFO is the PBX's to act on: answered even when the other
+      // party refuses INFO.
+      answersInfo: (contentType) => const {
+        'application/dtmf-relay',
+        'application/dtmf',
+      }.contains(contentType?.split(';').first.trim().toLowerCase()),
       scheduler: scheduler,
       ringTimeout: config.ringTimeout,
       bodyRewriter: bodyRewriter,
@@ -220,6 +227,25 @@ final class PabxCallEngine {
               retrieveCallId: retrieveCallId,
             ),
             joinedCallId: joinedCallId,
+          ),
+        );
+      case B2buaCallInfo(
+          :final aCallId,
+          :final fromCaller,
+          :final contentType,
+          :final body,
+        ):
+        final dtmf =
+            dtmfFromInfo(contentType, utf8.decode(body, allowMalformed: true));
+        if (dtmf == null) return;
+        events.emit(
+          DtmfReceived(
+            now,
+            callId: aCallId,
+            fromCaller: fromCaller,
+            digit: dtmf.digit,
+            duration: dtmf.duration,
+            source: DtmfSource.info,
           ),
         );
       case B2buaCallEnded(:final aCallId, :final statusCode):

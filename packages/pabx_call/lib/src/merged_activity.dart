@@ -145,6 +145,9 @@ final class MergedActivity implements ActivityView {
   String? parkedAt(String slot) => _parked[slot];
 
   @override
+  CallState? callState(String callId) => _calls[callId]?.call;
+
+  @override
   NameAddr? parkedIdentity(String callId) =>
       _calls[callId]?.call.parkedIdentity;
 
