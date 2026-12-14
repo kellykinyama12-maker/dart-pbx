@@ -357,6 +357,7 @@ Commit details: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 | U-036 | `flutter_sip_ua` | BLF subscriptions (SUBSCRIBE `Event: dialog`) in the reference client | P5 | ✅ `eaa3e35` |
 | U-038 | `dart_sip` | `sip_b2bua`: early media, 18x bodies relayed to the A-leg in order before the 200 | Teams | ✅ `e8e10a9` |
 | U-037 | `dart_sip` | Per-peer Contact (`contactFor` in `sip_b2bua`, `sip_uac`, `sip_uas` runners) and `Allow` (`allowFor`) for Teams Direct Routing | Teams | ✅ `e93ae05` |
+| U-047 | `dart-webrtc` | RTP payload formats in `rtp_codecs.dart`: G.711/G.722, RFC 4733 DTMF, RFC 2198 RED, AAC, H.265 (ported from rtp-packet) | P4.5, P4.6 | ✅ `b658d27` |
 
 ---
 
