@@ -199,14 +199,20 @@ above.
   `browser_call_test` drives headless Chrome or Edge over the DevTools
   protocol, its own ICE, DTLS-SRTP and RTP against the engine, a G.711
   phone on the other side, a tone heard both ways, both call directions
-  (tag `browser`; skipped where no Chromium is installed). Left:
-  flutter_sip_ua's web build in the page (its signalling runs on web over
-  WSS; its media there is a stub until a WebRTC backend lands) and
-  Firefox (the exit), Opus transcoding.
+  (tag `browser`; skipped where no Chromium is installed).
+  **flutter_sip_ua's web build** (Dec 2026): its `SipUserAgent` in the
+  page over WS, media in the browser's `RTCPeerConnection`
+  (`WebRtcMedia`). `interop/flutter_sip_ua/test/web_interop_test.dart`
+  compiles it to JavaScript and runs it in headless Chrome/Edge tabs
+  against the real server: browser to browser (Opus relayed, audio both
+  ways, hold and resume re-offers), a native flutter_sip_ua phone to a
+  browser and back; in every interop CI configuration. Left: Firefox
+  (the exit), Opus transcoding to G.711 phones.
 
 **Exit:** a browser running flutter_sip_ua (web build) calls a desk phone
-and vice versa, tested in Chrome, Edge and Firefox. Interop test is
-tagged `browser`.
+and vice versa, tested in Chrome, Edge and Firefox. Interop tests:
+`web_interop_test` (flutter_sip_ua) and `browser_call_test` (tag
+`browser`).
 
 ### P4 — Media processing and secure SIP media 🟨
 

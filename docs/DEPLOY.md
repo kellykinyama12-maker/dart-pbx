@@ -216,6 +216,10 @@ gives a browser its SIP account also gives it
  credential: base64(hmacSha1(secret, username))}
 ```
 
+In flutter_sip_ua's web build that is `SipAccount(iceServers: [IceServer(
+urls: [...], username: ..., credential: ...)])`. Its browser extensions
+need `srtp: dtls`, so calls to them are offered as WebRTC.
+
 The call's leg stats (`GET /calls/{id}` on the engine, the ARI channel
 details) show `selected`: the address the browser's media comes from,
 the relay's when it went through TURN.

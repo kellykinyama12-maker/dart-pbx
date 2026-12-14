@@ -169,10 +169,14 @@ final class _Browser {
       },
     );
     await _ws.close();
-    try {
-      await _profile.delete(recursive: true);
-    } on FileSystemException {
-      // The browser may still hold a file briefly; it's a temp dir.
+    // The profile is free once the browser process is gone.
+    for (var i = 0; i < 40; i++) {
+      try {
+        await _profile.delete(recursive: true);
+        return;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
     }
   }
 }
