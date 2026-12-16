@@ -45,6 +45,24 @@ final class Tenant {
     return out;
   }
 
+  factory Tenant.fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final name = json['name'];
+    final domains = json['domains'] ?? const <Object?>[];
+    if (id is! String) throw const FormatException('tenant: "id" missing');
+    if (name != null && name is! String) {
+      throw const FormatException('tenant: "name" must be a string');
+    }
+    if (domains is! List<Object?> || domains.any((d) => d is! String)) {
+      throw const FormatException('tenant: "domains" must be a list of names');
+    }
+    return Tenant(
+      id: TenantId(id),
+      name: name as String?,
+      domains: domains.cast<String>(),
+    );
+  }
+
   Map<String, Object?> toJson() => {
         'id': id.value,
         if (name != id.value) 'name': name,

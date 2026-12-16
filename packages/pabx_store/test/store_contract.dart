@@ -92,5 +92,75 @@ void runStoreContract(String name, Future<PabxStore> Function() create) {
           isTrue);
       expect(await store.inboundRoutes.all(), isEmpty);
     });
+
+    final zesco = TenantId('zesco');
+    final acme = TenantId('acme');
+
+    test('tenants: the store itself is the default tenant', () async {
+      expect(store.id, TenantId.defaultTenant);
+      expect(identical(store.tenant(TenantId.defaultTenant), store), isTrue);
+      expect(await store.tenants.all(), isEmpty);
+    });
+
+    test('tenants: same numbers and SIP users, never seen across', () async {
+      await store.extensions.put(ext('100', 'alice'));
+      await store.tenant(zesco).extensions.put(ext('100', 'alice'));
+      await store.tenant(zesco).trunks.put(trunk('carrier', 'zesco.example'));
+
+      final z = store.tenant(zesco);
+      expect((await z.extensions.all()).single.number, ExtensionNumber('100'));
+      expect(await store.tenant(acme).extensions.bySipUser(SipUser('alice')),
+          isNull);
+      expect(await store.trunks.byId(TrunkId('carrier')), isNull);
+      expect(await z.trunks.byHost('zesco.example'), hasLength(1));
+      expect(z.id, zesco);
+    });
+
+    test('tenants: a DID belongs to one tenant', () async {
+      await store.tenant(zesco).inboundRoutes.put(did('+260211000100', '100'));
+      expect(await store.didOwner(E164Number('+260211000100')), zesco);
+      await expectLater(
+        store.tenant(acme).inboundRoutes.put(did('+260211000100', '100')),
+        throwsA(isA<StoreConflict>()),
+      );
+      await expectLater(store.inboundRoutes.put(did('+260211000100', '100')),
+          throwsA(isA<StoreConflict>()));
+      expect(
+          await store
+              .tenant(acme)
+              .inboundRoutes
+              .byNumber(E164Number('+260211000100')),
+          isNull);
+
+      await store
+          .tenant(zesco)
+          .inboundRoutes
+          .remove(E164Number('+260211000100'));
+      expect(await store.didOwner(E164Number('+260211000100')), isNull);
+      await store.tenant(acme).inboundRoutes.put(did('+260211000100', '100'));
+      expect(await store.didOwner(E164Number('+260211000100')), acme);
+    });
+
+    test('tenants: by id and domain; a domain belongs to one tenant', () async {
+      await store.tenants.put(Tenant(id: zesco, domains: ['pbx.zesco.co.zm']));
+      await store.tenants.put(Tenant(id: acme, domains: ['acme.example']));
+      expect((await store.tenants.byDomain('PBX.zesco.co.zm'))?.id, zesco);
+      expect(await store.tenants.byDomain('other.example'), isNull);
+      expect((await store.tenants.all()).map((t) => t.id), [acme, zesco]);
+      await expectLater(
+        store.tenants.put(Tenant(id: acme, domains: ['pbx.zesco.co.zm'])),
+        throwsA(isA<StoreConflict>()),
+      );
+    });
+
+    test('tenants: removing one removes its data and frees its DIDs', () async {
+      await store.tenants.put(Tenant(id: zesco));
+      await store.tenant(zesco).extensions.put(ext('100', 'alice'));
+      await store.tenant(zesco).inboundRoutes.put(did('+260211000100', '100'));
+      expect(await store.tenants.remove(zesco), isTrue);
+      expect(await store.tenants.byId(zesco), isNull);
+      expect(await store.tenant(zesco).extensions.all(), isEmpty);
+      expect(await store.didOwner(E164Number('+260211000100')), isNull);
+    });
   });
 }
