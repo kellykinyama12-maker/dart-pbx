@@ -11,6 +11,7 @@ the usual status markers.
 | [CONCURRENCY.md](CONCURRENCY.md) | How do we go from one isolate to many cores, several processes and HA? |
 | [ARI.md](ARI.md) | How do other programs watch, provision and control the PBX (REST + events, ARI-style), and how do we write our own call apps, including Asterisk-style apps, on that API? |
 | [SIP-OVER-QUIC.md](SIP-OVER-QUIC.md) | Should we carry SIP (and media) over QUIC, and how? |
+| [MULTITENANCY.md](MULTITENANCY.md) | How does one process serve many customers, each with its own domain, extensions, dial plan, numbers and Teams tenant? |
 
 ## Other tracks
 
@@ -26,7 +27,7 @@ Smaller items the plans above refer to, kept here so nothing is lost:
 | In-process rate limiting | `sip_guard` limits per source before fail2ban acts | P8 |
 | WebRTC endpoints | DTLS-SRTP, ICE-lite, Opus (U-003–U-006, U-015) | P3 |
 | STIR/SHAKEN | Sign and verify caller identity where carriers require it | P8 |
-| SQL store, multi-tenancy | SQLite/Postgres, tenants, phone provisioning | P7 |
+| SQL store, multi-tenancy | SQLite/Postgres, tenants ([MULTITENANCY.md](MULTITENANCY.md)), phone provisioning | P7 |
 
 ## Proposed order
 

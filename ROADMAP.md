@@ -296,7 +296,9 @@ core.
   production) with migrations. Builds on `dart_sip` P23 persistence.
 - `pabx_admin`: REST CRUD for all `pabx_core` entities, WebSocket
   live-call events, JWT auth, role-based access, audit log.
-- Multi-tenancy: per-tenant dialplans, numbering and limits.
+- Multi-tenancy: per-tenant dialplans, numbering and limits; Teams
+  hosting (carrier and derived trunks). Plan:
+  [docs/plans/MULTITENANCY.md](docs/plans/MULTITENANCY.md).
 - Device provisioning: templated config files for common phone brands.
 - Observability: `sip_obs` metrics and HEP3, media quality (MOS, jitter,
   loss) per call, health endpoints.
