@@ -5,9 +5,9 @@
 numbers and Microsoft Teams tenant, without one seeing or reaching
 another?
 
-Status: proposal, on branch `feature/multitenant`. No code yet. Stages
-become roadmap items (P7) once the open questions in section 6 are
-settled.
+Status: decided (section 6, D-017), on branch `feature/multitenant`. No
+code yet. The design follows Microsoft's own model for one SBC serving
+many Teams customers, so the PBX and Teams agree on what a tenant is.
 
 ## 1. Why now
 
@@ -43,13 +43,17 @@ Nothing is tenant-aware, but almost every lookup goes through a small
 number of seams (store repositories, `DialplanConfig`, the router's
 caller resolution, `ExtensionActivity`), which is where tenancy goes in.
 
-## 3. Proposed design
+## 3. Design
 
-### 3.1 A tenant is a SIP domain
+### 3.1 A tenant is an id with domains
 
-- `TenantId` (typed, like `TrunkId`) and `Tenant` in `pabx_core`: id,
-  name, **domains** (the SIP domain and realm, plus aliases such as its
-  Teams subdomain), limits (3.6), and its own `DialplanConfig`.
+- `TenantId` (typed, like `TrunkId`; a short label such as `zesco`) and
+  `Tenant` in `pabx_core`: id, name, **domains**, limits (3.6), and its
+  own `DialplanConfig`. As in Teams, the tenant is not its domain; its
+  domains are how traffic is matched to it:
+  - its derived-trunk FQDN `<id>.<base domain>` (for Teams, 3.4),
+    created with the tenant;
+  - optionally its own SIP domain for phones (the realm), and aliases.
 - Every extension, ring group, park slot, pickup group, trunk (except
   shared ones, 3.4), DID and custom lamp belongs to exactly one tenant.
 - Identity keys become pairs: `(TenantId, ExtensionNumber)`,
@@ -61,17 +65,22 @@ caller resolution, `ExtensionActivity`), which is where tenancy goes in.
 
 ### 3.2 Finding the tenant of a SIP message
 
-In order, first match wins; the result is fixed for the whole dialog:
+In order, first match wins; the result is fixed for the whole dialog.
+Like Microsoft, the PBX finds the tenant by **name, never by number**
+(numbers that are not public DIDs may repeat across tenants):
 
-1. **Known peer:** a request from a trunk's address → that trunk's
-   tenant (or, for a shared trunk, the tenant of the dialled DID, 3.4).
-2. **Domain:** the Request-URI host for REGISTER, SUBSCRIBE and calls to
+1. **Teams:** a request from Microsoft's addresses → the tenant whose
+   derived-trunk FQDN it addresses (Request-URI host). Unknown FQDN:
+   rejected.
+2. **Carrier:** a request from a shared carrier trunk → the tenant owning
+   the dialled DID (3.4); from a tenant's own trunk → that tenant.
+3. **Phones:** the Request-URI host for REGISTER, SUBSCRIBE and calls to
    the PBX; the From host for a phone's outgoing call; matched against
    every tenant's domains.
-3. **TLS SNI** on TLS/WSS/QUIC, where the client sends it: it selects the
-   certificate and must agree with (2).
-4. Otherwise: rejected (`404 Not Found` for an unknown domain), never
-   guessed. With only the default tenant, (2) falls back to it, as today.
+4. **TLS SNI** on TLS/WSS/QUIC, where the client sends it: it selects the
+   certificate and must agree with (1) or (3).
+5. Otherwise: rejected (`404 Not Found` for an unknown domain), never
+   guessed. With only the default tenant, (3) falls back to it, as today.
 
 Digest auth uses the tenant's realm (its domain), so the same user name
 and password in two tenants are two different credentials.
@@ -85,10 +94,10 @@ and password in two tenants are two different credentials.
   and keys on it.
 - **Routing:** the router resolves the caller's tenant (3.2) and then
   only that tenant's dial plan, extensions, ring groups, feature codes
-  and park slots. No call leaves a tenant except through a trunk.
-  Cross-tenant calling is off; if wanted later it is an explicit
-  outbound rule to another tenant (an "inter-tenant trunk"), not a
-  global namespace.
+  and park slots. No call leaves a tenant except through a trunk; two
+  tenants call each other as two Teams customers do, through the
+  public number of the other (the PBX may short-cut such a call inside
+  itself, but it is routed as a DID call, never by extension).
 - **Call state:** `ExtensionActivity` / `MergedActivity`, BLF, pickup and
   park key on `(TenantId, …)`. BLF publishes each tenant's lamps under
   its own domain.
@@ -101,9 +110,11 @@ and password in two tenants are two different credentials.
 
 ### 3.4 Trunks, numbers and Teams
 
-- **DIDs are globally unique** (one number, one tenant), enforced by the
-  store. This is what lets one carrier trunk serve many tenants.
-- **Shared trunks:** a carrier trunk owned by the platform, not a tenant;
+- **Public DIDs are globally unique** (one number, one tenant), enforced
+  by the store: that is what lets one carrier trunk serve many tenants.
+  Extension and other private numbers are per tenant and may repeat.
+- **Shared trunks (the default, as for a Teams carrier):** a carrier
+  trunk owned by the platform, not a tenant;
   inbound calls go to the tenant owning the dialled DID; outbound calls
   are allowed only from a tenant granted that trunk, with the tenant's
   own caller ID rules.
@@ -125,6 +136,11 @@ and password in two tenants are two different credentials.
   - sends OPTIONS only for the carrier trunk: Microsoft applies its health
     to every derived trunk, so keepalives stay one per SBC, not per
     customer;
+  - keeps number translation per tenant: Microsoft doesn't apply the
+    carrier trunk's translation rules to derived trunks, so each
+    tenant's dial plan normalises its own numbers;
+  - for resilience later, a second SBC gives each tenant a second
+    derived FQDN (`<id>.sbc2.<domain>`) listed in its voice routes;
   - presents the wildcard certificate (SNI selects it where several
     certificates are loaded).
 
@@ -134,9 +150,13 @@ and password in two tenants are two different credentials.
   tenant key sees and controls only its tenant's channels, endpoints,
   bridges, CDRs and events; a platform key sees all, with `tenant` in
   every resource and event. The OpenAPI contract gains `tenant`.
-- **Configuration:** YAML gains `tenants:`, each with `domains`,
-  `dialplan`, `extensions`, `trunks`, `inboundRoutes`, `limits`; the
-  top-level form stays as the default tenant. Later, tenant CRUD through
+- **Configuration:** a platform section (base domain, wildcard
+  certificate, Teams carrier trunk, shared carrier trunks, codec and
+  SRTP defaults) and YAML `tenants:`, each small because it inherits the
+  platform's settings, as derived trunks inherit the carrier trunk's:
+  `id`, `name`, DIDs, `limits`, and only what it overrides (`domains`,
+  `dialplan`, `extensions`, own `trunks`). The top-level form stays as
+  the default tenant. Later, tenant CRUD through
   `pabx_admin` / ARI (A7) with live reload, so onboarding a customer does
   not restart the PBX.
 - **State file:** run-time features and lamps keyed by tenant.
@@ -162,16 +182,17 @@ extension numbers.
 
 | # | Stage | Exit |
 |---|---|---|
-| T0 | **Model and default tenant.** `TenantId`, `Tenant`, `tenant` on events and CDRs, `PabxStore.tenant(id)`, YAML `tenants:` parsing with the top-level form as `default`. No behaviour change. | Every existing test passes unchanged; config tests for both forms. |
-| T1 | **SIP tenant resolution.** Tenant from domain (3.2), per-tenant realm and auth, registrar and BLF per domain, router and dial plan scoped, activity / park / pickup keyed by tenant, also on call workers. | Testkit: tenants A and B both with extensions 100 and 101 register and call within their tenant; 100@A cannot reach 101@B; BLF and park stay separate; with 0 and 2 call workers. |
-| T2 | **Trunks, DIDs, Teams.** Global DID index, shared and tenant trunks, per-tenant caller ID; Teams carrier trunk with derived trunks: per-tenant Contact FQDN, tenant from the Request-URI host, one keepalive; wildcard certificate (SNI where several). | A shared carrier trunk delivers DIDs to two tenants; two derived Teams trunks (loopback, self-signed wildcard) each reach only their tenant; then one live customer Microsoft tenant on the SBC. |
+| T0 | **Model and default tenant.** `TenantId`, `Tenant`, `tenant` on events and CDRs, `PabxStore.tenant(id)`, platform section and YAML `tenants:` with the top-level form as `default`. No behaviour change. | Every existing test passes unchanged; config tests for both forms. |
+| T1 | **Teams hosting.** Teams carrier trunk and derived trunks: tenant from the derived-trunk FQDN, per-tenant Contact FQDN toward Teams, one keepalive, wildcard certificate; shared carrier trunk with the global DID index; per-tenant number translation and caller ID. | Loopback: two tenants on two derived FQDNs (self-signed wildcard), a shared carrier trunk delivering each tenant's DIDs to its Teams and Teams calls going out with the right Contact; a call to the other tenant's DID goes as a DID call. Then one live customer Microsoft tenant on the SBC. |
+| T2 | **Phones per tenant.** Tenant from the SIP domain, per-tenant realm and auth, registrar and BLF per domain, router and dial plan scoped, activity / park / pickup keyed by tenant, also on call workers. | Testkit: tenants A and B both with extensions 100 and 101 register and call within their tenant; 100@A cannot reach 101@B by extension; BLF and park stay separate; with 0 and 2 call workers. |
 | T3 | **Control plane.** Tenant-scoped ARI keys and events, OpenAPI `tenant`, per-tenant CDR sinks, state file and metrics labels. | ARI contract tests; a tenant key never sees another tenant's calls or CDRs. |
 | T4 | **Limits and isolation.** Per-tenant quotas (3.6), per-tenant guard budget. | Quota tests; a flooding tenant does not raise the other tenant's call setup time beyond the perf gate's limits. |
-| T5 | **Provisioning.** Tenant CRUD via the admin API with live reload; onboarding runbook for a hosted Teams customer (DNS subdomain, Teams PowerShell pairing, numbers). | A tenant is added, used and removed without a restart; docs in `docs/manual`. |
+| T5 | **Provisioning.** Tenant CRUD via the admin API with live reload; onboarding runbook for a hosted Teams customer (DNS for `<id>.<base domain>`, the customer adds and activates the subdomain, adds it to its voice routes as a derived trunk, numbers assigned). | A tenant is added, used and removed without a restart; docs in `docs/manual`. |
 
-T0–T1 are the core; T2 is what the hosted Teams offer needs; T3–T5 can
-follow the first hosted customers. The SQL store (P7) is not a
-prerequisite: tenants work on the in-memory and YAML store first.
+T0–T1 make the hosted Teams offer; T2 adds phones for customers that
+want them; T3–T5 can follow the first hosted customers. The SQL store
+(P7) is not a prerequisite: tenants work on the in-memory and YAML store
+first.
 
 ## 5. Risks
 
@@ -180,7 +201,7 @@ prerequisite: tenants work on the in-memory and YAML store first.
   global `byNumber`), a test helper that runs every scenario with a
   second tenant holding the same numbers, and a review pass per stage.
 - **Teams hosting details.** The derived-trunk behaviour (Contact FQDN,
-  shared health) is only partly testable on loopback; T2 needs a real
+  shared health) is only partly testable on loopback; T1 needs a real
   second Microsoft tenant to confirm. Microsoft documents the hosting
   scenario for certified SBCs.
 - **Wide change.** Tenancy touches most packages. The default tenant and
@@ -191,23 +212,20 @@ prerequisite: tenants work on the in-memory and YAML store first.
 - **Performance.** Tenant resolution adds a lookup per message; it must
   stay inside the perf gate (one hash lookup on the host).
 
-## 6. Open questions (decide before T0)
+## 6. Decisions
 
-1. **Tenant identity:** one SIP domain per tenant with aliases (proposed),
-   or tenant id independent of domains?
-2. **Cross-tenant calls:** never (proposed), or allowed through explicit
-   inter-tenant rules?
-3. **Shared carrier trunks:** needed from the start (proposed, for hosted
-   numbers), or tenant trunks only at first?
-4. **Configuration source first:** YAML `tenants:` (proposed), or go
-   straight to the admin API and SQL store?
-5. **Scale target:** how many tenants and extensions per process (sizes
-   the indexes and the T4 limits), and is one process per tenant group
-   (C5) needed early?
-6. **First customer shape:** hosted Teams Direct Routing customers (T2
-   first), or hosted PBX with phones (T1 is enough)?
+Taken from how Microsoft Teams serves many customers from one SBC
+([carrier and derived trunks](https://learn.microsoft.com/en-us/microsoftteams/direct-routing-sbc-multiple-tenants)):
+
+| # | Question | Decision | Because, in Teams |
+|---|---|---|---|
+| 1 | Tenant identity | A tenant is an id with domains; its derived-trunk FQDN `<id>.<base domain>` is created with it; a phone SIP domain is optional | A customer tenant is found by the subdomain in Contact, not by its own domain or a number |
+| 2 | Cross-tenant calls | Never by extension; only as a call to the other tenant's public DID | Teams customers are isolated; they reach each other over the PSTN |
+| 3 | Shared carrier trunks | Yes, from the start, as the default; tenant trunks optional | The carrier provides PSTN to all its customers through one SBC |
+| 4 | Configuration | YAML first: a platform section plus small `tenants:` entries that inherit from it; admin API with live reload in T5 | Derived trunks inherit all settings from the carrier trunk; a customer is onboarded by adding a subdomain |
+| 5 | Scale | First target: 100 tenants and 2 000 Teams users in one process, within P8's 300 concurrent calls on 4 cores; tenant lookup a single hash lookup; sharding by tenant (C5) only beyond that | One SBC (pair) serves many customers; health and keepalives are per SBC, not per customer |
+| 6 | First customer type | Hosted Teams Direct Routing: Teams hosting is stage T1, phones per tenant T2 | The hosted SBC offer is for Teams customers |
 
 ## 7. Decision record
 
-When accepted, this becomes D-017 "One process serves many tenants,
-scoped by SIP domain" in [DECISIONS.md](../DECISIONS.md).
+Recorded as D-017 in [DECISIONS.md](../DECISIONS.md).

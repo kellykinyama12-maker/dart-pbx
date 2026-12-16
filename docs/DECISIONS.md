@@ -312,3 +312,36 @@ trunks); terminated streams can be codec-translated. Media is in clear
 inside the PBX process, as with any SBC. SRTP stays end to end whenever
 both sides allow it. No MKI, no DTLS-SRTP yet (WebRTC, P3), and only
 the first usable `a=crypto` of an offer is used.
+
+## D-017 One process serves many tenants, the Teams hosting way
+
+**Status:** accepted (plan; implementation stages T0–T5 on
+`feature/multitenant`)
+
+**Context.** The hosted SBC serves many customers, most of them
+Microsoft Teams Direct Routing customers. The code assumes one tenant
+(one domain, realm, dial plan and number space). Microsoft's model for
+one SBC serving many Teams customers is a carrier trunk on the
+hoster's base domain and a derived trunk per customer on a subdomain,
+with one wildcard certificate; Microsoft finds the customer by the
+subdomain in the SBC's Contact header, not by number.
+
+**Decision.** Tenants work the same way
+([plans/MULTITENANCY.md](plans/MULTITENANCY.md)):
+- a tenant is an id with domains; its derived-trunk FQDN
+  `<id>.<base domain>` identifies its Teams traffic both ways, and an
+  optional SIP domain its phones;
+- the tenant of a message is found by name (FQDN, domain, trunk), never
+  by number; private numbers may repeat across tenants, public DIDs are
+  unique;
+- shared carrier trunks by default; tenants reach each other only by
+  DID;
+- tenants inherit platform settings and override little; today's
+  configuration is the `default` tenant;
+- one Teams keepalive per SBC; per-tenant number translation.
+
+**Consequences.** Hosted Teams customers come first (stage T1), phones
+per tenant after (T2). Every lookup must go through a tenant-scoped
+store view; a missed scope is a security bug. The SBC's Teams
+certification position applies to the hosting scenario too.
+
