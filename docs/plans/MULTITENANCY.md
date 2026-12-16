@@ -182,12 +182,17 @@ extension numbers.
 
 | # | Stage | Exit |
 |---|---|---|
-| T0 | **Model and default tenant.** `TenantId`, `Tenant`, `tenant` on events and CDRs, `PabxStore.tenant(id)`, platform section and YAML `tenants:` with the top-level form as `default`. No behaviour change. | Every existing test passes unchanged; config tests for both forms. |
+| T0 ✅ | **Model and default tenant.** `TenantId`, `Tenant`, `tenant` on events and CDRs, `PabxStore.tenant(id)`, platform section and YAML `tenants:` with the top-level form as `default`. No behaviour change. | Every existing test passes unchanged; config tests for both forms. |
 | T1 | **Teams hosting.** Teams carrier trunk and derived trunks: tenant from the derived-trunk FQDN, per-tenant Contact FQDN toward Teams, one keepalive, wildcard certificate; shared carrier trunk with the global DID index; per-tenant number translation and caller ID. | Loopback: two tenants on two derived FQDNs (self-signed wildcard), a shared carrier trunk delivering each tenant's DIDs to its Teams and Teams calls going out with the right Contact; a call to the other tenant's DID goes as a DID call. Then one live customer Microsoft tenant on the SBC. |
 | T2 | **Phones per tenant.** Tenant from the SIP domain, per-tenant realm and auth, registrar and BLF per domain, router and dial plan scoped, activity / park / pickup keyed by tenant, also on call workers. | Testkit: tenants A and B both with extensions 100 and 101 register and call within their tenant; 100@A cannot reach 101@B by extension; BLF and park stay separate; with 0 and 2 call workers. |
 | T3 | **Control plane.** Tenant-scoped ARI keys and events, OpenAPI `tenant`, per-tenant CDR sinks, state file and metrics labels. | ARI contract tests; a tenant key never sees another tenant's calls or CDRs. |
 | T4 | **Limits and isolation.** Per-tenant quotas (3.6), per-tenant guard budget. | Quota tests; a flooding tenant does not raise the other tenant's call setup time beyond the perf gate's limits. |
 | T5 | **Provisioning.** Tenant CRUD via the admin API with live reload; onboarding runbook for a hosted Teams customer (DNS for `<id>.<base domain>`, the customer adds and activates the subdomain, adds it to its voice routes as a derived trunk, numbers assigned). | A tenant is added, used and removed without a restart; docs in `docs/manual`. |
+
+Progress: **T0 done**: `TenantId`, `Tenant`, `tenant` on events and
+CDRs, tenant-scoped store (DIDs and domains owned once) with snapshots,
+`tenants:` in the YAML. Tenants are loaded and kept but not yet served
+(the server says so at start); single-tenant behaviour is unchanged.
 
 T0–T1 make the hosted Teams offer; T2 adds phones for customers that
 want them; T3–T5 can follow the first hosted customers. The SQL store

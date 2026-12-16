@@ -39,6 +39,87 @@ void main() {
       expect(config.dialplan.emergencyTrunk, TrunkId('carrier'));
     });
 
+    test('tenants: each with its own realm, dial plan and numbers', () async {
+      const yaml = '''
+pbx: {domain: pbx.example.com}
+extensions:
+  - {number: '100', sipUser: alice, password: secret1}
+inboundRoutes:
+  - {number: '+260211000100', target: '100'}
+tenants:
+  - id: zesco
+    name: ZESCO
+    domains: [pbx.zesco.co.zm]
+    dialplan: {emergencyNumbers: ['999']}
+    extensions:
+      - {number: '100', sipUser: alice, password: secret1}
+    trunks:
+      - {id: carrier, host: 203.0.113.5}
+    inboundRoutes:
+      - {number: '+260211000200', target: '100'}
+  - {id: teams-only}
+''';
+      final config = PabxServerConfig.parseYaml(yaml);
+      expect(config.tenants.map((t) => t.tenant.id.value),
+          ['zesco', 'teams-only']);
+      final z = config.tenants.first;
+      expect(z.tenant.name, 'ZESCO');
+      expect(z.dialplan.emergencyNumbers, {'999'});
+      expect(config.tenants.last.dialplan.emergencyNumbers,
+          isNot(contains('999')));
+      // The same password hashes differently in each realm.
+      expect(z.extensions.single.ha1, isNot(config.extensions.single.ha1));
+      expect(
+          z.extensions.single.ha1,
+          computeHa1(
+              algorithm: DigestAlgorithm.md5,
+              username: 'alice',
+              realm: 'pbx.zesco.co.zm',
+              password: 'secret1'));
+
+      final store = InMemoryPabxStore();
+      await config.seed(store);
+      expect((await store.tenants.all()).map((t) => t.id.value),
+          ['teams-only', 'zesco']);
+      final scope = store.tenant(TenantId('zesco'));
+      expect(await scope.extensions.all(), hasLength(1));
+      expect(await scope.trunks.byId(TrunkId('carrier')), isNotNull);
+      expect(await store.trunks.all(), isEmpty, reason: 'not the default');
+      expect(
+          await store.didOwner(E164Number('+260211000200')), TenantId('zesco'));
+      expect(await store.didOwner(E164Number('+260211000100')),
+          TenantId.defaultTenant);
+    });
+
+    test('tenants: conflicts are refused', () {
+      String with_(String tenants) => 'pbx: {domain: pbx.example.com}\n'
+          'inboundRoutes: [{number: "+260211000100", target: "100"}]\n'
+          'tenants:\n$tenants';
+      for (final (bad, why) in [
+        ('  - {id: default}\n', 'default is the top level'),
+        ('  - {id: a}\n  - {id: a}\n', 'id twice'),
+        ('  - {id: a, domains: [pbx.example.com]}\n', 'the PBX domain'),
+        (
+          '  - {id: a, domains: [x.com]}\n  - {id: b, domains: [X.com]}\n',
+          'a domain twice'
+        ),
+        (
+          '  - {id: a, inboundRoutes: [{number: "+260211000100", target: "1"}]}\n',
+          "another tenant's DID"
+        ),
+        (
+          '  - {id: a, extensions: [{number: "100", sipUser: a, ha1: '
+              '"0123456789abcdef0123456789abcdef"}]}\n',
+          'extensions without a domain'
+        ),
+        ('  - {id: Bad}\n', 'id not a host label'),
+      ]) {
+        expect(
+            () => PabxServerConfig.parseYaml(with_(bad)), throwsFormatException,
+            reason: why);
+      }
+    });
+
     test('reads the cdr section and rejects bad values', () {
       final config = PabxServerConfig.parseYaml('''
 pbx: {domain: pbx.test}

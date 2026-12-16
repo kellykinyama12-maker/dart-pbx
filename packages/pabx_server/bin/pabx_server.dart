@@ -62,6 +62,15 @@ Future<void> main(List<String> args) async {
       : JsonSnapshot(File(config.snapshotPath!));
   final store = snapshot == null ? InMemoryPabxStore() : await snapshot.load();
   await config.seed(store);
+  if (config.tenants.isNotEmpty) {
+    // Loaded and kept; calls reach them once tenant routing lands
+    // (docs/plans/MULTITENANCY.md, T1 and T2).
+    _log(
+      'warn',
+      'tenants ${config.tenants.map((t) => t.tenant.id).join(', ')} '
+          'loaded but not served yet: only the default tenant takes calls',
+    );
+  }
   final state =
       config.statePath == null ? null : PabxStateFile(File(config.statePath!));
   if (state != null) {

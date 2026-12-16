@@ -52,10 +52,19 @@ import 'package:yaml/yaml.dart';
 ///   - {id: carrier, host: 203.0.113.5, callerId: '+260211000000'}
 /// inboundRoutes:
 ///   - {number: '+260211000100', target: '100'}
+/// tenants:                         # optional; the above is the default
+///   - id: zesco                    # tenant (docs/plans/MULTITENANCY.md)
+///     name: ZESCO
+///     domains: [pbx.zesco.co.zm]   # its phones' SIP domain and realm
+///     dialplan: {...}              # its own; defaults as above
+///     extensions: [...]            # numbers may repeat across tenants
+///     trunks: [...]
+///     inboundRoutes: [...]         # a DID belongs to one tenant
 /// ```
 ///
 /// An extension may give `password` instead of `ha1`. The HA1 is then
-/// computed for the PBX domain and a warning suggests replacing it.
+/// computed for its tenant's realm (the PBX domain for the default
+/// tenant) and a warning suggests replacing it.
 final class PabxServerConfig {
   PabxServerConfig({
     required this.pbx,
@@ -70,6 +79,7 @@ final class PabxServerConfig {
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
+    this.tenants = const [],
     this.warnings = const [],
   });
 
@@ -114,6 +124,34 @@ final class PabxServerConfig {
       for (final (i, json) in _list(doc, 'extensions').indexed)
         _extension(json, pbx.domain, 'extensions[$i]', warnings),
     ];
+    final tenants = [
+      for (final (i, json) in _list(doc, 'tenants').indexed)
+        TenantConfig._fromJson(json, 'tenants[$i]', warnings),
+    ];
+    final domains = <String>{pbx.domain.toLowerCase()};
+    final ids = <TenantId>{};
+    for (final t in tenants) {
+      if (!ids.add(t.tenant.id)) {
+        throw FormatException('tenants: ${t.tenant.id} listed twice');
+      }
+      for (final d in t.tenant.domains) {
+        if (!domains.add(d)) {
+          throw FormatException(
+              'tenants: ${t.tenant.id}: domain $d is already used');
+        }
+      }
+    }
+    final dids = <E164Number>{
+      for (final r in _list(doc, 'inboundRoutes')) E164Number('${r['number']}'),
+    };
+    for (final t in tenants) {
+      for (final r in t.inboundRoutes) {
+        if (!dids.add(r.number)) {
+          throw FormatException(
+              'tenants: ${t.tenant.id}: ${r.number} belongs to another tenant');
+        }
+      }
+    }
     return PabxServerConfig(
       pbx: pbx,
       dialplan: DialplanConfig.fromJson(_section(doc, 'dialplan') ?? const {}),
@@ -129,6 +167,7 @@ final class PabxServerConfig {
       inboundRoutes: [
         for (final r in _list(doc, 'inboundRoutes')) InboundRoute.fromJson(r),
       ],
+      tenants: tenants,
       warnings: warnings,
     );
   }
@@ -158,6 +197,9 @@ final class PabxServerConfig {
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
 
+  /// Tenants besides the default one (the top-level sections).
+  final List<TenantConfig> tenants;
+
   /// Problems that don't stop the server, e.g. plaintext passwords.
   final List<String> warnings;
 
@@ -172,6 +214,19 @@ final class PabxServerConfig {
     }
     for (final r in inboundRoutes) {
       await store.inboundRoutes.put(r);
+    }
+    for (final t in tenants) {
+      await store.tenants.put(t.tenant);
+      final scope = store.tenant(t.tenant.id);
+      for (final e in t.extensions) {
+        await scope.extensions.put(e);
+      }
+      for (final tr in t.trunks) {
+        await scope.trunks.put(tr);
+      }
+      for (final r in t.inboundRoutes) {
+        await scope.inboundRoutes.put(r);
+      }
     }
   }
 
@@ -240,6 +295,66 @@ final class PabxServerConfig {
         YamlList() => [for (final v in node) _plain(v)],
         _ => node,
       };
+}
+
+/// One entry of `tenants:`: a tenant and what it owns.
+final class TenantConfig {
+  TenantConfig({
+    required this.tenant,
+    DialplanConfig? dialplan,
+    this.extensions = const [],
+    this.trunks = const [],
+    this.inboundRoutes = const [],
+  }) : dialplan = dialplan ?? DialplanConfig();
+
+  factory TenantConfig._fromJson(
+    Map<String, Object?> json,
+    String where,
+    List<String> warnings,
+  ) {
+    final Tenant tenant;
+    try {
+      tenant = Tenant.fromJson(json);
+    } on FormatException catch (e) {
+      throw FormatException('$where: ${e.message}', e.source);
+    }
+    if (tenant.id.isDefault) {
+      throw FormatException(
+          '$where: "default" is the top-level configuration, not a tenant');
+    }
+    final at = '$where (${tenant.id})';
+    final dialplan = PabxServerConfig._section(json, 'dialplan');
+    final extensions = PabxServerConfig._list(json, 'extensions');
+    final realm = tenant.realm;
+    if (extensions.isNotEmpty && realm == null) {
+      throw FormatException('$at: extensions need a domain (their realm)');
+    }
+    return TenantConfig(
+      tenant: tenant,
+      dialplan: dialplan == null ? null : DialplanConfig.fromJson(dialplan),
+      extensions: [
+        for (final (i, e) in extensions.indexed)
+          PabxServerConfig._extension(
+              e, realm!, '$at.extensions[$i]', warnings),
+      ],
+      trunks: [
+        for (final t in PabxServerConfig._list(json, 'trunks'))
+          Trunk.fromJson(t),
+      ],
+      inboundRoutes: [
+        for (final r in PabxServerConfig._list(json, 'inboundRoutes'))
+          InboundRoute.fromJson(r),
+      ],
+    );
+  }
+
+  final Tenant tenant;
+
+  /// Its own dial plan: defaults, not the default tenant's.
+  final DialplanConfig dialplan;
+  final List<Extension> extensions;
+  final List<Trunk> trunks;
+  final List<InboundRoute> inboundRoutes;
 }
 
 /// The `cdr:` section: where call detail records go.
