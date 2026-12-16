@@ -60,10 +60,12 @@ final class _FakeTransport implements SipTransport {
       sent.whereType<SipRequest>().where((r) => r.method == 'NOTIFY').toList();
 }
 
-String _ha1(String user) => computeHa1(
+const _zesco = 'pbx.zesco.test';
+
+String _ha1(String user, [String realm = _domain]) => computeHa1(
       algorithm: DigestAlgorithm.md5,
       username: user,
-      realm: _domain,
+      realm: realm,
       password: 'pw-$user',
     );
 
@@ -77,6 +79,7 @@ void main() {
   late _FakeTransport transport;
   late InMemoryPabxStore store;
   late ExtensionActivity activity;
+  late ExtensionActivity zescoActivity;
   late BlfServer blf;
   late FakeScheduler scheduler;
   final responder = DigestResponder();
@@ -93,6 +96,24 @@ void main() {
       );
     }
     activity = ExtensionActivity();
+    zescoActivity = ExtensionActivity();
+    final zesco = store.tenant(TenantId('zesco'));
+    for (final (n, u) in [('100', 'alice'), ('101', 'bob')]) {
+      await zesco.extensions.put(Extension(
+          number: ExtensionNumber(n),
+          sipUser: SipUser(u),
+          ha1: _ha1(u, _zesco)));
+    }
+    final zescoTenant = BlfTenant(
+      domain: _zesco,
+      extensions: zesco.extensions,
+      activity: zescoActivity,
+      authenticator: DigestChallenger(
+        realm: _zesco,
+        passwordLookup:
+            extensionPasswordLookup(zesco.extensions, realm: _zesco),
+      ),
+    );
     scheduler = FakeScheduler();
     final digest = DigestChallenger(
       realm: _domain,
@@ -107,6 +128,7 @@ void main() {
       contact: NameAddr.parse('<sip:pbx@127.0.0.1:5060>'),
       parkSlots: const ['701'],
       scheduler: scheduler,
+      tenantFor: (d) => d == _zesco ? zescoTenant : null,
     );
     await blf.start();
     cseq = 0;
@@ -115,6 +137,7 @@ void main() {
   tearDown(() async {
     await blf.stop();
     await activity.close();
+    await zescoActivity.close();
     await transport.close();
   });
 
@@ -124,14 +147,15 @@ void main() {
     String? toTag,
     int expires = 600,
     String branch = 'z9hG4bK-s',
+    String domain = _domain,
   }) {
     cseq++;
-    return 'SUBSCRIBE sip:$target@$_domain SIP/2.0\r\n'
+    return 'SUBSCRIBE sip:$target@$domain SIP/2.0\r\n'
         'Via: SIP/2.0/UDP 192.0.2.50:5062;branch=$branch$cseq\r\n'
         'Max-Forwards: 70\r\n'
-        'From: <sip:alice@$_domain>;tag=al\r\n'
-        'To: <sip:$target@$_domain>${toTag == null ? '' : ';tag=$toTag'}\r\n'
-        'Call-ID: blf-1\r\n'
+        'From: <sip:alice@$domain>;tag=al\r\n'
+        'To: <sip:$target@$domain>${toTag == null ? '' : ';tag=$toTag'}\r\n'
+        'Call-ID: blf-${domain == _domain ? 1 : 2}\r\n'
         'CSeq: $cseq SUBSCRIBE\r\n'
         'Contact: <sip:alice@192.0.2.50:5062>\r\n'
         'Event: dialog\r\n'
@@ -142,20 +166,21 @@ void main() {
   }
 
   /// SUBSCRIBEs as alice to [target]; returns the 200's To-tag.
-  Future<String> subscribed(String target) async {
-    transport.receive(subscribe(target));
+  Future<String> subscribed(String target, {String domain = _domain}) async {
+    transport.receive(subscribe(target, domain: domain));
     await _pump();
     final challenge = AuthHeader.parse(
       transport.responses.last.firstHeader('www-authenticate')!.value(),
     );
+    expect(challenge.params['realm'], domain);
     final creds = responder.answer(
       challenge: challenge,
       method: 'SUBSCRIBE',
-      digestUri: 'sip:$target@$_domain',
+      digestUri: 'sip:$target@$domain',
       username: 'alice',
       password: 'pw-alice',
     );
-    lastSubscribe = subscribe(target, auth: '$creds');
+    lastSubscribe = subscribe(target, auth: '$creds', domain: domain);
     transport.receive(lastSubscribe);
     await _pump();
     final ok = transport.responses.last;
@@ -226,6 +251,32 @@ void main() {
     info = lastInfo();
     expect(info.summary, isNull);
     expect(info.version, 3);
+  });
+
+  test("a tenant's lamp follows only its own calls, in its domain", () async {
+    await subscribed('101', domain: _zesco);
+    expect(lastInfo().entity, 'sip:101@$_zesco');
+    final before = transport.notifies.length;
+
+    // The default tenant's 101 rings: not zesco's.
+    final route = B2buaRoute(
+      destination: _phone,
+      requestUri: SipUri.parse('sip:bob@192.0.2.51'),
+      to: NameAddr.parse('<sip:101@$_domain>'),
+    );
+    activity.routed('d-1', targets: {route: ExtensionNumber('101')});
+    await _pump();
+    expect(transport.notifies, hasLength(before));
+
+    zescoActivity.routed('z-1', targets: {route: ExtensionNumber('101')});
+    await _pump();
+    expect(lastInfo().summary, DialogInfoState.early);
+    expect(lastInfo().entity, 'sip:101@$_zesco');
+
+    // Custom lamps are not a tenant's.
+    transport.receive(subscribe('reception', domain: _zesco));
+    await _pump();
+    expect(transport.responses.last.statusCode, 404);
   });
 
   test('a park slot lights while a call waits there', () async {

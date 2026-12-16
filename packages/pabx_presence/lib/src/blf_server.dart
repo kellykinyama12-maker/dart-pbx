@@ -29,6 +29,25 @@ import 'package:sip_transport/sip_transport.dart';
 /// Runs on its own lane of the PBX socket ([PabxLane.presence]) with its
 /// own transactions; NOTIFYs go back over the flow the SUBSCRIBE came in
 /// on.
+/// A tenant's side of the [BlfServer] (docs/plans/MULTITENANCY.md): its
+/// domain and realm, extensions, call state and park slots. Custom lamps
+/// stay the default tenant's.
+final class BlfTenant {
+  BlfTenant({
+    required this.domain,
+    required this.extensions,
+    required this.activity,
+    required this.authenticator,
+    this.parkSlots = const [],
+  });
+
+  final String domain;
+  final ExtensionRepository extensions;
+  final ActivityView activity;
+  final DigestChallenger authenticator;
+  final List<String> parkSlots;
+}
+
 final class BlfServer {
   BlfServer({
     required this.transport,
@@ -41,6 +60,7 @@ final class BlfServer {
     CustomLamps? lamps,
     Scheduler scheduler = const SystemScheduler(),
     DateTime Function()? clock,
+    this.tenantFor,
     this.onError,
   })  : lamps = lamps ?? CustomLamps(),
         _scheduler = scheduler,
@@ -73,6 +93,13 @@ final class BlfServer {
   }
 
   final SipTransport transport;
+
+  /// The tenant whose domain a SUBSCRIBE names (its Request-URI host);
+  /// `null` for the default tenant (this server's own [domain]).
+  final BlfTenant? Function(String domain)? tenantFor;
+  final Map<BlfTenant, SubscribeHandler> _tenantHandlers = {};
+  final Set<ActivityView> _watchedActivity = {};
+  final List<StreamSubscription<void>> _tenantChanges = [];
   final String domain;
   final PabxStore store;
   final ActivityView activity;
@@ -136,6 +163,9 @@ final class BlfServer {
     _sweep?.cancel();
     await _changes?.cancel();
     await _lampChanges?.cancel();
+    for (final s in _tenantChanges) {
+      await s.cancel();
+    }
     await _incoming?.cancel();
     _watches.clear();
   }
@@ -178,9 +208,28 @@ final class BlfServer {
       return _status(req, 405, 'Method Not Allowed');
     }
     final user = _userOf(req.requestUri);
-    final resource = user == null ? null : await _resource(user);
+    final tenant = _tenantOf(req.requestUri);
+    final resource = user == null
+        ? null
+        : tenant == null
+            ? await _resource(user)
+            : await _tenantResource(user, tenant);
     if (resource == null) return _status(req, 404, 'Not Found');
-    final outcome = await _handler.handle(req);
+    final handler = tenant == null
+        ? _handler
+        : _tenantHandlers[tenant] ??= SubscribeHandler(
+            registry: _registry,
+            store: _subscriptions,
+            contact: contact.toString(),
+            authenticator: tenant.authenticator,
+            clock: _clock,
+          );
+    if (tenant != null && _watchedActivity.add(tenant.activity)) {
+      _tenantChanges.add(
+        tenant.activity.changes.listen((_) => unawaited(_refresh())),
+      );
+    }
+    final outcome = await handler.handle(req);
     final sub = outcome.subscription;
     if (outcome.statusCode != 200 || sub == null) return outcome.wire;
 
@@ -207,6 +256,32 @@ final class BlfServer {
       ),
     );
     return outcome.wire;
+  }
+
+  BlfTenant? _tenantOf(String requestUri) {
+    final String host;
+    try {
+      host = SipUri.parse(requestUri).host.toLowerCase();
+    } on SipParseError {
+      return null;
+    }
+    if (host == domain.toLowerCase()) return null;
+    return tenantFor?.call(host);
+  }
+
+  /// [tenant]'s extension or park slot `user` (no custom lamps).
+  Future<_Resource?> _tenantResource(String user, BlfTenant tenant) async {
+    final d = tenant.domain;
+    final a = tenant.activity;
+    if (tenant.parkSlots.contains(user)) return _Resource.slot(user, d, a);
+    final byNumber = ExtensionNumber.tryParse(user);
+    var ext =
+        byNumber == null ? null : await tenant.extensions.byNumber(byNumber);
+    if (ext == null) {
+      final sipUser = SipUser.tryParse(user);
+      if (sipUser != null) ext = await tenant.extensions.bySipUser(sipUser);
+    }
+    return ext == null ? null : _Resource.extension(ext.number, d, a);
   }
 
   /// `sip:<number>@domain`: an extension (by number or SIP user) or a
@@ -249,6 +324,7 @@ final class BlfServer {
         ],
       );
     }
+    final activity = r.activity ?? this.activity;
     if (r.slot case final slot?) {
       final callId = activity.parkedAt(slot);
       return DialogInfo(
@@ -455,23 +531,30 @@ final class BlfServer {
 }
 
 final class _Resource {
-  _Resource.extension(ExtensionNumber this.extension, String domain)
-      : slot = null,
+  _Resource.extension(
+    ExtensionNumber this.extension,
+    String domain, [
+    this.activity,
+  ])  : slot = null,
         lamp = null,
         entity = 'sip:${extension.value}@$domain';
-  _Resource.slot(String this.slot, String domain)
+  _Resource.slot(String this.slot, String domain, [this.activity])
       : extension = null,
         lamp = null,
         entity = 'sip:$slot@$domain';
   _Resource.lamp(String this.lamp, String domain)
       : extension = null,
         slot = null,
+        activity = null,
         entity = 'sip:$lamp@$domain';
 
   final ExtensionNumber? extension;
   final String? slot;
   final String? lamp;
   final String entity;
+
+  /// A tenant's call state; `null`: the server's own (default tenant).
+  final ActivityView? activity;
 }
 
 final class _Watch {

@@ -223,10 +223,14 @@ CDRs, tenant-scoped store (DIDs and domains owned once) with snapshots,
   numbers register with their own passwords, call only their own
   extensions, and one tenant's busy bob doesn't make the other's busy.
 
-Left for T2: busy lamps (BLF) per domain; call workers' shared state
-(busy on another worker, pickup across workers) for tenants; until then
-tenant calls work on call workers but those two features see only the
-default tenant.
+- Busy lamps per tenant: a SUBSCRIBE to a tenant's domain is
+  challenged in its realm and watches its extensions and park slots in
+  its call state (`BlfTenant`); custom lamps stay the default tenant's.
+
+Left for T2: call workers' shared state for tenants (busy on another
+worker, pickup across workers, tenant lamps). Tenant calls work on call
+workers, but those see only the worker's own tenant calls. Not needed
+where `sipWorkers` is 0 (the default, and the SBC).
 
 Left for T1: one live customer Microsoft tenant (it confirms the
 Request-URI host Teams uses toward a derived trunk). A tenant's calls

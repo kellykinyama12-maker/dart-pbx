@@ -153,7 +153,28 @@ final class PabxSipStack {
       parkSlots: dialplanConfig.features.parkSlots,
       lamps: lamps,
       scheduler: scheduler,
+      tenantFor: _blfTenant,
       onError: onError,
+    );
+  }
+
+  final Map<TenantId, BlfTenant> _blfTenants = {};
+
+  /// Tenant busy lamps: the domain's tenant, its extensions, call state
+  /// and park slots. On the main isolate's calls only: with call workers
+  /// a tenant's lamps don't see its calls yet.
+  BlfTenant? _blfTenant(String domain) {
+    final tenant = tenantDomains.tenantOf(domain);
+    if (tenant == null || tenant.isDefault) return null;
+    final realm = tenantDomains.realmOf(tenant);
+    final challenger = realm == null ? null : challengerFor(realm);
+    if (realm == null || challenger == null) return null;
+    return _blfTenants[tenant] ??= BlfTenant(
+      domain: realm,
+      extensions: store.tenant(tenant).extensions,
+      activity: router.tenantRouter(tenant).activity,
+      authenticator: challenger,
+      parkSlots: tenantDialplans[tenant]?.features.parkSlots ?? const [],
     );
   }
 
