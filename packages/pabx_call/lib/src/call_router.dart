@@ -43,6 +43,29 @@ final class StoreDialplanDirectory implements DialplanDirectory {
       store.inboundRoutes.byNumber(number);
 }
 
+/// [DialplanDirectory] of tenant [tenant] in [store]: its own
+/// extensions and DIDs; its own trunks, then the platform's (the default
+/// tenant's trunks, shared by every tenant: docs/plans/MULTITENANCY.md).
+final class TenantDialplanDirectory implements DialplanDirectory {
+  TenantDialplanDirectory(this.store, this.tenant)
+      : _scope = store.tenant(tenant);
+  final PabxStore store;
+  final TenantId tenant;
+  final TenantStore _scope;
+
+  @override
+  Future<Extension?> extension(ExtensionNumber number) =>
+      _scope.extensions.byNumber(number);
+
+  @override
+  Future<Trunk?> trunk(TrunkId id) async =>
+      await _scope.trunks.byId(id) ?? await store.trunks.byId(id);
+
+  @override
+  Future<InboundRoute?> inboundRoute(E164Number number) =>
+      _scope.inboundRoutes.byNumber(number);
+}
+
 /// The PBX's [B2buaRouteFn] (decision D-007): turns an inbound INVITE into
 /// a B2BUA route, fork or rejection.
 ///
@@ -107,6 +130,8 @@ final class CallRouter {
     ExtensionActivity? activity,
     this.hostUp,
     this.nextRotation,
+    this.tenantDialplans = const {},
+    this.fqdnContact,
   })  : activity = activity ?? ExtensionActivity(),
         _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
@@ -132,6 +157,49 @@ final class CallRouter {
   /// Whether a trunk host answers its OPTIONS pings (`TrunkMonitor`);
   /// hosts that don't are tried last. `null`: all are tried in order.
   final bool Function(Trunk trunk, String host)? hostUp;
+
+  /// Each tenant's dial plan (docs/plans/MULTITENANCY.md); a tenant not
+  /// listed gets the defaults. The default tenant's is [dialplan].
+  final Map<TenantId, DialplanConfig> tenantDialplans;
+
+  /// The PBX's Contact when it names itself by host name [host] toward
+  /// a [Trunk.fqdnContact] trunk: a tenant's derived-trunk FQDN on its
+  /// calls to Teams ([PabxConfig.tenantBaseDomain]).
+  final NameAddr Function(String host)? fqdnContact;
+
+  final Map<TenantId, Dialplan> _plans = {};
+
+  Dialplan _dialplanFor(TenantId tenant) => tenant.isDefault
+      ? dialplan
+      : _plans[tenant] ??= Dialplan(
+          tenantDialplans[tenant] ?? DialplanConfig(),
+          TenantDialplanDirectory(store, tenant),
+        );
+
+  /// The tenant of a call from [origin] to [dialled] (D-017: by name,
+  /// never by number alone): a trunk call addressed to a tenant's
+  /// derived-trunk FQDN or one of its domains is that tenant's (an
+  /// unknown derived FQDN: `null`); else the owner of the dialled DID;
+  /// else the default tenant. Extension callers are the default tenant's
+  /// until phones per tenant land (T2).
+  Future<TenantId?> _tenantOf(
+    CallOrigin origin,
+    SipRequest req,
+    String dialled,
+  ) async {
+    if (origin is! FromTrunk) return TenantId.defaultTenant;
+    final host = SipUri.parse(req.requestUri).host.toLowerCase();
+    if (config.derivedTenant(host) case final id?) {
+      return await store.tenants.byId(id) == null ? null : id;
+    }
+    if (await store.tenants.byDomain(host) case final t?) return t.id;
+    for (final n in {dialled, '+$dialled'}) {
+      if (E164Number.tryParse(n) case final number?) {
+        if (await store.didOwner(number) case final owner?) return owner;
+      }
+    }
+    return TenantId.defaultTenant;
+  }
 
   /// Trunks as last loaded ([refreshTrunks]), for synchronous lookups.
   List<Trunk> _trunks = const [];
@@ -181,15 +249,26 @@ final class CallRouter {
 
     final origin = await _origin(inbound, req, from);
     if (origin case _Rejected(:final reject)) return reject;
-    final callOrigin = (origin as _Identified).origin;
+    final identified = origin as _Identified;
+    final callOrigin = identified.origin;
+    final tenant =
+        identified.tenant ?? await _tenantOf(callOrigin, req, dialled);
+    if (tenant == null) return const B2buaReject(404, 'Not Found');
+    final plan = _dialplanFor(tenant);
 
     final callId = req.callId ?? '';
-    final (dial, withheld) = dialplan.config.features.stripWithhold(dialled);
+    final (dial, withheld) = plan.config.features.stripWithhold(dialled);
     final privacy = switch (callOrigin) {
       FromExtension(:final extension) => withheld || extension.privacy,
       FromTrunk() => _privacyRequested(req),
     };
-    final decision = await dialplan.route(callOrigin, dial);
+    final decision = await plan.route(callOrigin, dial);
+    // Phones per tenant come with T2: until then a tenant's calls only
+    // go trunk to trunk, never to a phone (which would be looked up in
+    // the default tenant's registrations).
+    if (!tenant.isDefault && decision is! ToTrunk && decision is! Reject) {
+      return const B2buaReject(404, 'Not Found');
+    }
     // Pickup and retrieve take another call over; they are not calls.
     switch (decision) {
       case ToPickup(:final target):
@@ -203,6 +282,7 @@ final class CallRouter {
     events.emit(
       CallStarted(
         _clock(),
+        tenant: tenant,
         callId: callId,
         from: from.uri.toString(),
         to: dial,
@@ -248,6 +328,7 @@ final class CallRouter {
               decision,
               callOrigin,
               privacy: privacy,
+              tenant: tenant,
               callerNumber: switch (callOrigin) {
                 FromExtension(:final extension) when extension.trunk =>
                   identity.uri.user,
@@ -679,6 +760,16 @@ final class CallRouter {
         return _Identified(FromTrunk(trunk));
       }
     }
+    // A tenant's own trunk (by its host's address): that tenant's call.
+    for (final t in await store.tenants.all()) {
+      if (t.id.isDefault) continue;
+      final scope = store.tenant(t.id);
+      for (final trunk in await scope.trunks.byHost(source.address)) {
+        if (trunk.enabled && viaOwnTransport(trunk)) {
+          return _Identified(FromTrunk(trunk), tenant: t.id);
+        }
+      }
+    }
     await refreshTrunks();
     if (trunkAt(source) case final trunk? when viaOwnTransport(trunk)) {
       return _Identified(FromTrunk(trunk));
@@ -1045,8 +1136,15 @@ final class CallRouter {
     CallOrigin origin, {
     bool privacy = false,
     String? callerNumber,
+    TenantId tenant = TenantId.defaultTenant,
   }) async {
     final trunk = decision.trunk;
+    // Toward Teams for a tenant: its derived-trunk FQDN in Contact (how
+    // Microsoft finds the customer) and in From.
+    final base = config.tenantBaseDomain;
+    final derived = !tenant.isDefault && trunk.fqdnContact && base != null
+        ? '${tenant.value}.$base'
+        : null;
     final protocol = switch (trunk.transport) {
       TrunkTransport.udp => TransportProtocol.udp,
       TrunkTransport.tcp => TransportProtocol.tcp,
@@ -1067,7 +1165,9 @@ final class CallRouter {
       FromTrunk() => callerNumber ?? decision.callerId?.value ?? 'anonymous',
     };
     final fromDomain = trunk.fromDomain ??
+        derived ??
         (trunk.fqdnContact ? trunk.contactHost ?? config.domain : trunk.host);
+    final contact = derived == null ? null : fqdnContact?.call(derived);
     String phone(String user) =>
         trunk.userPhone && user.startsWith('+') ? ';user=phone' : '';
     final withhold = privacy && !decision.emergency;
@@ -1108,6 +1208,7 @@ final class CallRouter {
             MapEntry('P-Asserted-Identity', asserted),
             if (withhold) const MapEntry('Privacy', 'id'),
           ],
+          contact: contact,
         ),
       );
     }
@@ -1168,8 +1269,12 @@ sealed class _Origin {
 }
 
 final class _Identified extends _Origin {
-  const _Identified(this.origin);
+  const _Identified(this.origin, {this.tenant});
   final CallOrigin origin;
+
+  /// Known from the origin itself (a tenant's own trunk); else found
+  /// from the request ([CallRouter._tenantOf]).
+  final TenantId? tenant;
 }
 
 final class _Rejected extends _Origin {

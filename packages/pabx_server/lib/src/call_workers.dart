@@ -159,6 +159,7 @@ final class CallWorkerPool {
     required int workers,
     required PabxConfig config,
     required DialplanConfig dialplanConfig,
+    Map<TenantId, DialplanConfig> tenantDialplans = const {},
     required PabxStore store,
     required SipTransport transport,
     required LocationService locations,
@@ -194,6 +195,15 @@ final class CallWorkerPool {
     });
     final trunks = await store.trunks.all();
     final routes = await store.inboundRoutes.all();
+    final tenants = [
+      for (final t in await store.tenants.all())
+        (
+          tenant: t,
+          extensions: await store.tenant(t.id).extensions.all(),
+          trunks: await store.tenant(t.id).trunks.all(),
+          inboundRoutes: await store.tenant(t.id).inboundRoutes.all(),
+        ),
+    ];
     try {
       for (var i = 0; i < workers; i++) {
         final isolate = await Isolate.spawn(
@@ -203,9 +213,11 @@ final class CallWorkerPool {
             toFront: pool._inbox.sendPort,
             config: config,
             dialplanConfig: dialplanConfig,
+            tenantDialplans: tenantDialplans,
             extensions: extensions,
             trunks: trunks,
             inboundRoutes: routes,
+            tenants: tenants,
             localEndpoint: transport.localEndpoint,
             contact: '$contact',
             media: media != null,
@@ -555,9 +567,11 @@ final class _WorkerSetup {
     required this.toFront,
     required this.config,
     required this.dialplanConfig,
+    required this.tenantDialplans,
     required this.extensions,
     required this.trunks,
     required this.inboundRoutes,
+    required this.tenants,
     required this.localEndpoint,
     required this.contact,
     required this.media,
@@ -567,9 +581,19 @@ final class _WorkerSetup {
   final SendPort toFront;
   final PabxConfig config;
   final DialplanConfig dialplanConfig;
+  final Map<TenantId, DialplanConfig> tenantDialplans;
   final List<Extension> extensions;
   final List<Trunk> trunks;
   final List<InboundRoute> inboundRoutes;
+
+  /// The other tenants and what they own (the above is the default's).
+  final List<
+      ({
+        Tenant tenant,
+        List<Extension> extensions,
+        List<Trunk> trunks,
+        List<InboundRoute> inboundRoutes,
+      })> tenants;
   final Endpoint localEndpoint;
   final String contact;
   final bool media;
@@ -600,6 +624,19 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
   }
   for (final r in s.inboundRoutes) {
     await store.inboundRoutes.put(r);
+  }
+  for (final t in s.tenants) {
+    await store.tenants.put(t.tenant);
+    final scope = store.tenant(t.tenant.id);
+    for (final e in t.extensions) {
+      await scope.extensions.put(e);
+    }
+    for (final tr in t.trunks) {
+      await scope.trunks.put(tr);
+    }
+    for (final r in t.inboundRoutes) {
+      await scope.inboundRoutes.put(r);
+    }
   }
 
   final transport = _FrontTransport(s.localEndpoint, (bytes, to) async {
@@ -643,6 +680,7 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
   engine = PabxCallEngine(
     config: s.config,
     dialplanConfig: s.dialplanConfig,
+    tenantDialplans: s.tenantDialplans,
     store: store,
     locations: _RemoteLocations(k, ask),
     events: events,

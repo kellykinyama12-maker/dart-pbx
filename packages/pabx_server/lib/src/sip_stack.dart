@@ -49,6 +49,7 @@ final class PabxSipStack {
   PabxSipStack({
     required this.config,
     required this.dialplanConfig,
+    this.tenantDialplans = const {},
     required this.store,
     required this.transport,
     EventBus? events,
@@ -108,6 +109,7 @@ final class PabxSipStack {
     calls = PabxCallEngine(
       config: config,
       dialplanConfig: dialplanConfig,
+      tenantDialplans: tenantDialplans,
       store: store,
       locations: this.locations,
       events: this.events,
@@ -153,6 +155,9 @@ final class PabxSipStack {
 
   final PabxConfig config;
   final DialplanConfig dialplanConfig;
+
+  /// Each tenant's dial plan (`tenants:` in the config).
+  final Map<TenantId, DialplanConfig> tenantDialplans;
   final PabxStore store;
   final SipTransport transport;
   final EventBus events;
@@ -306,6 +311,7 @@ final class PabxSipStack {
         workers: n,
         config: config,
         dialplanConfig: dialplanConfig,
+        tenantDialplans: tenantDialplans,
         store: store,
         transport: _callsLane,
         locations: locations,

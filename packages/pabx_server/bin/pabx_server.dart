@@ -63,12 +63,14 @@ Future<void> main(List<String> args) async {
   final store = snapshot == null ? InMemoryPabxStore() : await snapshot.load();
   await config.seed(store);
   if (config.tenants.isNotEmpty) {
-    // Loaded and kept; calls reach them once tenant routing lands
-    // (docs/plans/MULTITENANCY.md, T1 and T2).
+    // Trunk calls (Teams hosting, shared carriers) are served; phones
+    // per tenant come with T2 (docs/plans/MULTITENANCY.md).
     _log(
-      'warn',
-      'tenants ${config.tenants.map((t) => t.tenant.id).join(', ')} '
-          'loaded but not served yet: only the default tenant takes calls',
+      'info',
+      'tenants ${config.tenants.map((t) => t.tenant.id).join(', ')}: '
+          'trunk calls only (no phones per tenant yet)'
+          '${config.pbx.tenantBaseDomain == null ? '' : ', Teams derived trunks '
+              '<id>.${config.pbx.tenantBaseDomain}'}',
     );
   }
   final state =
@@ -239,6 +241,7 @@ Future<void> main(List<String> args) async {
   final stack = PabxSipStack(
     config: pbx,
     dialplanConfig: config.dialplan,
+    tenantDialplans: {for (final t in config.tenants) t.tenant.id: t.dialplan},
     store: store,
     transport: transport,
     events: events,

@@ -25,6 +25,9 @@ import 'transports.dart';
 /// Toward trunks with [Trunk.fqdnContact] (Microsoft Teams Direct
 /// Routing) the PBX's Contact is `<sip:pbx@host:tlsPort;transport=tls>`
 /// on calls; trunks without [Trunk.allowRefer] see no REFER in `Allow`.
+/// For a tenant's Teams calls the host is its derived-trunk FQDN
+/// ([PabxConfig.tenantBaseDomain]): on calls the PBX makes (from the
+/// router) and in answers to calls Teams addressed to it.
 /// [branchFactory] and [callIdFactory] make the branches and Call-IDs
 /// the B2BUA creates (call workers tag them with their number).
 final class PabxCallEngine {
@@ -44,6 +47,7 @@ final class PabxCallEngine {
     String Function()? callIdFactory,
     ExtensionActivity? activity,
     Future<int> Function(ExtensionNumber group)? nextRotation,
+    this.tenantDialplans = const {},
     void Function(Object error, StackTrace stack)? onError,
   }) : _scheduler = scheduler {
     final digest = DigestChallenger(
@@ -65,6 +69,8 @@ final class PabxCallEngine {
       hostUp: hostUp,
       activity: activity,
       nextRotation: nextRotation,
+      tenantDialplans: tenantDialplans,
+      fqdnContact: _fqdnContact,
     );
     tlsPort = config.listeners
             .where((l) => l.transport == SipTransportKind.tls)
@@ -80,6 +86,7 @@ final class PabxCallEngine {
       onRefer: router.onRefer,
       onJoin: router.onJoin,
       contactFor: contactFor,
+      contactForRequest: derivedContact,
       allowFor: (peer) => router.trunkAt(peer.address)?.allowRefer == false
           ? _allowWithoutRefer
           : B2bua.defaultAllow,
@@ -100,6 +107,9 @@ final class PabxCallEngine {
 
   final PabxConfig config;
   final DialplanConfig dialplanConfig;
+
+  /// Each tenant's dial plan ([CallRouter.tenantDialplans]).
+  final Map<TenantId, DialplanConfig> tenantDialplans;
   final PabxStore store;
   final EventBus events;
 
@@ -120,6 +130,25 @@ final class PabxCallEngine {
     if (peer.protocol != TransportProtocol.tls) return contact;
     return trunkContact(peer) ??
         NameAddr.parse('<sip:pbx@${config.domain}:$tlsPort;transport=tls>');
+  }
+
+  NameAddr _fqdnContact(String host) =>
+      NameAddr.parse('<sip:pbx@$host:$tlsPort;transport=tls>');
+
+  /// The Contact answering [request] from [peer]: a [Trunk.fqdnContact]
+  /// trunk (Teams) that addressed a tenant's derived-trunk FQDN gets that
+  /// FQDN back, so its dialog stays with the tenant; `null` otherwise.
+  NameAddr? derivedContact(SipRequest request, Endpoint peer) {
+    if (peer.protocol != TransportProtocol.tls) return null;
+    final trunk = router.trunkAt(peer.address);
+    if (trunk == null || !trunk.fqdnContact) return null;
+    final String host;
+    try {
+      host = SipUri.parse(request.requestUri).host.toLowerCase();
+    } on Object {
+      return null;
+    }
+    return config.derivedTenant(host) == null ? null : _fqdnContact(host);
   }
 
   /// The Contact for [peer] when it is a trunk host that wants the PBX's

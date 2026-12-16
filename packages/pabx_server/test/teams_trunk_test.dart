@@ -103,12 +103,22 @@ void main() {
   late MultiSipTransport transport;
   late PabxSipStack pbx;
   late RawDatagramSocket phone;
+  late RawDatagramSocket carrier;
   late int tlsPort;
+  final zesco = TenantId('zesco');
 
   setUp(() async {
     teams = await _FakeTeams.bind();
     phone = await RawDatagramSocket.bind(InternetAddress('127.0.0.2'), 0);
+    carrier = await RawDatagramSocket.bind(InternetAddress('127.0.0.3'), 0);
     final store = InMemoryPabxStore();
+    // A hosted customer: its DID comes from the shared carrier and goes
+    // to its Teams; its Teams users call out through the carrier.
+    await store.trunks.put(
+        Trunk(id: TrunkId('carrier'), host: '127.0.0.3', port: carrier.port));
+    await store.tenants.put(Tenant(id: zesco, name: 'ZESCO'));
+    await store.tenant(zesco).inboundRoutes.put(InboundRoute(
+        number: E164Number('+260211000500'), trunk: TrunkId('teams')));
     await store.extensions.put(
       Extension(
         number: ExtensionNumber('100'),
@@ -148,6 +158,7 @@ void main() {
     final config = PabxConfig(
       domain: _domain,
       bindAddress: '127.0.0.1',
+      tenantBaseDomain: _fqdn,
       listeners: [
         SipListener(transport: SipTransportKind.udp, port: udpPort),
         SipListener(
@@ -170,6 +181,11 @@ void main() {
           OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('teams')),
         ],
       ),
+      tenantDialplans: {
+        zesco: DialplanConfig(outboundRules: [
+          OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('carrier')),
+        ]),
+      },
       store: store,
       transport: transport,
       // Keeps the name, so TLS checks the certificate against it.
@@ -188,6 +204,7 @@ void main() {
     await transport.close();
     await teams.close();
     phone.close();
+    carrier.close();
   });
 
   test('pings Teams over TLS with its certificate and FQDN Contact', () async {
@@ -413,5 +430,122 @@ void main() {
         '<sip:pbx@$_fqdn:$tlsPort;transport=tls>');
     expect(req.parseFrom().uri.host, _fqdn);
     expect(req.firstHeader('allow')!.value(), isNot(contains('REFER')));
+  });
+
+  group('a hosted tenant (derived trunk ${'zesco.$_fqdn'})', () {
+    /// What the carrier receives, decoded; it answers INVITEs with 200.
+    StreamController<SipMessage> carrierAnswers() {
+      final rx = StreamController<SipMessage>.broadcast();
+      carrier.listen((e) {
+        final dg = e == RawSocketEvent.read ? carrier.receive() : null;
+        if (dg == null) return;
+        final msg = const SipParser().parse(dg.data);
+        rx.add(msg);
+        if (msg is SipRequest && msg.method == 'INVITE') {
+          final to = msg.firstHeader('to')!.value();
+          carrier.send(
+            utf8.encode(_reply(
+              msg,
+              200,
+              'OK',
+              extra: 'Contact: <sip:c@127.0.0.3:${carrier.port}>\r\n'
+                  'Content-Type: application/sdp\r\n',
+              body: _offer.replaceAll('RTP/SAVP', 'RTP/AVP'),
+            ).replaceFirst('to: $to', 'to: $to;tag=carrier')),
+            dg.address,
+            dg.port,
+          );
+        }
+      });
+      return rx;
+    }
+
+    test("the carrier's DID reaches its Teams, named by its FQDN", () async {
+      final invite = Completer<SipRequest>();
+      teams.messages.listen((m) {
+        final (socket, msg) = m;
+        if (msg is! SipRequest) return;
+        if (msg.method == 'OPTIONS') socket.write(_reply(msg, 200, 'OK'));
+        if (msg.method == 'INVITE' && !invite.isCompleted) {
+          invite.complete(msg);
+        }
+      });
+      await pbx.start();
+      final udp = transport.localEndpoint.port;
+      carrier.send(
+        utf8.encode(
+          'INVITE sip:260211000500@127.0.0.1:$udp SIP/2.0\r\n'
+          'Via: SIP/2.0/UDP 127.0.0.3:${carrier.port};branch=z9hG4bK-c1\r\n'
+          'Max-Forwards: 70\r\n'
+          'From: <sip:+260977000001@127.0.0.3>;tag=c\r\n'
+          'To: <sip:260211000500@127.0.0.1>\r\n'
+          'Call-ID: carrier-1\r\n'
+          'CSeq: 1 INVITE\r\n'
+          'Contact: <sip:c@127.0.0.3:${carrier.port}>\r\n'
+          'Content-Type: application/sdp\r\n'
+          'Content-Length: ${utf8.encode(_offer).length}\r\n\r\n$_offer',
+        ),
+        InternetAddress.loopbackIPv4,
+        udp,
+      );
+
+      final req = await invite.future.timeout(const Duration(seconds: 10));
+      expect(req.requestUri, startsWith('sip:+260211000500@localhost:'));
+      expect(req.parseContacts().single.toString(),
+          '<sip:pbx@zesco.$_fqdn:$tlsPort;transport=tls>',
+          reason: 'how Microsoft finds the customer tenant');
+      expect(req.parseFrom().uri.host, 'zesco.$_fqdn');
+      expect(req.parseFrom().uri.user, '+260977000001');
+    });
+
+    test("its Teams users call out through the carrier; the answer names it",
+        () async {
+      final atCarrier = carrierAnswers();
+      await pbx.start();
+      final socket = await SecureSocket.connect(
+        'localhost',
+        tlsPort,
+        context: SecurityContext()
+          ..setTrustedCertificates('$_fixtures/server_cert.pem'),
+      );
+      addTearDown(socket.close);
+      final rx = StringBuffer();
+      final ok = Completer<String>();
+      socket.listen((data) {
+        rx.write(utf8.decode(data));
+        final text = '$rx';
+        final at = text.indexOf('SIP/2.0 200');
+        if (at >= 0 && text.indexOf('\r\n\r\n', at) > 0 && !ok.isCompleted) {
+          ok.complete(text.substring(at, text.indexOf('\r\n\r\n', at)));
+        }
+      });
+      final carrierInvite = atCarrier.stream
+          .firstWhere((m) => m is SipRequest && m.method == 'INVITE');
+      final local = socket.port;
+      socket.write(
+        'INVITE sip:+260977123456@zesco.$_fqdn:$tlsPort;user=phone;'
+        'transport=tls SIP/2.0\r\n'
+        'Via: SIP/2.0/TLS 127.0.0.1:$local;branch=z9hG4bK-teams-2\r\n'
+        'Max-Forwards: 70\r\n'
+        'From: <sip:+260211000500@sip.pstnhub.microsoft.com;user=phone>'
+        ';tag=ms\r\n'
+        'To: <sip:+260977123456@zesco.$_fqdn;user=phone>\r\n'
+        'Call-ID: teams-out-1\r\n'
+        'CSeq: 1 INVITE\r\n'
+        'Contact: <sip:sip.pstnhub.microsoft.com:$local;transport=tls>\r\n'
+        'Content-Type: application/sdp\r\n'
+        'Content-Length: ${utf8.encode(_offer).length}\r\n\r\n$_offer',
+      );
+
+      final out = (await carrierInvite.timeout(const Duration(seconds: 10)))
+          as SipRequest;
+      expect(out.requestUri, startsWith('sip:+260977123456@127.0.0.3'));
+      expect(out.parseFrom().uri.user, '+260211000500');
+      final head = await ok.future.timeout(const Duration(seconds: 10));
+      expect(
+          RegExp(r'^contact: *(.*)$', multiLine: true, caseSensitive: false)
+              .firstMatch(head.replaceAll('\r', ''))![1],
+          '<sip:pbx@zesco.$_fqdn:$tlsPort;transport=tls>');
+    });
   });
 }

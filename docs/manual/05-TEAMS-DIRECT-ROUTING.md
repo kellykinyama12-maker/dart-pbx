@@ -200,7 +200,9 @@ The Teams voice route must then include those numbers (e.g.
 | Teams → extension gets `404` | No `inboundRoutes` entry for that number |
 | Connected, no audio | RTP ports blocked, or `advertiseAddress` isn't the public IP |
 
-The full table is in [TEAMS-SETUP.md §10](../TEAMS-SETUP.md).
+The full table is in [TEAMS-SETUP.md §11](../TEAMS-SETUP.md#11-troubleshooting).
+To serve several customers' Microsoft tenants from one SBC, see
+[TEAMS-SETUP.md §10](../TEAMS-SETUP.md#10-hosting-several-customers-carrier-and-derived-trunks).
 
 ## ✅ Checkpoint
 

@@ -399,7 +399,88 @@ Check on the SBC: `journalctl -u pabx | grep 'registered 200'`; on
 Asterisk: `pjsip show registrations` (Registered) and
 `pjsip show contacts` (Avail).
 
-## 10. Troubleshooting
+## 10. Hosting several customers (carrier and derived trunks)
+
+One SBC can serve many customers, each with its own Microsoft tenant,
+the way Microsoft documents for carriers
+([Configure an SBC for multiple tenants](https://learn.microsoft.com/en-us/microsoftteams/direct-routing-sbc-multiple-tenants);
+design: [plans/MULTITENANCY.md](plans/MULTITENANCY.md), D-017). Each
+customer is a **tenant** of the PBX. Today tenants get trunk calls
+(their DIDs from your carrier to their Teams users, their Teams users
+out through your carrier); phones per tenant are not there yet.
+
+**DNS and certificate.** A base domain for the SBC, say
+`sbc1.example.com` (your carrier trunk), and one name per customer under
+it, `<tenant id>.sbc1.example.com`, all resolving to the SBC. One
+certificate covering both `sbc1.example.com` and `*.sbc1.example.com`
+(Let's Encrypt can issue it with a DNS-01 challenge).
+
+**PBX configuration:**
+
+```yaml
+pbx:
+  domain: sbc1.example.com
+  tenantBaseDomain: sbc1.example.com   # derived trunks: <id>.sbc1.example.com
+  # listeners, media: inprocess, ... as in section 5
+
+trunks:                                # the platform's, shared by every tenant
+  - {id: teams, type: teams}           # one keepalive per SBC, as Microsoft wants
+  - {id: carrier, host: 203.0.113.5, countryCode: '260'}
+
+tenants:
+  - id: zesco                          # its derived trunk: zesco.sbc1.example.com
+    name: ZESCO
+    dialplan:
+      outboundRules:                   # its Teams users' calls out
+        - {pattern: '_+.', trunk: carrier}
+    inboundRoutes:                     # its numbers: carrier -> its Teams
+      - {number: '+260211000500', trunk: teams}
+```
+
+What the PBX does for a tenant:
+
+- **Calls to Teams** carry the tenant's FQDN in Contact (and From):
+  `<sip:pbx@zesco.sbc1.example.com:5061;transport=tls>`. Microsoft finds
+  the customer by that name, not by the number.
+- **Calls from Teams** are the tenant's whose FQDN they are addressed to
+  (`sip:+260977…@zesco.sbc1.example.com`); the PBX answers with that
+  FQDN. An FQDN under the base domain with no such tenant gets 404.
+- **Calls from the carrier** belong to the tenant that owns the dialled
+  DID (a DID belongs to one tenant only). An inbound route with `trunk:`
+  sends the DID on to that trunk.
+- Each tenant has its own dial plan; the platform's trunks are available
+  to every tenant's rules. A trunk call only dials out on other numbers
+  when the trunk has `dialOut` (`type: teams` has it; carriers don't, so
+  nobody can relay calls through the SBC).
+- CDRs carry the tenant (`tenant` in the JSON).
+
+**Per customer, in the customer's Microsoft tenant** (a Global
+Administrator does this):
+
+1. Add the domain `zesco.sbc1.example.com` (Microsoft 365 admin center,
+   Setup → Domains) and activate it with one licensed user or resource
+   account whose UPN uses it.
+2. In the carrier tenant (yours), the carrier trunk exists once:
+   `New-CsOnlinePSTNGateway -Fqdn sbc1.example.com ...` (section 6).
+3. In the customer's tenant, add the **derived trunk** to a voice route
+   without creating it:
+
+   ```powershell
+   New-CsOnlineVoiceRoute -Identity "to-sbc" -NumberPattern '.*' `
+     -OnlinePstnGatewayList zesco.sbc1.example.com -Priority 1 `
+     -OnlinePstnUsages "sbc"
+   ```
+
+   and give its users a voice routing policy with that usage and their
+   phone numbers (`Set-CsPhoneNumberAssignment ... -PhoneNumberType
+   DirectRouting`).
+
+Microsoft sends OPTIONS only for the carrier trunk and applies its
+health to every derived trunk. Number translation rules on the carrier
+trunk don't apply to derived trunks: normalise numbers in each tenant's
+dial plan.
+
+## 11. Troubleshooting
 
 To see the SIP exchanged with Teams as it happens, enable the live SIP
 trace ([DEPLOY.md](DEPLOY.md#live-sip-trace)) and watch with

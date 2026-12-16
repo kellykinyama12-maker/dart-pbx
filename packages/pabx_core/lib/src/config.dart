@@ -1,4 +1,5 @@
 import 'json.dart';
+import 'values.dart';
 
 /// Where call media flows.
 enum MediaMode {
@@ -105,7 +106,9 @@ final class PabxConfig {
     this.mediaWorkers,
     this.sipWorkers = 0,
     List<String> tlsTrustedCertificates = const [],
-  })  : tlsTrustedCertificates = List.unmodifiable(tlsTrustedCertificates),
+    String? tenantBaseDomain,
+  })  : tenantBaseDomain = tenantBaseDomain?.toLowerCase(),
+        tlsTrustedCertificates = List.unmodifiable(tlsTrustedCertificates),
         listeners = List.unmodifiable(
           listeners ??
               [SipListener(transport: SipTransportKind.udp, port: sipPort)],
@@ -119,6 +122,10 @@ final class PabxConfig {
     }
     if (!_hostRe.hasMatch(domain)) {
       throw FormatException('invalid SIP domain', domain);
+    }
+    final base = this.tenantBaseDomain;
+    if (base != null && (!_hostRe.hasMatch(base) || !base.contains('.'))) {
+      throw FormatException('invalid tenantBaseDomain', base);
     }
     if (sipPort < 1 || sipPort > 65535) {
       throw ArgumentError.value(sipPort, 'sipPort', 'must be 1..65535');
@@ -186,6 +193,7 @@ final class PabxConfig {
       sipWorkers:
           json.containsKey('sipWorkers') ? _readWorkers(json, 'sipWorkers') : 0,
       tlsTrustedCertificates: readStringList(json, 'tlsTrustedCertificates'),
+      tenantBaseDomain: readOptionalString(json, 'tenantBaseDomain'),
     );
   }
 
@@ -252,6 +260,22 @@ final class PabxConfig {
   /// chains to, which current Linux CA bundles may no longer carry.
   final List<String> tlsTrustedCertificates;
 
+  /// Microsoft Teams Direct Routing hosting (docs/plans/MULTITENANCY.md):
+  /// the carrier trunk's FQDN, e.g. `sbc1.example.com`. Tenant `<id>`'s
+  /// derived trunk is `<id>.<tenantBaseDomain>`: calls Teams addresses
+  /// to it are that tenant's, and the PBX names it in Contact on its
+  /// calls to Teams. `null`: no derived trunks.
+  final String? tenantBaseDomain;
+
+  /// The tenant whose derived-trunk FQDN [host] is ([tenantBaseDomain]),
+  /// by its id label; `null` when [host] isn't one.
+  TenantId? derivedTenant(String host) {
+    final base = tenantBaseDomain;
+    final h = host.toLowerCase();
+    if (base == null || !h.endsWith('.$base')) return null;
+    return TenantId.tryParse(h.substring(0, h.length - base.length - 1));
+  }
+
   static final _hostRe = RegExp(r'^[A-Za-z0-9]([A-Za-z0-9\-.]*[A-Za-z0-9])?$');
 
   Map<String, Object?> toJson() => {
@@ -268,5 +292,6 @@ final class PabxConfig {
         'sipWorkers': sipWorkers ?? 'auto',
         if (tlsTrustedCertificates.isNotEmpty)
           'tlsTrustedCertificates': tlsTrustedCertificates,
+        if (tenantBaseDomain != null) 'tenantBaseDomain': tenantBaseDomain,
       };
 }

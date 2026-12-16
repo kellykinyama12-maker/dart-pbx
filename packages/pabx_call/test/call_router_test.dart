@@ -39,9 +39,10 @@ InboundSipMessage _invite({
   String sdp = '',
   String callId = 'call-1',
   List<String> headers = const [],
+  String toHost = _domain,
 }) {
   final wire = StringBuffer()
-    ..write('INVITE sip:$to@$_domain SIP/2.0\r\n')
+    ..write('INVITE sip:$to@$toHost SIP/2.0\r\n')
     ..write('Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-r\r\n')
     ..write('Max-Forwards: 70\r\n')
     ..write('From: "Caller" <sip:$fromUser@$fromHost>;tag=a\r\n')
@@ -79,13 +80,18 @@ void main() {
 
   void buildRouter([
     Set<TransportProtocol> transports = const {TransportProtocol.udp},
+    Map<TenantId, DialplanConfig> tenantDialplans = const {},
   ]) {
     router = CallRouter(
       config: PabxConfig(
         domain: _domain,
         ringTimeout: const Duration(seconds: 25),
         media: media,
+        tenantBaseDomain: 'sbc1.example.com',
       ),
+      tenantDialplans: tenantDialplans,
+      fqdnContact: (host) =>
+          NameAddr.parse('<sip:pbx@$host:5061;transport=tls>'),
       store: store,
       locations: locations,
       dialplan: Dialplan(
@@ -1361,6 +1367,107 @@ void main() {
             .transferred('call-1', callerReplaced: false, target: back),
         ExtensionNumber('101'),
       );
+    });
+  });
+
+  group('tenants on shared trunks (Teams hosting)', () {
+    const teamsIp = '52.112.0.10';
+    final zesco = TenantId('zesco');
+    final acme = TenantId('acme');
+
+    setUp(() async {
+      await store.trunks.put(Trunk(
+        id: TrunkId('teams'),
+        host: teamsIp,
+        fqdnContact: true,
+        userPhone: true,
+        dialOut: true,
+      ));
+      for (final (t, did) in [
+        (zesco, '+260211000500'),
+        (acme, '+260211000600')
+      ]) {
+        await store.tenants.put(Tenant(id: t));
+        await store.tenant(t).inboundRoutes.put(
+            InboundRoute(number: E164Number(did), trunk: TrunkId('teams')));
+      }
+      await store.tenant(zesco).inboundRoutes.put(InboundRoute(
+          number: E164Number('+260211000501'), target: ExtensionNumber('100')));
+      buildRouter(const {
+        TransportProtocol.udp
+      }, {
+        zesco: DialplanConfig(outboundRules: [
+          OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('carrier')),
+        ]),
+      });
+    });
+
+    test("a carrier DID reaches its tenant's Teams, named by its FQDN",
+        () async {
+      final route = (await router.route(_invite(
+        to: '260211000500',
+        fromUser: '+260977000001',
+        fromHost: _carrierIp,
+        source: _ep(_carrierIp, 5080),
+      )))! as B2buaRoute;
+
+      expect(route.destination.address, InternetAddress(teamsIp));
+      expect(route.requestUri.user, '+260211000500');
+      expect('${route.contact}',
+          '<sip:pbx@zesco.sbc1.example.com:5061;transport=tls>');
+      expect(route.from?.uri.host, 'zesco.sbc1.example.com');
+      expect(route.from?.uri.user, '+260977000001');
+      expect(events.whereType<CallStarted>().single.tenant, zesco);
+    });
+
+    test("Teams calls are the tenant's whose FQDN they address", () async {
+      Future<B2buaRouteResult?> fromTeams(String host, {String id = 't1'}) =>
+          router.route(_invite(
+            to: '+260977123456',
+            fromUser: '+260211000500',
+            fromHost: host,
+            toHost: host,
+            callId: id,
+            source: _ep(teamsIp, 5061),
+          ));
+
+      final out = (await fromTeams('zesco.sbc1.example.com'))! as B2buaRoute;
+      expect(out.destination.address, InternetAddress(_carrierIp));
+      expect(out.contact, isNull, reason: 'the carrier is not Teams');
+      expect(out.from?.uri.user, '+260211000500');
+      expect(events.whereType<CallStarted>().last.tenant, zesco);
+
+      // acme's dial plan has no outbound rules; unknown FQDNs are refused.
+      expect((await fromTeams('ACME.sbc1.example.com', id: 't2'))!,
+          isA<B2buaReject>().having((r) => r.statusCode, 'status', 404));
+      expect((await fromTeams('nobody.sbc1.example.com', id: 't3'))!,
+          isA<B2buaReject>().having((r) => r.statusCode, 'status', 404));
+      // Refused calls are still recorded, in their tenant; an unknown
+      // FQDN is nobody's call.
+      expect(
+          events.whereType<CallStarted>().map((e) => e.tenant), [zesco, acme]);
+    });
+
+    test("a tenant's calls never reach phones before T2", () async {
+      await bind('alice', 'sip:alice@10.0.0.10:5060');
+      final result = await router.route(_invite(
+        to: '+260211000501',
+        fromUser: '+260977000001',
+        fromHost: _carrierIp,
+        source: _ep(_carrierIp, 5080),
+      ));
+      expect(result,
+          isA<B2buaReject>().having((r) => r.statusCode, 'status', 404));
+      // The default tenant's own DID still rings alice.
+      expect(
+          await router.route(_invite(
+            to: '+260211000100',
+            fromUser: '+260977000001',
+            fromHost: _carrierIp,
+            source: _ep(_carrierIp, 5080),
+            callId: 'c2',
+          )),
+          isA<B2buaRoute>());
     });
   });
 
