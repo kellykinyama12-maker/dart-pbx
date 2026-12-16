@@ -59,8 +59,9 @@ final class VirtualPhone implements CallOwner {
     Random? random,
     Scheduler? scheduler,
   })  : _scheduler = scheduler ?? testbed.scheduler,
-        _random = random ?? Random(user.hashCode),
-        _responder = DigestResponder(random: random ?? Random(user.hashCode));
+        _random = random ?? Random(Object.hash(user, domain)),
+        _responder = DigestResponder(
+            random: random ?? Random(Object.hash(user, domain)));
 
   final Testbed testbed;
   final String user;

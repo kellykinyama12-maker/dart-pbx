@@ -267,6 +267,25 @@ final class PabxConfig {
   /// calls to Teams. `null`: no derived trunks.
   final String? tenantBaseDomain;
 
+  /// The same settings with SIP domain (and realm) [domain]: what a
+  /// tenant's phones see.
+  PabxConfig withDomain(String domain) => PabxConfig(
+        domain: domain,
+        bindAddress: bindAddress,
+        sipPort: sipPort,
+        media: media,
+        rtpengineUrl: rtpengineUrl,
+        ringTimeout: ringTimeout,
+        listeners: listeners,
+        rtpPortMin: rtpPortMin,
+        rtpPortMax: rtpPortMax,
+        mediaTimeout: mediaTimeout,
+        mediaWorkers: mediaWorkers,
+        sipWorkers: sipWorkers,
+        tlsTrustedCertificates: tlsTrustedCertificates,
+        tenantBaseDomain: tenantBaseDomain,
+      );
+
   /// The tenant whose derived-trunk FQDN [host] is ([tenantBaseDomain]),
   /// by its id label; `null` when [host] isn't one.
   TenantId? derivedTenant(String host) {

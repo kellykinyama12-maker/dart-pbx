@@ -58,3 +58,69 @@ PasswordLookup tenantPasswordLookup(PabxStore store, TenantDomains domains) =>
       if (extension == null || !extension.enabled) return null;
       return Credentials.ha1(extension.ha1);
     };
+
+/// Tenant [id]'s view of [platform], as its call router sees it: its own
+/// extensions and DIDs; its own trunks, then the platform's (the default
+/// tenant's, shared by every tenant). It can't reach another tenant.
+final class TenantStoreView implements PabxStore {
+  TenantStoreView(this.platform, this.id)
+      : _scope = platform.tenant(id),
+        trunks = _TenantTrunks(platform.tenant(id).trunks, platform.trunks);
+
+  final PabxStore platform;
+  final TenantStore _scope;
+
+  @override
+  final TenantId id;
+
+  @override
+  ExtensionRepository get extensions => _scope.extensions;
+
+  @override
+  InboundRouteRepository get inboundRoutes => _scope.inboundRoutes;
+
+  @override
+  final TrunkRepository trunks;
+
+  @override
+  TenantRepository get tenants => platform.tenants;
+
+  @override
+  TenantStore tenant(TenantId other) => other == id
+      ? this
+      : throw StateError('tenant $id cannot reach tenant $other');
+
+  @override
+  Future<TenantId?> didOwner(E164Number number) => platform.didOwner(number);
+}
+
+/// A tenant's trunks, then the platform's; writes go to the tenant's.
+final class _TenantTrunks implements TrunkRepository {
+  _TenantTrunks(this._own, this._shared);
+  final TrunkRepository _own;
+  final TrunkRepository _shared;
+
+  @override
+  Future<Trunk?> byId(TrunkId id) async =>
+      await _own.byId(id) ?? await _shared.byId(id);
+
+  @override
+  Future<List<Trunk>> byHost(String host) async =>
+      [...await _own.byHost(host), ...await _shared.byHost(host)];
+
+  @override
+  Future<List<Trunk>> all() async {
+    final own = await _own.all();
+    return [
+      ...own,
+      for (final t in await _shared.all())
+        if (!own.any((o) => o.id == t.id)) t,
+    ];
+  }
+
+  @override
+  Future<void> put(Trunk trunk) => _own.put(trunk);
+
+  @override
+  Future<bool> remove(TrunkId id) => _own.remove(id);
+}

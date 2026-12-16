@@ -314,13 +314,15 @@ final class PabxSipStack {
     final w = _workers?.mediaPolicy(callId, caller: caller);
     return w != null
         ? w.codecs
-        : router.activity.codecsFor(callId, caller: caller);
+        : router.routerFor(callId).activity.codecsFor(callId, caller: caller);
   }
 
   /// A side's SRTP policy for [callId] (`ExtensionActivity.srtpFor`).
   SrtpPolicy? srtpFor(String callId, {required bool caller}) {
     final w = _workers?.mediaPolicy(callId, caller: caller);
-    return w != null ? w.srtp : router.activity.srtpFor(callId, caller: caller);
+    return w != null
+        ? w.srtp
+        : router.routerFor(callId).activity.srtpFor(callId, caller: caller);
   }
 
   Future<void> start() async {

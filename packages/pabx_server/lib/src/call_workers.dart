@@ -661,10 +661,14 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
           client: RtpengineClient(
             transport: _MediaProxy(k, ask, (callId) {
               SideMediaPolicy side(bool caller) => (
-                    codecs: engine.router.activity
+                    codecs: engine.router
+                        .routerFor(callId)
+                        .activity
                         .codecsFor(callId, caller: caller),
-                    srtp:
-                        engine.router.activity.srtpFor(callId, caller: caller),
+                    srtp: engine.router
+                        .routerFor(callId)
+                        .activity
+                        .srtpFor(callId, caller: caller),
                   );
               return (caller: side(true), callee: side(false));
             }),

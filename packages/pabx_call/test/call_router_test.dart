@@ -1448,7 +1448,7 @@ void main() {
           events.whereType<CallStarted>().map((e) => e.tenant), [zesco, acme]);
     });
 
-    test("a tenant's calls never reach phones before T2", () async {
+    test("a tenant's DID never rings another tenant's phone", () async {
       await bind('alice', 'sip:alice@10.0.0.10:5060');
       final result = await router.route(_invite(
         to: '+260211000501',

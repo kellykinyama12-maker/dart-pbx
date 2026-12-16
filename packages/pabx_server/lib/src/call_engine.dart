@@ -49,7 +49,8 @@ final class PabxCallEngine {
     Future<int> Function(ExtensionNumber group)? nextRotation,
     this.tenantDialplans = const {},
     void Function(Object error, StackTrace stack)? onError,
-  }) : _scheduler = scheduler {
+  })  : _scheduler = scheduler,
+        tenantDomains = TenantDomains(config.domain) {
     final digest = DigestChallenger(
       realm: config.domain,
       passwordLookup: extensionPasswordLookup(
@@ -71,6 +72,11 @@ final class PabxCallEngine {
       nextRotation: nextRotation,
       tenantDialplans: tenantDialplans,
       fqdnContact: _fqdnContact,
+      tenantDomains: tenantDomains,
+      authenticatorFor: (realm) => DigestChallenger(
+        realm: realm,
+        passwordLookup: tenantPasswordLookup(store, tenantDomains),
+      ),
     );
     tlsPort = config.listeners
             .where((l) => l.transport == SipTransportKind.tls)
@@ -83,8 +89,8 @@ final class PabxCallEngine {
       aLocalContact: contact,
       bLocalContact: contact,
       routeInvite: router.route,
-      onRefer: router.onRefer,
-      onJoin: router.onJoin,
+      onRefer: (r) => router.routerFor(r.aCallId).onRefer(r),
+      onJoin: (r) => router.routerFor(r.aCallId).onJoin(r),
       contactFor: contactFor,
       contactForRequest: derivedContact,
       allowFor: (peer) => router.trunkAt(peer.address)?.allowRefer == false
@@ -117,6 +123,9 @@ final class PabxCallEngine {
   final NameAddr contact;
 
   late final CallRouter router;
+
+  /// Tenants' SIP domains, read at [start].
+  final TenantDomains tenantDomains;
   late final B2bua b2bua;
   late final int tlsPort;
 
@@ -168,6 +177,7 @@ final class PabxCallEngine {
     _callEventsSub = b2bua.callEvents.listen(_onCallEvent);
     _startedSub =
         events.on<CallStarted>().listen((e) => _started.add(e.callId));
+    await tenantDomains.refresh(store);
     await router.refreshTrunks();
     await b2bua.start();
   }
@@ -196,7 +206,7 @@ final class PabxCallEngine {
   void _onCallEvent(B2buaCallEvent event) {
     // A pickup or retrieve INVITE that failed: not a call of its own.
     if (event is B2buaCallEnded) {
-      router.activity.notTaking(event.aCallId);
+      router.routerFor(event.aCallId).activity.notTaking(event.aCallId);
       if (!_ended.isClosed) _ended.add(event.aCallId);
     }
     if (!_started.contains(event.aCallId)) return;
@@ -210,12 +220,13 @@ final class PabxCallEngine {
         events.emit(
           CallAnswered(
             now,
+            tenant: router.routerFor(aCallId).tenant,
             callId: aCallId,
-            answeredBy: router.activity.answered(
-              aCallId,
-              target,
-              pickupCallId: pickupCallId,
-            ),
+            answeredBy: router.routerFor(aCallId).activity.answered(
+                  aCallId,
+                  target,
+                  pickupCallId: pickupCallId,
+                ),
             pickedUp: pickupCallId != null,
           ),
         );
@@ -223,11 +234,12 @@ final class PabxCallEngine {
         // The router dials the second party ([CallRouter.originate]).
         break;
       case B2buaCallParked(:final aCallId, :final callerParked):
-        final parked = router.activity.parked(aCallId);
+        final parked = router.routerFor(aCallId).activity.parked(aCallId);
         if (parked == null) return;
         events.emit(
           CallParked(
             now,
+            tenant: router.routerFor(aCallId).tenant,
             callId: aCallId,
             slot: parked.slot,
             callerParked: callerParked,
@@ -246,15 +258,16 @@ final class PabxCallEngine {
         events.emit(
           CallTransferred(
             now,
+            tenant: router.routerFor(aCallId).tenant,
             callId: aCallId,
             callerReplaced: callerReplaced,
-            connectedTo: router.activity.transferred(
-              aCallId,
-              callerReplaced: callerReplaced,
-              target: target,
-              joinedCallId: joinedCallId,
-              retrieveCallId: retrieveCallId,
-            ),
+            connectedTo: router.routerFor(aCallId).activity.transferred(
+                  aCallId,
+                  callerReplaced: callerReplaced,
+                  target: target,
+                  joinedCallId: joinedCallId,
+                  retrieveCallId: retrieveCallId,
+                ),
             joinedCallId: joinedCallId,
           ),
         );
@@ -270,6 +283,7 @@ final class PabxCallEngine {
         events.emit(
           DtmfReceived(
             now,
+            tenant: router.routerFor(aCallId).tenant,
             callId: aCallId,
             fromCaller: fromCaller,
             digit: dtmf.digit,
@@ -280,10 +294,12 @@ final class PabxCallEngine {
       case B2buaCallEnded(:final aCallId, :final statusCode):
         _started.remove(aCallId);
         _parkTimers.remove(aCallId)?.cancel();
-        router.activity.ended(aCallId);
+        final owner = router.routerFor(aCallId)..activity.ended(aCallId);
+        router.forget(aCallId);
         events.emit(
           CallEnded(
             now,
+            tenant: owner.tenant,
             callId: aCallId,
             disposition: dispositionFor(event),
             sipStatus: statusCode,
@@ -317,11 +333,11 @@ final class PabxCallEngine {
     required bool callerStays,
     required String dial,
   }) async {
-    final route = await router.redirectRoute(
-      callId,
-      callerStays: callerStays,
-      dial: dial,
-    );
+    final route = await router.routerFor(callId).redirectRoute(
+          callId,
+          callerStays: callerStays,
+          dial: dial,
+        );
     switch (route) {
       case null:
         throw const CallControlRefused(481, 'Call Not Answered');
@@ -342,13 +358,13 @@ final class PabxCallEngine {
     required bool parkCaller,
     String? slot,
   }) async {
-    final chosen = router.reserveParkSlot(
-      callId,
-      parkCaller: parkCaller,
-      slot: slot,
-    );
+    final chosen = router.routerFor(callId).reserveParkSlot(
+          callId,
+          parkCaller: parkCaller,
+          slot: slot,
+        );
     if (!await b2bua.park(callId, parkCaller: parkCaller)) {
-      router.activity.notParking(callId);
+      router.routerFor(callId).activity.notParking(callId);
       throw const CallControlRefused(500, 'Park Failed');
     }
     return chosen;
@@ -382,7 +398,7 @@ final class PabxCallEngine {
     if (!b2bua.parkedCallIds.contains(callId)) return;
     final route = parker == null || n >= maxRingBacks
         ? null
-        : await router.ringBackRoute(callId, parker);
+        : await router.routerFor(callId).ringBackRoute(callId, parker);
     if (route == null) {
       await hangup(callId);
       return;
