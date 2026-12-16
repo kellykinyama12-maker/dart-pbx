@@ -71,10 +71,13 @@ final class PabxSipStack {
       log: log,
       onError: onError,
     );
+    tenantDomains = TenantDomains(config.domain);
     this.locations = EventingLocationService(
       inner: locations ?? InMemoryLocationService(),
       extensions: store.extensions,
       events: this.events,
+      store: store,
+      domains: tenantDomains,
     );
     final digest = DigestChallenger(
       realm: config.domain,
@@ -96,8 +99,12 @@ final class PabxSipStack {
       registrar: Registrar(
         locationService: this.locations,
         servedDomains: {config.domain},
-        authenticator: digest,
-        policy: extensionRegistrationPolicy(store.extensions),
+        // Tenants' phones register in their own domain and realm.
+        serves: tenantDomains.serves,
+        authenticatorFor: (domain) => domain == config.domain.toLowerCase()
+            ? digest
+            : challengerFor(domain),
+        policy: tenantRegistrationPolicy(store, tenantDomains),
       ),
       onError: onError,
     );
@@ -147,6 +154,21 @@ final class PabxSipStack {
       lamps: lamps,
       scheduler: scheduler,
       onError: onError,
+    );
+  }
+
+  /// SIP domains of tenants (their phones' realms), read at [start].
+  late final TenantDomains tenantDomains;
+  final Map<String, DigestChallenger> _challengers = {};
+
+  /// The digest challenger for tenant domain [domain] (its realm);
+  /// `null` for a domain no tenant has.
+  DigestChallenger? challengerFor(String domain) {
+    final d = domain.toLowerCase();
+    if (tenantDomains.tenantOf(d) == null) return null;
+    return _challengers[d] ??= DigestChallenger(
+      realm: d,
+      passwordLookup: tenantPasswordLookup(store, tenantDomains),
     );
   }
 
@@ -302,6 +324,7 @@ final class PabxSipStack {
   }
 
   Future<void> start() async {
+    await tenantDomains.refresh(store);
     final n = _merged?.workers ?? 0;
     if (n == 0) {
       await calls.start();

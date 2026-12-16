@@ -130,7 +130,14 @@ Future<void> main(List<String> args) async {
   }
   // Scanners and password guessing, logged for fail2ban; trunks exempt.
   final guard = SipGuard(
-    domains: {pbx.domain},
+    domains: {
+      pbx.domain,
+      // Tenants' phone domains and Teams derived trunks are the PBX too.
+      for (final t in config.tenants) ...[
+        ...t.tenant.domains,
+        if (pbx.tenantBaseDomain case final base?) t.tenant.derivedFqdn(base),
+      ],
+    },
     addresses: {
       if (config.advertiseAddress case final a?) a,
       pbx.bindAddress,

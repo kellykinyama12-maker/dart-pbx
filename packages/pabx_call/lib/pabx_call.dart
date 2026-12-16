@@ -15,4 +15,5 @@ export 'src/custom_lamps.dart';
 export 'src/lanes.dart';
 export 'src/merged_activity.dart';
 export 'src/registration.dart';
+export 'src/tenants.dart';
 export 'src/trunk_monitor.dart';

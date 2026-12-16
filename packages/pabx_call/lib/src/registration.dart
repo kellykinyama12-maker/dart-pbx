@@ -4,6 +4,8 @@ import 'package:sip_auth/sip_auth.dart';
 import 'package:sip_core/sip_core.dart';
 import 'package:sip_registrar/sip_registrar.dart';
 
+import 'tenants.dart';
+
 /// Digest credentials for extension devices: the extension's HA1 when
 /// [realm] matches the PBX domain and the extension is enabled.
 PasswordLookup extensionPasswordLookup(
@@ -43,6 +45,20 @@ RegistrationPolicy extensionRegistrationPolicy(
       return null;
     };
 
+/// [extensionRegistrationPolicy] in any tenant: the AOR's domain names
+/// the tenant ([TenantDomains]); unknown domains get 404.
+RegistrationPolicy tenantRegistrationPolicy(
+  PabxStore store,
+  TenantDomains domains,
+) =>
+    (attempt) {
+      final tenant = domains.tenantOf(attempt.toUri.host);
+      if (tenant == null) return const RegistrationRejection(404, 'Not Found');
+      return extensionRegistrationPolicy(store.tenant(tenant).extensions)(
+        attempt,
+      );
+    };
+
 /// The extension whose SIP user is the user part of an AOR, if any.
 Future<Extension?> extensionForAorUser(
   ExtensionRepository extensions,
@@ -60,11 +76,18 @@ final class EventingLocationService implements LocationService {
     required this.inner,
     required this.extensions,
     required this.events,
+    this.store,
+    this.domains,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final LocationService inner;
   final ExtensionRepository extensions;
+
+  /// With [domains]: an AOR's domain names its tenant, whose extension
+  /// the events are about (else [extensions], the default tenant).
+  final PabxStore? store;
+  final TenantDomains? domains;
   final EventBus events;
   final DateTime Function() _clock;
 
@@ -83,12 +106,14 @@ final class EventingLocationService implements LocationService {
     await inner.upsert(binding);
     _boundAors.add(binding.aor);
     if (!isNew) return;
-    final number = await _numberFor(binding.aor);
-    if (number == null) return;
+    final found = await _numberFor(binding.aor);
+    if (found == null) return;
+    final (tenant, number) = found;
     final now = _clock();
     events.emit(
       DeviceRegistered(
         now,
+        tenant: tenant,
         extension: number,
         contact: binding.contact.uri.toString(),
         expires: binding.expiresAt.difference(now),
@@ -127,11 +152,13 @@ final class EventingLocationService implements LocationService {
 
   Future<void> _unregistered(List<Binding> bindings) async {
     for (final b in bindings) {
-      final number = await _numberFor(b.aor);
-      if (number == null) continue;
+      final found = await _numberFor(b.aor);
+      if (found == null) continue;
+      final (tenant, number) = found;
       events.emit(
         DeviceUnregistered(
           _clock(),
+          tenant: tenant,
           extension: number,
           contact: b.contact.uri.toString(),
         ),
@@ -139,13 +166,22 @@ final class EventingLocationService implements LocationService {
     }
   }
 
-  Future<ExtensionNumber?> _numberFor(String aor) async {
+  Future<(TenantId, ExtensionNumber)?> _numberFor(String aor) async {
     final SipUri uri;
     try {
       uri = SipUri.parse(aor);
     } on SipParseError {
       return null;
     }
-    return (await extensionForAorUser(extensions, uri.user))?.number;
+    var tenant = TenantId.defaultTenant;
+    var repo = extensions;
+    if ((store, domains) case (final s?, final d?)) {
+      final t = d.tenantOf(uri.host);
+      if (t == null) return null;
+      tenant = t;
+      repo = s.tenant(t).extensions;
+    }
+    final number = (await extensionForAorUser(repo, uri.user))?.number;
+    return number == null ? null : (tenant, number);
   }
 }
