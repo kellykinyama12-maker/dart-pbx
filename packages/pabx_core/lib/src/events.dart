@@ -5,13 +5,17 @@ import 'values.dart';
 /// Something that happened in the PBX. Consumed by CDRs, the admin API
 /// and presence.
 sealed class PabxEvent {
-  const PabxEvent(this.at);
+  const PabxEvent(this.at, {this.tenant = TenantId.defaultTenant});
   final DateTime at;
+
+  /// The tenant it happened in.
+  final TenantId tenant;
 }
 
 final class DeviceRegistered extends PabxEvent {
   const DeviceRegistered(
     super.at, {
+    super.tenant,
     required this.extension,
     required this.contact,
     required this.expires,
@@ -25,6 +29,7 @@ final class DeviceRegistered extends PabxEvent {
 final class DeviceUnregistered extends PabxEvent {
   const DeviceUnregistered(
     super.at, {
+    super.tenant,
     required this.extension,
     required this.contact,
   });
@@ -36,6 +41,7 @@ final class DeviceUnregistered extends PabxEvent {
 final class CallStarted extends PabxEvent {
   const CallStarted(
     super.at, {
+    super.tenant,
     required this.callId,
     required this.from,
     required this.to,
@@ -67,6 +73,7 @@ final class CallStarted extends PabxEvent {
 final class CallAnswered extends PabxEvent {
   const CallAnswered(
     super.at, {
+    super.tenant,
     required this.callId,
     this.answeredBy,
     this.pickedUp = false,
@@ -86,6 +93,7 @@ final class CallAnswered extends PabxEvent {
 final class CallTransferred extends PabxEvent {
   const CallTransferred(
     super.at, {
+    super.tenant,
     required this.callId,
     required this.callerReplaced,
     this.connectedTo,
@@ -109,6 +117,7 @@ final class CallTransferred extends PabxEvent {
 final class CallParked extends PabxEvent {
   const CallParked(
     super.at, {
+    super.tenant,
     required this.callId,
     required this.slot,
     required this.callerParked,
@@ -144,6 +153,7 @@ enum DtmfSource {
 final class DtmfReceived extends PabxEvent {
   const DtmfReceived(
     super.at, {
+    super.tenant,
     required this.callId,
     required this.fromCaller,
     required this.digit,
@@ -206,6 +216,7 @@ final class DtmfReceived extends PabxEvent {
 final class CallEnded extends PabxEvent {
   const CallEnded(
     super.at, {
+    super.tenant,
     required this.callId,
     required this.disposition,
     this.sipStatus,

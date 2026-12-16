@@ -127,5 +127,6 @@ final class _Open {
         sipStatus: ended.sipStatus,
         transfers: List.unmodifiable(transfers),
         mergedInto: mergedInto,
+        tenant: started.tenant,
       );
 }

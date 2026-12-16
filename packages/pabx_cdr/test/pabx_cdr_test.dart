@@ -80,6 +80,23 @@ void main() {
       expect(r.toJson(), containsPair('fromTrunk', 'carrier'));
     });
 
+    test('carries the tenant; JSON names it only beside the default', () async {
+      bus
+        ..emit(CallStarted(_at(0),
+            tenant: TenantId('zesco'), callId: 'c1', from: 'a', to: '101'))
+        ..emit(CallStarted(_at(0), callId: 'c2', from: 'a', to: '101'))
+        ..emit(CallEnded(_at(1),
+            callId: 'c1', disposition: CallDisposition.cancelled))
+        ..emit(CallEnded(_at(1),
+            callId: 'c2', disposition: CallDisposition.cancelled));
+      await pumpEventQueue();
+
+      expect(written.map((r) => r.tenant.value), ['zesco', 'default']);
+      expect(written.first.toJson(), containsPair('tenant', 'zesco'));
+      expect(written.last.toJson(), isNot(contains('tenant')));
+      expect(written.first.toCsvRow(), hasLength(CdrRecord.csvHeader.length));
+    });
+
     test('ignores calls that never started', () async {
       bus.emit(CallEnded(_at(1),
           callId: 'x', disposition: CallDisposition.rejected, sipStatus: 407));

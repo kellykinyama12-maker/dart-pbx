@@ -52,7 +52,11 @@ final class CdrRecord {
     this.sipStatus,
     this.transfers = const [],
     this.mergedInto,
+    this.tenant = TenantId.defaultTenant,
   });
+
+  /// The tenant the call was in.
+  final TenantId tenant;
 
   /// A-leg Call-ID.
   final String callId;
@@ -112,6 +116,8 @@ final class CdrRecord {
   Map<String, Object?> toJson() {
     final last = finalParties;
     return {
+      // Only beside other tenants: single-tenant records stay as they were.
+      if (!tenant.isDefault) 'tenant': tenant.value,
       'callId': callId,
       'startedAt': _iso(startedAt),
       if (answeredAt != null) 'answeredAt': _iso(answeredAt!),

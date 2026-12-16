@@ -80,3 +80,21 @@ final class TrunkId extends _Token {
   static TrunkId? tryParse(String value) =>
       _re.hasMatch(value) ? TrunkId._(value) : null;
 }
+
+/// Identifier of a tenant: lower-case letters, digits and `-`, starting
+/// with a letter or digit, at most 63 characters, so that it can be the
+/// first label of the tenant's derived-trunk FQDN (`<id>.<base domain>`).
+final class TenantId extends _Token {
+  TenantId(String value) : super(_check(_re, value, 'tenant id'));
+  const TenantId._(super.value);
+
+  static final _re = RegExp(r'^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?$');
+
+  /// The tenant of a deployment that defines none: today's configuration.
+  static const defaultTenant = TenantId._('default');
+
+  static TenantId? tryParse(String value) =>
+      _re.hasMatch(value) ? TenantId._(value) : null;
+
+  bool get isDefault => this == defaultTenant;
+}

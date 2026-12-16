@@ -59,6 +59,60 @@ void main() {
     });
   });
 
+  group('tenants', () {
+    test('ids can be the first label of a host name', () {
+      expect(TenantId('zesco').value, 'zesco');
+      expect(TenantId('a-1').value, 'a-1');
+      for (final bad in ['', 'Zesco', '-a', 'a-', 'a_b', 'a.b', 'x' * 64]) {
+        expect(() => TenantId(bad), throwsFormatException, reason: bad);
+        expect(TenantId.tryParse(bad), isNull);
+      }
+      expect(TenantId('default'), TenantId.defaultTenant);
+      expect(TenantId.defaultTenant.isDefault, isTrue);
+    });
+
+    test('a tenant: domains lower case and checked, realm, derived FQDN', () {
+      final t = Tenant(
+        id: TenantId('zesco'),
+        domains: ['PBX.zesco.co.zm', 'zesco.example.com'],
+      );
+      expect(t.name, 'zesco');
+      expect(t.domains, ['pbx.zesco.co.zm', 'zesco.example.com']);
+      expect(t.realm, 'pbx.zesco.co.zm');
+      expect(t.derivedFqdn('SBC1.example.com'), 'zesco.sbc1.example.com');
+      expect(Tenant(id: TenantId('teams-only')).realm, isNull);
+      expect(t.toJson(), {
+        'id': 'zesco',
+        'domains': ['pbx.zesco.co.zm', 'zesco.example.com'],
+      });
+      for (final bad in [
+        ['bad host'],
+        ['a.com', 'A.com'],
+        ['-a.com'],
+      ]) {
+        expect(() => Tenant(id: TenantId('t'), domains: bad),
+            throwsFormatException,
+            reason: '$bad');
+      }
+    });
+
+    test('events are in the default tenant unless told otherwise', () {
+      final at = DateTime.utc(2026);
+      expect(
+          CallEnded(at, callId: 'c', disposition: CallDisposition.answered)
+              .tenant,
+          TenantId.defaultTenant);
+      expect(
+          DeviceRegistered(at,
+                  tenant: TenantId('zesco'),
+                  extension: ExtensionNumber('100'),
+                  contact: 'sip:a@b',
+                  expires: Duration.zero)
+              .tenant,
+          TenantId('zesco'));
+    });
+  });
+
   group('Extension', () {
     test('round-trips through JSON', () {
       final ext = Extension(
