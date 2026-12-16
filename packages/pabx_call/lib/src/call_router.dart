@@ -251,6 +251,14 @@ final class CallRouter {
               callerNumber: switch (callOrigin) {
                 FromExtension(:final extension) when extension.trunk =>
                   identity.uri.user,
+                // Trunk to trunk (a Teams user calling out, a carrier's
+                // call to Teams): the caller's own E.164 number.
+                FromTrunk()
+                    when E164Number.tryParse(
+                          identity.uri.user ?? '',
+                        ) !=
+                        null =>
+                  identity.uri.user,
                 _ => null,
               },
             )
@@ -1024,7 +1032,8 @@ final class CallRouter {
   /// extension's [Extension.callerId], else the trunk's; with [privacy]
   /// `From` is anonymous and `Privacy: id` asks the carrier to withhold
   /// the asserted number (never for emergency calls). Calls from an
-  /// [Extension.trunk] keep their own caller number ([callerNumber]).
+  /// [Extension.trunk] or another trunk keep their own caller number
+  /// ([callerNumber]).
   ///
   /// A trunk with [Trunk.failoverHosts] gets a [B2buaHunt] over its
   /// hosts (those [hostUp] reports down last) that moves on when a host
@@ -1055,7 +1064,7 @@ final class CallRouter {
       FromExtension(:final extension) =>
         (extension.callerId ?? decision.callerId)?.value ??
             extension.number.value,
-      FromTrunk() => decision.callerId?.value ?? 'anonymous',
+      FromTrunk() => callerNumber ?? decision.callerId?.value ?? 'anonymous',
     };
     final fromDomain = trunk.fromDomain ??
         (trunk.fqdnContact ? trunk.contactHost ?? config.domain : trunk.host);

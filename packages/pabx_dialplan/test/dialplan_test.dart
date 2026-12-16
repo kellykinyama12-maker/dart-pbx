@@ -296,6 +296,60 @@ void main() {
         expect(_describe(await plan.route(fromAlice, '101')), 'group 101');
       });
 
+      test('trunk to trunk: DIDs to a trunk; dialling out only with dialOut',
+          () async {
+        final teams = Trunk(
+            id: TrunkId('teams'),
+            host: 'sip.pstnhub.microsoft.com',
+            dialOut: true);
+        final plan = Dialplan(
+          DialplanConfig(outboundRules: [
+            _rule('_+.', 'teams'),
+            _rule('_+.', 'carrier'),
+          ]),
+          _Directory(
+            [],
+            [_carrier, teams],
+            [
+              InboundRoute(
+                  number: E164Number('+260211000300'), trunk: TrunkId('teams')),
+              InboundRoute(
+                  number: E164Number('+260211000301'),
+                  trunk: TrunkId('carrier')),
+            ],
+          ),
+        );
+        // A carrier DID goes to the Teams user who has it.
+        expect(_describe(await plan.route(fromCarrier, '260211000300')),
+            'trunk teams +260211000300');
+        // Never back where it came from.
+        expect(_describe(await plan.route(fromCarrier, '+260211000301')),
+            'reject 482');
+        // A carrier can't dial out through the PBX (no dialOut)...
+        expect(_describe(await plan.route(fromCarrier, '+260977123456')),
+            'reject 404');
+        // ...Teams can, skipping its own trunk's rules.
+        expect(_describe(await plan.route(FromTrunk(teams), '+260977123456')),
+            'trunk carrier +260977123456 as +260211000000');
+      });
+
+      test('an inbound route has a target or a trunk', () {
+        expect(
+            InboundRoute.fromJson({'number': '+260211000300', 'trunk': 'teams'})
+                .toJson(),
+            {'number': '+260211000300', 'trunk': 'teams'});
+        for (final bad in [
+          {'number': '+260211000300'},
+          {'number': '+260211000300', 'trunk': 'teams', 'target': '100'},
+        ]) {
+          expect(() => InboundRoute.fromJson(bad), throwsFormatException);
+        }
+        expect(
+            Trunk.fromJson({'id': 'teams', 'type': 'teams'}).dialOut, isTrue);
+        expect(
+            Trunk.fromJson({'id': 'c', 'host': 'c.example'}).dialOut, isFalse);
+      });
+
       test('a DID can target a group', () async {
         expect(
           _describe(await plan.route(fromCarrier, '+260211000300')),

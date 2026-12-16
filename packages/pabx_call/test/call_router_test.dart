@@ -1386,6 +1386,28 @@ void main() {
       expect(route.to.uri.toString(), 'sip:100@$_domain');
     });
 
+    test('a DID routed to another trunk goes out with the caller number',
+        () async {
+      await store.inboundRoutes.put(InboundRoute(
+          number: E164Number('+260211000300'), trunk: TrunkId('secure')));
+      buildRouter({TransportProtocol.udp, TransportProtocol.tls});
+
+      final route = (await router.route(
+        _invite(
+          to: '260211000300',
+          fromUser: '+260977000001',
+          fromHost: _carrierIp,
+          source: _ep(_carrierIp, 5080),
+        ),
+      ))! as B2buaRoute;
+
+      expect(route.requestUri.user, '+260211000300');
+      expect(route.destination.address, InternetAddress('198.51.100.9'));
+      expect(route.from?.uri.user, '+260977000001',
+          reason: "the caller's number, not the trunk's default");
+      expect(events.whereType<CallStarted>().single.toTrunk, TrunkId('secure'));
+    });
+
     test('a request that only claims to be from the carrier is challenged',
         () async {
       final result = await router.route(

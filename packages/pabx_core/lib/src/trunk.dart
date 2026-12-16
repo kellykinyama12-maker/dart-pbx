@@ -75,6 +75,7 @@ final class Trunk {
     this.userPhone = false,
     this.allowRefer = true,
     this.optionsInterval,
+    this.dialOut = false,
   })  : failoverHosts = List.unmodifiable(failoverHosts),
         sourceSubnets = List.unmodifiable(sourceSubnets) {
     for (final h in failoverHosts) {
@@ -106,7 +107,7 @@ final class Trunk {
   /// `type: teams` fills in Microsoft Teams Direct Routing defaults
   /// (TLS to [TeamsDirectRouting.hosts] on 5061, its source subnets,
   /// SRTP required, FQDN Contact, `user=phone`, no REFER, OPTIONS every
-  /// 60 s); any field given explicitly wins.
+  /// 60 s, [dialOut]); any field given explicitly wins.
   factory Trunk.fromJson(Map<String, Object?> json) {
     final type = readOptionalString(json, 'type');
     if (type != null && type != 'teams') {
@@ -168,6 +169,7 @@ final class Trunk {
         0 => null,
         _ => teams ? const Duration(seconds: 60) : null,
       },
+      dialOut: readBool(json, 'dialOut', fallback: teams),
     );
   }
 
@@ -236,6 +238,12 @@ final class Trunk {
   /// the first that answers; `null` for no pings.
   final Duration? optionsInterval;
 
+  /// Calls from this trunk to numbers that aren't its DIDs may go out
+  /// through the outbound rules (to another trunk): Teams users calling
+  /// the PSTN. Off by default, so a carrier can't relay calls through the
+  /// PBX to another carrier (toll fraud).
+  final bool dialOut;
+
   /// [host] then [failoverHosts].
   List<String> get hosts => [host, ...failoverHosts];
 
@@ -294,6 +302,7 @@ final class Trunk {
         if (!allowRefer) 'allowRefer': false,
         if (optionsInterval != null)
           'optionsIntervalSeconds': optionsInterval!.inSeconds,
+        if (dialOut) 'dialOut': true,
       };
 
   @override

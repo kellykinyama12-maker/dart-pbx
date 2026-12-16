@@ -582,9 +582,11 @@ abstract interface class DialplanDirectory {
 ///
 /// Calls from trunks are looked up as DIDs, first exactly and then with
 /// a `+` prefix (carriers often omit it). The target ring group or
-/// extension rings, or 480 if the extension is disabled. Unknown DIDs go
-/// to the first [PbxRoute] for that trunk whose pattern matches, else
-/// 404.
+/// extension rings, or 480 if the extension is disabled; a DID routed
+/// to a trunk goes out on it (not back to the trunk it came from: 482).
+/// Unknown DIDs go to the first [PbxRoute] for that trunk whose pattern
+/// matches, then, for a trunk with [Trunk.dialOut] (Teams), to the
+/// outbound rules (never to the trunk the call came from), else 404.
 final class Dialplan {
   Dialplan(this.config, this.directory);
 
@@ -661,10 +663,12 @@ final class Dialplan {
     return ToTrunk(trunk, dialled, callerId: trunk.callerId, emergency: true);
   }
 
-  Future<RouteDecision> _outbound(String dialled) async {
+  /// The first usable outbound rule for [dialled]; [notVia]'s rules are
+  /// skipped (a call never goes back out on the trunk it came in on).
+  Future<RouteDecision> _outbound(String dialled, {TrunkId? notVia}) async {
     var matched = false;
     for (final rule in config.outboundRules) {
-      if (!rule.pattern.matches(dialled)) continue;
+      if (rule.trunk == notVia || !rule.pattern.matches(dialled)) continue;
       matched = true;
       final trunk = await directory.trunk(rule.trunk);
       if (trunk == null || !trunk.enabled) continue;
@@ -683,15 +687,25 @@ final class Dialplan {
     for (final number in candidates) {
       final route = await directory.inboundRoute(number);
       if (route == null) continue;
+      if (route.trunk case final id?) {
+        if (id == origin.trunk.id) return const Reject(482, 'Loop Detected');
+        final trunk = await directory.trunk(id);
+        if (trunk == null || !trunk.enabled) {
+          return const Reject(503, 'Service Unavailable');
+        }
+        return ToTrunk(trunk, number.value);
+      }
       final group = config.ringGroups[route.target];
       if (group != null) return ToRingGroup(group);
-      final target = await directory.extension(route.target);
+      final target = await directory.extension(route.target!);
       if (target == null) return const Reject(404, 'Not Found');
       return target.enabled
           ? ToExtension(target, dialString: dialled)
           : const Reject(480, 'Temporarily Unavailable');
     }
     return await _pbxRoute(dialled, origin: origin) ??
-        const Reject(404, 'Not Found');
+        (origin.trunk.dialOut
+            ? await _outbound(dialled, notVia: origin.trunk.id)
+            : const Reject(404, 'Not Found'));
   }
 }
