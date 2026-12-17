@@ -405,9 +405,10 @@ One SBC can serve many customers, each with its own Microsoft tenant,
 the way Microsoft documents for carriers
 ([Configure an SBC for multiple tenants](https://learn.microsoft.com/en-us/microsoftteams/direct-routing-sbc-multiple-tenants);
 design: [plans/MULTITENANCY.md](plans/MULTITENANCY.md), D-017). Each
-customer is a **tenant** of the PBX. Today tenants get trunk calls
-(their DIDs from your carrier to their Teams users, their Teams users
-out through your carrier); phones per tenant are not there yet.
+customer is a **tenant** of the PBX: its DIDs from your carrier reach
+its Teams users, and its Teams users call out through your carrier. A
+tenant may also have its own phones; architecture and all tenant
+settings: [manual chapter 9](manual/09-MULTITENANCY.md).
 
 **DNS and certificate.** A base domain for the SBC, say
 `sbc1.example.com` (your carrier trunk), and one name per customer under

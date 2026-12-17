@@ -42,8 +42,9 @@ work out why a call failed.
 | 6 | [Security](06-SECURITY.md) | Harden the firewall, ban scanners, manage passwords and trace tokens |
 | 7 | [Testing](07-TESTING.md) | Run the automated suites, test real audio, and sign off a deployment |
 | 8 | [Monitoring and troubleshooting](08-MONITORING-AND-TROUBLESHOOTING.md) | Read logs and call records, use the live SIP trace, fix common faults |
+| 9 | [Multitenancy](09-MULTITENANCY.md) | Serve several customers from one PBX: how tenants work, their configuration, onboarding a hosted Teams customer |
 
-Work through them in order the first time. Chapters 3, 7 and 8 also
+Work through them in order the first time. Chapters 3, 7, 8 and 9 also
 serve as references afterwards.
 
 ## ✍️ Conventions

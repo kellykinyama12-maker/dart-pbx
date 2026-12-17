@@ -3,7 +3,8 @@
 | Document | Purpose |
 |---|---|
 | [plans/](plans/README.md) | Proposals: Asterisk comparison and parity order, concurrency (isolates to HA), REST interface (ARI-style), SIP over QUIC |
-| [manual/](manual/README.md) | **Training manual**: concepts, building, configuration, deployment, Teams Direct Routing, security, testing, monitoring and troubleshooting, with labs and checklists |
+| [manual/](manual/README.md) | **Training manual**: concepts, building, configuration, deployment, Teams Direct Routing, security, testing, monitoring and troubleshooting, multitenancy, with labs and checklists |
+| [manual/09-MULTITENANCY.md](manual/09-MULTITENANCY.md) | Multitenancy: architecture (how traffic finds its tenant, what is scoped), configuration reference, onboarding, limits |
 | [REPOSITORIES.md](REPOSITORIES.md) | Links to dart_pabx and the repositories it depends on, and how to clone them side by side |
 | [STATUS.md](STATUS.md) | What works today, how it is tested, known gaps, next steps |
 | [TEAMS-SETUP.md](TEAMS-SETUP.md) | Connecting dart_pabx to Microsoft Teams as a Direct Routing SBC, step by step: certificate, trust, firewall, PBX and Teams configuration, verification, troubleshooting |

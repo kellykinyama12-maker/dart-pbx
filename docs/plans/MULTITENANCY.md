@@ -250,8 +250,10 @@ CDRs, tenant-scoped store (DIDs and domains owned once) with snapshots,
   through the ARI), since tenant keys can't change endpoints.
 
 Left for T1: one live customer Microsoft tenant (it confirms the
-Request-URI host Teams uses toward a derived trunk). A tenant's calls
-never reach a phone until T2.
+Request-URI host Teams uses toward a derived trunk).
+
+Operator documentation (architecture and configuration):
+[manual chapter 9](../manual/09-MULTITENANCY.md).
 
 T0–T1 make the hosted Teams offer; T2 adds phones for customers that
 want them; T3–T5 can follow the first hosted customers. The SQL store

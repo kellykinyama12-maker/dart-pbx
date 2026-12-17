@@ -161,8 +161,7 @@ final class PabxSipStack {
   final Map<TenantId, BlfTenant> _blfTenants = {};
 
   /// Tenant busy lamps: the domain's tenant, its extensions, call state
-  /// and park slots. On the main isolate's calls only: with call workers
-  /// a tenant's lamps don't see its calls yet.
+  /// (merged across call workers when there are any) and park slots.
   BlfTenant? _blfTenant(String domain) {
     final tenant = tenantDomains.tenantOf(domain);
     if (tenant == null || tenant.isDefault) return null;

@@ -63,12 +63,9 @@ Future<void> main(List<String> args) async {
   final store = snapshot == null ? InMemoryPabxStore() : await snapshot.load();
   await config.seed(store);
   if (config.tenants.isNotEmpty) {
-    // Trunk calls (Teams hosting, shared carriers) are served; phones
-    // per tenant come with T2 (docs/plans/MULTITENANCY.md).
     _log(
       'info',
-      'tenants ${config.tenants.map((t) => t.tenant.id).join(', ')}: '
-          'trunk calls only (no phones per tenant yet)'
+      'tenants ${config.tenants.map((t) => t.tenant.id).join(', ')}'
           '${config.pbx.tenantBaseDomain == null ? '' : ', Teams derived trunks '
               '<id>.${config.pbx.tenantBaseDomain}'}',
     );

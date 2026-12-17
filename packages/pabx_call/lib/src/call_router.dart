@@ -264,8 +264,8 @@ final class CallRouter {
   /// never by number alone): a trunk call addressed to a tenant's
   /// derived-trunk FQDN or one of its domains is that tenant's (an
   /// unknown derived FQDN: `null`); else the owner of the dialled DID;
-  /// else the default tenant. Extension callers are the default tenant's
-  /// until phones per tenant land (T2).
+  /// else the default tenant. Phone callers are matched by their From
+  /// domain in [_requestTenant].
   Future<TenantId?> _tenantOf(
     CallOrigin origin,
     SipRequest req,

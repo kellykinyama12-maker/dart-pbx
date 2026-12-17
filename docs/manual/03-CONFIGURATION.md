@@ -31,6 +31,7 @@ dialplan:       # outbound rules, ring groups, features, PBX routes
 extensions:     # phones (and PBXs registering as trunks)
 trunks:         # carriers, Microsoft Teams
 inboundRoutes:  # DIDs from trunks -> extensions
+tenants:        # other customers on the same PBX (chapter 9)
 ```
 
 ## 🆔 `pbx`
@@ -260,6 +261,25 @@ Calls **to** a trunk go to `host`, then each of `failoverHosts` on
 `credentials`, `register` and `maxChannels` are accepted in the config
 but not acted on yet: the PBX doesn't register to carriers, so use
 carriers that authenticate by IP address.
+
+## 🏢 `tenants`
+
+Optional. Several customers on one PBX, each with its own extensions,
+DIDs, dial plan, trunks and CDRs; everything above is then the
+**default tenant** and the platform whose trunks all tenants share.
+Leave it out for a single-tenant PBX. The keys, a full example and
+onboarding are in [chapter 9](09-MULTITENANCY.md).
+
+```yaml
+pbx:
+  tenantBaseDomain: sbc.example.com   # Teams hosting: <id>.sbc.example.com
+tenants:
+  - id: acme
+    domains: [pbx.acme.example]       # its phones' domain and realm
+    extensions: [...]
+    dialplan: {...}
+    inboundRoutes: [...]
+```
 
 ## 🧪 Lab: a complete SBC config
 
