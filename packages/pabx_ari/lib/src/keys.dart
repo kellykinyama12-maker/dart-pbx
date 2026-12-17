@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:pabx_core/pabx_core.dart';
 
 /// SHA-256 of an API key in lower-case hex: what the config stores.
 String hashAriKey(String key) => sha256.convert(utf8.encode(key)).toString();
@@ -21,12 +22,15 @@ abstract final class AriRoles {
 }
 
 /// An API key: a [name] for logs and audit, the SHA-256 of the key, and
-/// its [roles] ([AriRoles]).
+/// its [roles] ([AriRoles]). A key of a [tenant] sees and controls only
+/// that tenant's calls, events and records (docs/plans/MULTITENANCY.md,
+/// T3); a key without one is the platform's and sees everything.
 final class AriKey {
   AriKey({
     required this.name,
     required String sha256,
     required Set<String> roles,
+    this.tenant,
   })  : sha256 = sha256.toLowerCase(),
         roles = Set.unmodifiable(roles) {
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(this.sha256)) {
@@ -42,6 +46,13 @@ final class AriKey {
   final String name;
   final String sha256;
   final Set<String> roles;
+
+  /// The tenant the key belongs to; `null`: the platform's.
+  final TenantId? tenant;
+
+  /// Whether the key may see something of [owner] (`null`: the
+  /// platform's, e.g. trunks).
+  bool sees(TenantId? owner) => tenant == null || owner == tenant;
 
   bool allows(String role) =>
       roles.contains(AriRoles.admin) || roles.contains(role);

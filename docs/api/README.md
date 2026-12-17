@@ -29,6 +29,13 @@ ari:
 Roles: `read`, `events`, `calls`, `provision`, `admin` (all), and
 `apps:<name>`.
 
+**Tenants** ([plans/MULTITENANCY.md](../plans/MULTITENANCY.md)): a key
+with `tenant: <id>` sees only that tenant's events, channels, bridges
+and call records, and may hang up, redirect and park only its channels;
+every other path answers it 403. Keys without `tenant` are the
+platform's and see everything; events, channels, bridges and records of
+a tenant other than the default one carry `tenant`.
+
 ## Use it
 
 ```bash

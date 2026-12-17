@@ -35,6 +35,7 @@ import 'package:yaml/yaml.dart';
 ///   port: 8088                     # https://host:8088/ari/
 ///   keys:
 ///     - {name: wallboard, tokenSha256: <64 hex>, roles: [read, events]}
+///     - {name: crm, tokenSha256: <64 hex>, roles: [read, events], tenant: zesco}
 /// turn:                            # TURN relay for browsers (media: inprocess)
 ///   tcpPort: 3478                  # udpPort, tcpPort, tlsPort: at least one
 ///   tlsPort: 5349                  # certificate of the tls/wss listener
@@ -60,6 +61,7 @@ import 'package:yaml/yaml.dart';
 ///     extensions: [...]            # numbers may repeat across tenants
 ///     trunks: [...]
 ///     inboundRoutes: [...]         # a DID belongs to one tenant
+///     cdr: {csv: data/zesco.csv}   # its own records, besides the PBX's
 /// ```
 ///
 /// An extension may give `password` instead of `ha1`. The HA1 is then
@@ -139,6 +141,11 @@ final class PabxServerConfig {
           throw FormatException(
               'tenants: ${t.tenant.id}: domain $d is already used');
         }
+      }
+    }
+    for (final k in ari?.keys ?? const <AriKey>[]) {
+      if (k.tenant case final t? when !ids.contains(t)) {
+        throw FormatException('ari key "${k.name}": no tenant $t');
       }
     }
     final dids = <E164Number>{
@@ -305,6 +312,7 @@ final class TenantConfig {
     this.extensions = const [],
     this.trunks = const [],
     this.inboundRoutes = const [],
+    this.cdr = const CdrConfig(),
   }) : dialplan = dialplan ?? DialplanConfig();
 
   factory TenantConfig._fromJson(
@@ -345,10 +353,17 @@ final class TenantConfig {
         for (final r in PabxServerConfig._list(json, 'inboundRoutes'))
           InboundRoute.fromJson(r),
       ],
+      cdr: CdrConfig.fromJson(
+        PabxServerConfig._section(json, 'cdr') ?? const {},
+      ),
     );
   }
 
   final Tenant tenant;
+
+  /// Its own CDR CSV and webhook, besides the PBX's (which get every
+  /// tenant's records).
+  final CdrConfig cdr;
 
   /// Its own dial plan: defaults, not the default tenant's.
   final DialplanConfig dialplan;
@@ -584,10 +599,16 @@ final class AriConfig {
         'apps:<name>',
       );
     }
+    final tenant = json['tenant'];
+    if (tenant != null &&
+        (tenant is! String || TenantId.tryParse(tenant) == null)) {
+      throw FormatException('$where.tenant must be a tenant id');
+    }
     return AriKey(
       name: name,
       sha256: hash as String,
       roles: roles.cast<String>().toSet(),
+      tenant: tenant == null ? null : TenantId(tenant as String),
     );
   }
 

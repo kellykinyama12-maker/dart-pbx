@@ -55,8 +55,24 @@ void ariPbxMetrics(
   int? rssBytes,
   int mediaWorkers = 0,
   int sipWorkers = 0,
+  Map<TenantId, int> tenantCalls = const {},
+  Map<TenantId, int> tenantCallsStarted = const {},
   DateTime? now,
 }) {
+  // Per tenant, when there are tenants besides the default one.
+  if (tenantCallsStarted.keys.any((t) => !t.isDefault) ||
+      tenantCalls.keys.any((t) => !t.isDefault)) {
+    for (final t in {...tenantCalls.keys, ...tenantCallsStarted.keys}) {
+      out.gauge('pabx_tenant_calls', 'Calls in progress, by tenant.',
+          tenantCalls[t] ?? 0,
+          labels: {'tenant': t.value});
+    }
+    for (final MapEntry(key: t, value: n) in tenantCallsStarted.entries) {
+      out.counter('pabx_tenant_calls_started_total',
+          'Calls started since the PBX started, by tenant.', n,
+          labels: {'tenant': t.value});
+    }
+  }
   out
     ..gauge('pabx_info', 'Build version.', 1, labels: {'version': pabxVersion})
     ..gauge(

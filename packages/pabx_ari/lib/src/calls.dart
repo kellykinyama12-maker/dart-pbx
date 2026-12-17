@@ -15,10 +15,19 @@ final class AriCalls {
 
   int get count => _byCallId.length;
 
+  /// Calls in progress per tenant.
+  Map<TenantId, int> countByTenant() {
+    final out = <TenantId, int>{};
+    for (final c in _byCallId.values) {
+      out[c.tenant] = (out[c.tenant] ?? 0) + 1;
+    }
+    return out;
+  }
+
   void onEvent(PabxEvent e) {
     switch (e) {
       case CallStarted():
-        _byCallId[e.callId] = _Call(++_next, e.callId, e.at, e.to)
+        _byCallId[e.callId] = _Call(++_next, e.callId, e.at, e.to, e.tenant)
           ..caller = _Party(
             endpoint: switch ((e.callerExtension, e.fromTrunk)) {
               (final x?, _) => 'extension/${x.value}',
@@ -80,14 +89,17 @@ final class AriCalls {
   static String? _user(String uri) =>
       RegExp(r'^sips?:([^@;>]+)@').firstMatch(uri)?.group(1);
 
-  /// Every channel, oldest call first.
-  List<Map<String, Object?>> channels({String? callId}) => [
+  /// Every channel, oldest call first; only [tenant]'s when given.
+  List<Map<String, Object?>> channels({String? callId, TenantId? tenant}) => [
         for (final c in _byCallId.values)
-          if (callId == null || c.callId == callId) ...c.channels(),
+          if ((callId == null || c.callId == callId) &&
+              (tenant == null || c.tenant == tenant))
+            ...c.channels(),
       ];
 
-  Map<String, Object?>? channel(String id) {
+  Map<String, Object?>? channel(String id, {TenantId? tenant}) {
     for (final c in _byCallId.values) {
+      if (tenant != null && c.tenant != tenant) continue;
       for (final ch in c.channels()) {
         if (ch['id'] == id) return ch;
       }
@@ -95,13 +107,14 @@ final class AriCalls {
     return null;
   }
 
-  List<Map<String, Object?>> bridges() => [
+  List<Map<String, Object?>> bridges({TenantId? tenant}) => [
         for (final c in _byCallId.values)
-          if (c.bridge() case final b?) b,
+          if (tenant == null || c.tenant == tenant)
+            if (c.bridge() case final b?) b,
       ];
 
-  Map<String, Object?>? bridge(String id) {
-    for (final b in bridges()) {
+  Map<String, Object?>? bridge(String id, {TenantId? tenant}) {
+    for (final b in bridges(tenant: tenant)) {
       if (b['id'] == id) return b;
     }
     return null;
@@ -130,9 +143,10 @@ final class _Party {
 }
 
 final class _Call {
-  _Call(this.n, this.callId, this.startedAt, this.dialled);
+  _Call(this.n, this.callId, this.startedAt, this.dialled, this.tenant);
 
   final int n;
+  final TenantId tenant;
   final String callId;
   final DateTime startedAt;
   final String dialled;
@@ -160,6 +174,7 @@ final class _Call {
   ) =>
       {
         'id': id,
+        if (!tenant.isDefault) 'tenant': tenant.value,
         'name': '${party.endpoint ?? 'external'}/$id',
         'state': answeredAt == null ? 'Ring' : 'Up',
         'call_id': callId,
@@ -177,6 +192,7 @@ final class _Call {
     final parked = parkSlot != null;
     return {
       'id': _bridgeId,
+      if (!tenant.isDefault) 'tenant': tenant.value,
       'technology': 'b2bua',
       'bridge_type': parked ? 'holding' : 'mixing',
       'bridge_class': parked ? 'park' : 'call',

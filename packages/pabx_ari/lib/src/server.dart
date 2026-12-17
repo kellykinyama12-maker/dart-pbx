@@ -151,24 +151,34 @@ final class AriServer {
           AriRoles.read,
         ),
       ['channels'] when res != null => (
-          (HttpRequest r, AriKey? _) => _json(
+          (HttpRequest r, AriKey? k) => _json(
                 r,
-                res.calls.channels(callId: r.uri.queryParameters['call_id']),
+                res.calls.channels(
+                  callId: r.uri.queryParameters['call_id'],
+                  tenant: k?.tenant,
+                ),
               ),
           AriRoles.read,
         ),
       ['channels', final id] when res != null => (
-          (HttpRequest r, AriKey? _) =>
-              _found(r, res.calls.channel(id), 'no such channel'),
+          (HttpRequest r, AriKey? k) => _found(
+                r,
+                res.calls.channel(id, tenant: k?.tenant),
+                'no such channel',
+              ),
           AriRoles.read,
         ),
       ['bridges'] when res != null => (
-          (HttpRequest r, AriKey? _) => _json(r, res.calls.bridges()),
+          (HttpRequest r, AriKey? k) =>
+              _json(r, res.calls.bridges(tenant: k?.tenant)),
           AriRoles.read,
         ),
       ['bridges', final id] when res != null => (
-          (HttpRequest r, AriKey? _) =>
-              _found(r, res.calls.bridge(id), 'no such bridge'),
+          (HttpRequest r, AriKey? k) => _found(
+                r,
+                res.calls.bridge(id, tenant: k?.tenant),
+                'no such bridge',
+              ),
           AriRoles.read,
         ),
       ['cdrs'] when cdrs != null => (_cdrs, AriRoles.read),
@@ -249,8 +259,26 @@ final class AriServer {
           'ari: key "${key.name}" from $peer lacks role $role for ${req.uri.path}');
       return _problem(req, HttpStatus.forbidden, detail: 'needs role $role');
     }
+    // A tenant's key: its calls, events and records only; endpoints,
+    // lamps, originate, metrics and system are the platform's.
+    if (key.tenant != null && !_forTenants(segs.sublist(1), req.method)) {
+      onLog?.call('warn',
+          'ari: tenant key "${key.name}" from $peer refused ${req.uri.path}');
+      return _problem(req, HttpStatus.forbidden,
+          detail: 'not available to tenant keys');
+    }
     return handler(req, key);
   }
+
+  /// What a tenant's key may use (scoped to its tenant by the handlers).
+  static bool _forTenants(List<String> path, String method) =>
+      switch ((method, path)) {
+        ('GET', ['events'] || ['cdrs']) => true,
+        ('GET', ['channels', ...] || ['bridges', ...]) => true,
+        ('DELETE', ['channels', _]) => true,
+        ('POST', ['channels', _, 'redirect' || 'park']) => true,
+        _ => false,
+      };
 
   /// `POST /channels`: click-to-dial.
   Future<void> _originate(HttpRequest req, AriKey? key) async {
@@ -366,10 +394,11 @@ final class AriServer {
   /// The channel [id] of an answered two-party call, or a problem sent.
   Future<Map<String, Object?>?> _bridgedChannel(
     HttpRequest req,
+    AriKey? key,
     String id,
   ) async {
     final calls = resources!.calls;
-    final ch = calls.channel(id);
+    final ch = calls.channel(id, tenant: key?.tenant);
     if (ch == null) {
       await _problem(req, HttpStatus.notFound, detail: 'no such channel');
       return null;
@@ -403,7 +432,7 @@ final class AriServer {
           detail: 'give extension (1-32 digits, *, # or +) or '
               'endpoint extension/<number>');
     }
-    final ch = await _bridgedChannel(req, id);
+    final ch = await _bridgedChannel(req, key, id);
     if (ch == null) return;
     final callId = ch['call_id']! as String;
     try {
@@ -437,7 +466,7 @@ final class AriServer {
       return _problem(req, HttpStatus.badRequest,
           detail: 'slot must be a string');
     }
-    final ch = await _bridgedChannel(req, id);
+    final ch = await _bridgedChannel(req, key, id);
     if (ch == null) return;
     final callId = ch['call_id']! as String;
     final String parkedIn;
@@ -457,7 +486,7 @@ final class AriServer {
 
   /// `DELETE /channels/{id}`: ends the channel's call.
   Future<void> _hangup(HttpRequest req, AriKey? key, String id) async {
-    final ch = resources!.calls.channel(id);
+    final ch = resources!.calls.channel(id, tenant: key?.tenant);
     if (ch == null) {
       return _problem(req, HttpStatus.notFound, detail: 'no such channel');
     }
@@ -679,6 +708,7 @@ final class AriServer {
         until: time('until'),
         number: q['number'],
         limit: limit,
+        tenant: key?.tenant,
       ))
         r.toJson(),
     ]);
@@ -761,10 +791,11 @@ final class AriServer {
           '${subscribe == null ? '' : ' (${subscribe.join(',')})'}'
           '${since == null ? '' : ' since $since'}',
     );
+    final client = key;
     bool wanted(AriFrame f) =>
-        subscribe == null ||
         f.category == AriCategories.system ||
-        subscribe.contains(f.category);
+        (client.sees(f.tenant) &&
+            (subscribe == null || subscribe.contains(f.category)));
     var open = true;
     void send(AriFrame f) {
       if (!open || !wanted(f)) return;

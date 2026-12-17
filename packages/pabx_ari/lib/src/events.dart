@@ -34,11 +34,22 @@ abstract final class AriCategories {
 /// [category] it is subscribed by, when it happened, and its fields
 /// (snake_case, as in ARI; nulls are left out).
 final class AriEvent {
-  AriEvent(this.type, this.category, this.at, Map<String, Object?> fields)
-      : fields = {
+  AriEvent(
+    this.type,
+    this.category,
+    this.at,
+    Map<String, Object?> fields, {
+    TenantId? tenant,
+  })  : tenant = tenant == null || tenant.isDefault ? null : tenant,
+        fields = {
+          if (tenant != null && !tenant.isDefault) 'tenant': tenant.value,
           for (final MapEntry(:key, :value) in fields.entries)
             if (value != null) key: value,
         };
+
+  /// The tenant it is about (`tenant` in the JSON); `null` for the
+  /// default tenant and the platform (trunks, security, system).
+  final TenantId? tenant;
 
   final String type;
   final String category;
@@ -57,7 +68,12 @@ final class AriEvent {
       };
 
   /// A PBX event ([EventBus]); [calls] names a DTMF digit's channel.
-  factory AriEvent.of(PabxEvent e, {AriCalls? calls}) => switch (e) {
+  factory AriEvent.of(PabxEvent e, {AriCalls? calls}) {
+    final x = _of(e, calls);
+    return AriEvent(x.type, x.category, x.at, x.fields, tenant: e.tenant);
+  }
+
+  static AriEvent _of(PabxEvent e, AriCalls? calls) => switch (e) {
         DeviceRegistered(:final extension, :final contact, :final expires) =>
           AriEvent('DeviceRegistered', AriCategories.registrations, e.at, {
             'extension': extension.value,
@@ -148,8 +164,13 @@ final class AriEvent {
       });
 
   /// A finished call's record, in the CDR webhook's format.
-  factory AriEvent.cdr(CdrRecord r) =>
-      AriEvent('CallRecord', AriCategories.cdr, r.endedAt, {'cdr': r.toJson()});
+  factory AriEvent.cdr(CdrRecord r) => AriEvent(
+        'CallRecord',
+        AriCategories.cdr,
+        r.endedAt,
+        {'cdr': r.toJson()},
+        tenant: r.tenant,
+      );
 
   /// The SIP guard saw a scanner or a failed authentication.
   factory AriEvent.guard({
@@ -168,7 +189,12 @@ final class AriEvent {
 }
 
 /// A numbered event, encoded once for every client.
-typedef AriFrame = ({int sequence, String category, String json});
+typedef AriFrame = ({
+  int sequence,
+  String category,
+  String json,
+  TenantId? tenant,
+});
 
 /// Numbers events, keeps the last [capacity] for clients that reconnect,
 /// and streams new ones ([live]).
@@ -203,6 +229,7 @@ final class AriEventLog {
       sequence: seq,
       category: event.category,
       json: jsonEncode(event.toJson(seq, server)),
+      tenant: event.tenant,
     );
     _buffer.add(frame);
     if (_buffer.length > capacity) _buffer.removeFirst();
@@ -230,6 +257,7 @@ final class AriEventLog {
 
   AriFrame _lost(int sequence, int? firstLost, int? lastLost) => (
         sequence: sequence,
+        tenant: null,
         category: AriCategories.system,
         json: jsonEncode(
           AriEvent('EventsLost', AriCategories.system, DateTime.now(), {

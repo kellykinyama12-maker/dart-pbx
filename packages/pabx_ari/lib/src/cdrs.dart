@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:pabx_cdr/pabx_cdr.dart';
+import 'package:pabx_core/pabx_core.dart';
 
 /// The last [capacity] call records, for `GET /ari/cdrs`. (Older ones are
 /// in the CDR CSV and webhook; a queryable history comes with the SQL
@@ -22,12 +23,13 @@ final class AriCdrLog {
 
   /// Newest first: records that ended in [since]..[until] and involve
   /// [number] (caller or answering extension, dialled number, or in the
-  /// caller's URI), at most [limit].
+  /// caller's URI), of [tenant] when given, at most [limit].
   List<CdrRecord> query({
     DateTime? since,
     DateTime? until,
     String? number,
     int limit = 100,
+    TenantId? tenant,
   }) {
     bool involves(CdrRecord r) =>
         number == null ||
@@ -40,6 +42,7 @@ final class AriCdrLog {
       if (out.length >= limit) break;
       if (since != null && r.endedAt.isBefore(since)) continue;
       if (until != null && r.endedAt.isAfter(until)) continue;
+      if (tenant != null && r.tenant != tenant) continue;
       if (involves(r)) out.add(r);
     }
     return out;

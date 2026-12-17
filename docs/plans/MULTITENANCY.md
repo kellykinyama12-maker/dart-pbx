@@ -185,7 +185,7 @@ extension numbers.
 | T0 ✅ | **Model and default tenant.** `TenantId`, `Tenant`, `tenant` on events and CDRs, `PabxStore.tenant(id)`, platform section and YAML `tenants:` with the top-level form as `default`. No behaviour change. | Every existing test passes unchanged; config tests for both forms. |
 | T1 🟨 | **Teams hosting.** Teams carrier trunk and derived trunks: tenant from the derived-trunk FQDN, per-tenant Contact FQDN toward Teams, one keepalive, wildcard certificate; shared carrier trunk with the global DID index; per-tenant number translation and caller ID. | Loopback: two tenants on two derived FQDNs (self-signed wildcard), a shared carrier trunk delivering each tenant's DIDs to its Teams and Teams calls going out with the right Contact; a call to the other tenant's DID goes as a DID call. Then one live customer Microsoft tenant on the SBC. |
 | T2 ✅ | **Phones per tenant.** Tenant from the SIP domain, per-tenant realm and auth, registrar and BLF per domain, router and dial plan scoped, activity / park / pickup keyed by tenant, also on call workers. | Testkit: tenants A and B both with extensions 100 and 101 register and call within their tenant; 100@A cannot reach 101@B by extension; BLF and park stay separate; with 0 and 2 call workers. |
-| T3 | **Control plane.** Tenant-scoped ARI keys and events, OpenAPI `tenant`, per-tenant CDR sinks, state file and metrics labels. | ARI contract tests; a tenant key never sees another tenant's calls or CDRs. |
+| T3 ✅ | **Control plane.** Tenant-scoped ARI keys and events, OpenAPI `tenant`, per-tenant CDR sinks, state file and metrics labels. | ARI contract tests; a tenant key never sees another tenant's calls or CDRs. |
 | T4 | **Limits and isolation.** Per-tenant quotas (3.6), per-tenant guard budget. | Quota tests; a flooding tenant does not raise the other tenant's call setup time beyond the perf gate's limits. |
 | T5 | **Provisioning.** Tenant CRUD via the admin API with live reload; onboarding runbook for a hosted Teams customer (DNS for `<id>.<base domain>`, the customer adds and activates the subdomain, adds it to its voice routes as a derived trunk, numbers assigned). | A tenant is added, used and removed without a restart; docs in `docs/manual`. |
 
@@ -233,6 +233,21 @@ CDRs, tenant-scoped store (DIDs and domains owned once) with snapshots,
   to the worker with that call, and feeds tenant busy lamps. Tested with
   2 workers for a tenant whose users and numbers repeat the default
   tenant's.
+
+**T3 done**:
+- ARI keys may belong to a tenant (`tenant:` on the key). A tenant's
+  key gets only its tenant's events, channels, bridges and call
+  records, and may hang up, redirect and park only its own channels.
+  Everything else (endpoints, lamps, originate, metrics, system) is the
+  platform's: 403. Platform keys see everything, with `tenant` on what
+  belongs to a tenant other than the default one (in the OpenAPI
+  contract).
+- Each tenant can have its own CDR CSV and webhook (`cdr:` in its
+  entry), besides the PBX's, which get every record.
+- Metrics `pabx_tenant_calls` and `pabx_tenant_calls_started_total`,
+  labelled by tenant, when there are tenants.
+- Not per tenant yet: the run-time state file (DND and forwarding set
+  through the ARI), since tenant keys can't change endpoints.
 
 Left for T1: one live customer Microsoft tenant (it confirms the
 Request-URI host Teams uses toward a derived trunk). A tenant's calls

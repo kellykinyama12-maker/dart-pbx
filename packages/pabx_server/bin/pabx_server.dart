@@ -219,6 +219,10 @@ Future<void> main(List<String> args) async {
       : MediaAnchor(client: mediaClient, defaultFlags: sipPhoneFlags);
 
   final events = EventBus();
+  final callsStarted = <TenantId, int>{};
+  events.on<CallStarted>().listen(
+        (e) => callsStarted[e.tenant] = (callsStarted[e.tenant] ?? 0) + 1,
+      );
   final configDir = File(configPath).absolute.parent.path;
   final cdr = config.cdr;
   // Before the CDR recorder, so ARI clients get a call's CallEnded
@@ -242,6 +246,19 @@ Future<void> main(List<String> args) async {
         CsvCdrSink(File(p.normalize(p.join(configDir, csv)))),
       if (cdr.webhook case final url?)
         WebhookCdrSink(url, headers: cdr.webhookHeaders),
+      // Each tenant's own records.
+      for (final t in config.tenants) ...[
+        if (t.cdr.csvPath case final csv?)
+          TenantCdrSink(
+            t.tenant.id,
+            CsvCdrSink(File(p.normalize(p.join(configDir, csv)))),
+          ),
+        if (t.cdr.webhook case final url?)
+          TenantCdrSink(
+            t.tenant.id,
+            WebhookCdrSink(url, headers: t.cdr.webhookHeaders),
+          ),
+      ],
     ],
     onError: (e, st) => _log('error', 'cdr: $e'),
   );
@@ -376,6 +393,8 @@ Future<void> main(List<String> args) async {
           rssBytes: ProcessInfo.currentRss,
           mediaWorkers: mediaWorkers,
           sipWorkers: sipWorkers,
+          tenantCalls: ariCalls.countByTenant(),
+          tenantCallsStarted: callsStarted,
         ),
         onLog: _log,
       );

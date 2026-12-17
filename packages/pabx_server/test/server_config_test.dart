@@ -120,6 +120,55 @@ tenants:
       }
     });
 
+    test('tenants: their own CDR sinks and ARI keys', () {
+      const key = '0123456789abcdef0123456789abcdef'
+          '0123456789abcdef0123456789abcdef';
+      String yaml(String tenantOfKey) => '''
+pbx: {domain: pbx.example.com}
+ari:
+  keys:
+    - {name: ops, tokenSha256: '$key', roles: [admin]}
+    - {name: crm, tokenSha256: '${key.replaceFirst('0', '1')}', roles: [read], tenant: $tenantOfKey}
+tenants:
+  - id: zesco
+    cdr: {csv: data/zesco.csv, webhook: 'https://crm.zesco.test/cdr'}
+''';
+      final config = PabxServerConfig.parseYaml(yaml('zesco'));
+      expect(config.tenants.single.cdr.csvPath, 'data/zesco.csv');
+      expect(config.tenants.single.cdr.webhook?.host, 'crm.zesco.test');
+      expect(config.ari!.keys.map((k) => k.tenant?.value), [null, 'zesco']);
+      expect(
+          () => PabxServerConfig.parseYaml(yaml('acme')), throwsFormatException,
+          reason: 'a key of a tenant that is not configured');
+    });
+
+    test('per-tenant metrics, only when there are tenants', () {
+      String text(Map<TenantId, int> started) {
+        final out = PrometheusText();
+        ariPbxMetrics(out,
+            startedAt: DateTime.utc(2026),
+            activeCalls: 0,
+            ringingCalls: 0,
+            tenantCalls: {TenantId('zesco'): 2},
+            tenantCallsStarted: started);
+        return '$out';
+      }
+
+      final t = text({TenantId.defaultTenant: 5, TenantId('zesco'): 3});
+      expect(t, contains('pabx_tenant_calls{tenant="zesco"} 2'));
+      expect(t, contains('pabx_tenant_calls{tenant="default"} 0'));
+      expect(t, contains('pabx_tenant_calls_started_total{tenant="zesco"} 3'));
+      expect(
+          t, contains('pabx_tenant_calls_started_total{tenant="default"} 5'));
+      final out = PrometheusText();
+      ariPbxMetrics(out,
+          startedAt: DateTime.utc(2026),
+          activeCalls: 0,
+          ringingCalls: 0,
+          tenantCallsStarted: {TenantId.defaultTenant: 5});
+      expect('$out', isNot(contains('pabx_tenant')));
+    });
+
     test('reads the cdr section and rejects bad values', () {
       final config = PabxServerConfig.parseYaml('''
 pbx: {domain: pbx.test}

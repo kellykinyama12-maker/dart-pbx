@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:pabx_ari/pabx_ari.dart';
 import 'package:pabx_ari_client/pabx_ari_client.dart';
 import 'package:pabx_call/pabx_call.dart';
+import 'package:pabx_cdr/pabx_cdr.dart';
 import 'package:pabx_core/pabx_core.dart';
 import 'package:test/test.dart';
 
@@ -11,6 +12,7 @@ import 'fake_pbx.dart';
 import 'openapi.dart';
 
 const _key = 'read-key-0123456789';
+const _zescoKey = 'zesco-key-0123456789';
 
 /// The read-only resources (stage A1) over HTTP: every response checked
 /// against docs/api/openapi.yaml, and through the typed client.
@@ -44,6 +46,12 @@ void main() {
     server = AriServer(
       keys: AriKeyring([
         AriKey(name: 't', sha256: hashAriKey(_key), roles: {AriRoles.read}),
+        AriKey(
+          name: 'z',
+          sha256: hashAriKey(_zescoKey),
+          roles: {AriRoles.read, AriRoles.calls},
+          tenant: TenantId('zesco'),
+        ),
       ]),
       events: AriEventLog(),
       system: () => {},
@@ -63,13 +71,18 @@ void main() {
     await server.close();
   });
 
-  Future<(int, Object?)> get(String path) async {
+  Future<(int, Object?)> get(
+    String path, {
+    String key = _key,
+    String method = 'GET',
+  }) async {
     final http = HttpClient();
     try {
-      final req = await http.getUrl(
+      final req = await http.openUrl(
+        method,
         Uri.parse('http://127.0.0.1:${server.port}/ari/$path'),
       );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_key');
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
       final res = await req.close();
       return (res.statusCode, jsonDecode(await utf8.decodeStream(res)));
     } finally {
@@ -97,6 +110,53 @@ void main() {
       problems.addAll(api.validate(body, api.okSchema(specPath), path));
     }
     expect(problems, isEmpty);
+  });
+
+  test("a tenant's key: its channels and records only, each documented",
+      () async {
+    // A call and a record of tenant zesco.
+    final zesco = TenantId('zesco');
+    calls.onEvent(CallStarted(at,
+        tenant: zesco,
+        callId: 'z1',
+        from: 'sip:+260977000009@carrier',
+        to: '+260211000500',
+        fromTrunk: TrunkId('carrier'),
+        toTrunk: TrunkId('teams')));
+    cdrs.add(CdrRecord(
+      tenant: zesco,
+      callId: 'z1-old',
+      startedAt: at,
+      endedAt: at,
+      from: 'sip:+260977000009@carrier',
+      dialled: '+260211000500',
+      disposition: CallDisposition.answered,
+    ));
+    final problems = <String>[];
+    final (status, channels) = await get('channels', key: _zescoKey);
+    expect(status, 200);
+    expect([for (final c in channels! as List) (c as Map)['call_id']], ['z1']);
+    expect(((channels as List).single as Map)['tenant'], 'zesco');
+    problems.addAll(api.validate(channels, api.okSchema('/channels'), 'ch'));
+    final (_, records) = await get('cdrs', key: _zescoKey);
+    expect(
+        [for (final r in records! as List) (r as Map)['callId']], ['z1-old']);
+    problems.addAll(api.validate(records, api.okSchema('/cdrs'), 'cdrs'));
+    expect(problems, isEmpty);
+
+    // Others' channels don't exist for it; platform resources are refused.
+    expect((await get('channels/ch1a', key: _zescoKey)).$1, 404);
+    expect(
+        (await get('channels/ch1a', key: _zescoKey, method: 'DELETE')).$1, 404);
+    for (final path in ['endpoints', 'deviceStates', 'metrics']) {
+      expect((await get(path, key: _zescoKey)).$1, 403, reason: path);
+    }
+    expect((await get('channels', key: _zescoKey, method: 'POST')).$1, 403,
+        reason: 'originate is the platform\'s');
+    // The platform key sees the tenant's call, marked.
+    final (_, every) = await get('channels');
+    expect([for (final c in every! as List) (c as Map)['tenant']],
+        contains('zesco'));
   });
 
   test('the typed client', () async {

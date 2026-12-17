@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:pabx_core/pabx_core.dart';
+
 import 'record.dart';
 
 /// Where finished [CdrRecord]s go. [write] failures are reported through
@@ -11,6 +13,23 @@ abstract interface class CdrSink {
 
   /// Finishes pending writes and releases resources.
   Future<void> close();
+}
+
+/// Passes on only [tenant]'s records to [inner]: a tenant's own CSV or
+/// webhook (docs/plans/MULTITENANCY.md, T3).
+final class TenantCdrSink implements CdrSink {
+  TenantCdrSink(this.tenant, this.inner);
+
+  final TenantId tenant;
+  final CdrSink inner;
+
+  @override
+  Future<void> write(CdrRecord record) async {
+    if (record.tenant == tenant) await inner.write(record);
+  }
+
+  @override
+  Future<void> close() => inner.close();
 }
 
 /// Calls [onRecord] for every record, e.g. to log it.

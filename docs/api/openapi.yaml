@@ -19,6 +19,13 @@ info:
     redirect and park; extension features (DND, call waiting,
     forwarding); custom lamps.
     Writes need role `calls` and are logged with the key's name.
+
+    Tenants (docs/plans/MULTITENANCY.md): a key configured with a
+    `tenant` sees only that tenant's events, channels, bridges and call
+    records, and may hang up, redirect and park only its channels;
+    everything else answers 403 to it. Other keys are the platform's and
+    see everything; what belongs to a tenant other than the default one
+    carries `tenant`.
 servers:
   - url: https://{host}:8088/ari
     variables:
@@ -699,6 +706,7 @@ components:
         category:
           type: string
           enum: [registrations, calls, cdr, trunks, security, system, endpoints]
+        tenant: {type: string, description: The tenant it belongs to (docs/plans/MULTITENANCY.md); absent for the default tenant and the platform.}
       discriminator:
         propertyName: type
       oneOf:
@@ -904,6 +912,7 @@ components:
         dialplan, creationtime]
       properties:
         id: {type: string}
+        tenant: {type: string, description: The tenant it belongs to (docs/plans/MULTITENANCY.md); absent for the default tenant and the platform.}
         name: {type: string}
         state: {type: string, enum: [Ring, Up]}
         call_id: {type: string, description: A-leg SIP Call-ID.}
@@ -934,6 +943,7 @@ components:
         channels, creationtime]
       properties:
         id: {type: string}
+        tenant: {type: string, description: The tenant it belongs to (docs/plans/MULTITENANCY.md); absent for the default tenant and the platform.}
         technology: {type: string, enum: [b2bua]}
         bridge_type: {type: string, enum: [mixing, holding]}
         bridge_class: {type: string, enum: [call, park]}
@@ -949,6 +959,7 @@ components:
       required: [callId, startedAt, endedAt, from, dialled, disposition,
         ringSeconds, talkSeconds, transfers]
       properties:
+        tenant: {type: string, description: The tenant it belongs to (docs/plans/MULTITENANCY.md); absent for the default tenant and the platform.}
         callId: {type: string}
         startedAt: {type: string, format: date-time}
         answeredAt: {type: string, format: date-time}

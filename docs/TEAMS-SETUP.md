@@ -435,6 +435,11 @@ tenants:
         - {pattern: '_+.', trunk: carrier}
     inboundRoutes:                     # its numbers: carrier -> its Teams
       - {number: '+260211000500', trunk: teams}
+    cdr: {webhook: 'https://billing.zesco.example/cdr'}   # its own records
+
+ari:
+  keys:                                # a key for the customer's own apps:
+    - {name: zesco-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: zesco}
 ```
 
 What the PBX does for a tenant:
@@ -452,7 +457,10 @@ What the PBX does for a tenant:
   to every tenant's rules. A trunk call only dials out on other numbers
   when the trunk has `dialOut` (`type: teams` has it; carriers don't, so
   nobody can relay calls through the SBC).
-- CDRs carry the tenant (`tenant` in the JSON).
+- CDRs carry the tenant (`tenant` in the JSON); a tenant's `cdr:` gets
+  only its own records. An ARI key with `tenant:` sees and controls only
+  that tenant's calls, events and records. Metrics count calls per
+  tenant (`pabx_tenant_calls`, `pabx_tenant_calls_started_total`).
 
 **Per customer, in the customer's Microsoft tenant** (a Global
 Administrator does this):

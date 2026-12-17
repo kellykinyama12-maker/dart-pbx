@@ -183,6 +183,26 @@ void main() {
     });
   });
 
+  test("TenantCdrSink passes on only its tenant's records", () async {
+    final got = <String>[];
+    final sink = TenantCdrSink(
+        TenantId('zesco'), CallbackCdrSink((r) => got.add(r.callId)));
+    CdrRecord rec(String id, TenantId t) => CdrRecord(
+          tenant: t,
+          callId: id,
+          startedAt: _at(0),
+          endedAt: _at(1),
+          from: 'a',
+          dialled: '101',
+          disposition: CallDisposition.answered,
+        );
+    await sink.write(rec('d', TenantId.defaultTenant));
+    await sink.write(rec('z', TenantId('zesco')));
+    await sink.write(rec('a', TenantId('acme')));
+    expect(got, ['z']);
+    await sink.close();
+  });
+
   group('CsvCdrSink', () {
     late Directory dir;
     setUp(() async => dir = await Directory.systemTemp.createTemp('cdr'));

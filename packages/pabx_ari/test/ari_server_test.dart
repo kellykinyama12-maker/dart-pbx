@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 const _readKey = 'read-key-0123456789';
 const _eventsKey = 'events-key-0123456789';
 const _adminKey = 'admin-key-0123456789';
+const _zescoKey = 'zesco-key-0123456789';
 
 AriEvent _registered(String ext) => AriEvent.of(
       DeviceRegistered(
@@ -20,9 +21,11 @@ AriEvent _registered(String ext) => AriEvent.of(
       ),
     );
 
-AriEvent _ended(String id) => AriEvent.of(
+AriEvent _ended(String id, {TenantId tenant = TenantId.defaultTenant}) =>
+    AriEvent.of(
       CallEnded(
         DateTime.utc(2026, 12, 10),
+        tenant: tenant,
         callId: id,
         disposition: CallDisposition.answered,
       ),
@@ -50,6 +53,12 @@ void main() {
             name: 'ops',
             sha256: hashAriKey(_adminKey),
             roles: {AriRoles.admin},
+          ),
+          AriKey(
+            name: 'zesco-crm',
+            sha256: hashAriKey(_zescoKey),
+            roles: {AriRoles.admin},
+            tenant: TenantId('zesco'),
           ),
         ]),
         events: log,
@@ -212,6 +221,36 @@ void main() {
       expect(got.single['call_id'], 'c1');
       expect(got.single.server, 'boot1');
       await sub.cancel();
+      await _until(() => server.clientCount == 0);
+    });
+
+    test("a tenant's key gets only its tenant's events; others all of them",
+        () async {
+      final mine = <AriEventMessage>[];
+      final all = <AriEventMessage>[];
+      final subs = [
+        client(_zescoKey).events().listen(mine.add),
+        client(_adminKey).events().listen(all.add),
+      ];
+      await _until(() => server.clientCount == 2);
+
+      log
+        ..add(_registered('100'))
+        ..add(_ended('d1'))
+        ..add(_ended('z1', tenant: TenantId('zesco')))
+        ..add(_ended('a1', tenant: TenantId('acme')));
+
+      await _until(() => all.length == 4 && mine.isNotEmpty);
+      expect(mine.map((e) => e['call_id']), ['z1']);
+      expect(mine.single['tenant'], 'zesco');
+      expect(all.map((e) => e['tenant']), [null, null, 'zesco', 'acme']);
+      // Its REST is scoped too: no system, metrics or endpoints.
+      final (status, problem, _) = await get('system', key: _zescoKey);
+      expect(status, 403);
+      expect(problem['detail'], 'not available to tenant keys');
+      for (final s in subs) {
+        await s.cancel();
+      }
       await _until(() => server.clientCount == 0);
     });
 
