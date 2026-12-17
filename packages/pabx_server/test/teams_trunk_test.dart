@@ -105,7 +105,7 @@ void main() {
   late RawDatagramSocket phone;
   late RawDatagramSocket carrier;
   late int tlsPort;
-  final zesco = TenantId('zesco');
+  final nexus = TenantId('nexus');
 
   setUp(() async {
     teams = await _FakeTeams.bind();
@@ -116,8 +116,8 @@ void main() {
     // to its Teams; its Teams users call out through the carrier.
     await store.trunks.put(
         Trunk(id: TrunkId('carrier'), host: '127.0.0.3', port: carrier.port));
-    await store.tenants.put(Tenant(id: zesco, name: 'ZESCO'));
-    await store.tenant(zesco).inboundRoutes.put(InboundRoute(
+    await store.tenants.put(Tenant(id: nexus, name: 'Nexus'));
+    await store.tenant(nexus).inboundRoutes.put(InboundRoute(
         number: E164Number('+260211000500'), trunk: TrunkId('teams')));
     await store.extensions.put(
       Extension(
@@ -182,7 +182,7 @@ void main() {
         ],
       ),
       tenantDialplans: {
-        zesco: DialplanConfig(outboundRules: [
+        nexus: DialplanConfig(outboundRules: [
           OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('carrier')),
         ]),
       },
@@ -432,7 +432,7 @@ void main() {
     expect(req.firstHeader('allow')!.value(), isNot(contains('REFER')));
   });
 
-  group('a hosted tenant (derived trunk ${'zesco.$_fqdn'})', () {
+  group('a hosted tenant (derived trunk ${'nexus.$_fqdn'})', () {
     /// What the carrier receives, decoded; it answers INVITEs with 200.
     StreamController<SipMessage> carrierAnswers() {
       final rx = StreamController<SipMessage>.broadcast();
@@ -492,9 +492,9 @@ void main() {
       final req = await invite.future.timeout(const Duration(seconds: 10));
       expect(req.requestUri, startsWith('sip:+260211000500@localhost:'));
       expect(req.parseContacts().single.toString(),
-          '<sip:pbx@zesco.$_fqdn:$tlsPort;transport=tls>',
+          '<sip:pbx@nexus.$_fqdn:$tlsPort;transport=tls>',
           reason: 'how Microsoft finds the customer tenant');
-      expect(req.parseFrom().uri.host, 'zesco.$_fqdn');
+      expect(req.parseFrom().uri.host, 'nexus.$_fqdn');
       expect(req.parseFrom().uri.user, '+260977000001');
     });
 
@@ -523,13 +523,13 @@ void main() {
           .firstWhere((m) => m is SipRequest && m.method == 'INVITE');
       final local = socket.port;
       socket.write(
-        'INVITE sip:+260977123456@zesco.$_fqdn:$tlsPort;user=phone;'
+        'INVITE sip:+260977123456@nexus.$_fqdn:$tlsPort;user=phone;'
         'transport=tls SIP/2.0\r\n'
         'Via: SIP/2.0/TLS 127.0.0.1:$local;branch=z9hG4bK-teams-2\r\n'
         'Max-Forwards: 70\r\n'
         'From: <sip:+260211000500@sip.pstnhub.microsoft.com;user=phone>'
         ';tag=ms\r\n'
-        'To: <sip:+260977123456@zesco.$_fqdn;user=phone>\r\n'
+        'To: <sip:+260977123456@nexus.$_fqdn;user=phone>\r\n'
         'Call-ID: teams-out-1\r\n'
         'CSeq: 1 INVITE\r\n'
         'Contact: <sip:sip.pstnhub.microsoft.com:$local;transport=tls>\r\n'
@@ -545,7 +545,7 @@ void main() {
       expect(
           RegExp(r'^contact: *(.*)$', multiLine: true, caseSensitive: false)
               .firstMatch(head.replaceAll('\r', ''))![1],
-          '<sip:pbx@zesco.$_fqdn:$tlsPort;transport=tls>');
+          '<sip:pbx@nexus.$_fqdn:$tlsPort;transport=tls>');
     });
   });
 }

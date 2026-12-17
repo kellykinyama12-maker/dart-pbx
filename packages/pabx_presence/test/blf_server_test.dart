@@ -60,7 +60,7 @@ final class _FakeTransport implements SipTransport {
       sent.whereType<SipRequest>().where((r) => r.method == 'NOTIFY').toList();
 }
 
-const _zesco = 'pbx.zesco.test';
+const _nexus = 'pbx.nexus.test';
 
 String _ha1(String user, [String realm = _domain]) => computeHa1(
       algorithm: DigestAlgorithm.md5,
@@ -79,7 +79,7 @@ void main() {
   late _FakeTransport transport;
   late InMemoryPabxStore store;
   late ExtensionActivity activity;
-  late ExtensionActivity zescoActivity;
+  late ExtensionActivity nexusActivity;
   late BlfServer blf;
   late FakeScheduler scheduler;
   final responder = DigestResponder();
@@ -96,22 +96,22 @@ void main() {
       );
     }
     activity = ExtensionActivity();
-    zescoActivity = ExtensionActivity();
-    final zesco = store.tenant(TenantId('zesco'));
+    nexusActivity = ExtensionActivity();
+    final nexus = store.tenant(TenantId('nexus'));
     for (final (n, u) in [('100', 'alice'), ('101', 'bob')]) {
-      await zesco.extensions.put(Extension(
+      await nexus.extensions.put(Extension(
           number: ExtensionNumber(n),
           sipUser: SipUser(u),
-          ha1: _ha1(u, _zesco)));
+          ha1: _ha1(u, _nexus)));
     }
-    final zescoTenant = BlfTenant(
-      domain: _zesco,
-      extensions: zesco.extensions,
-      activity: zescoActivity,
+    final nexusTenant = BlfTenant(
+      domain: _nexus,
+      extensions: nexus.extensions,
+      activity: nexusActivity,
       authenticator: DigestChallenger(
-        realm: _zesco,
+        realm: _nexus,
         passwordLookup:
-            extensionPasswordLookup(zesco.extensions, realm: _zesco),
+            extensionPasswordLookup(nexus.extensions, realm: _nexus),
       ),
     );
     scheduler = FakeScheduler();
@@ -128,7 +128,7 @@ void main() {
       contact: NameAddr.parse('<sip:pbx@127.0.0.1:5060>'),
       parkSlots: const ['701'],
       scheduler: scheduler,
-      tenantFor: (d) => d == _zesco ? zescoTenant : null,
+      tenantFor: (d) => d == _nexus ? nexusTenant : null,
     );
     await blf.start();
     cseq = 0;
@@ -137,7 +137,7 @@ void main() {
   tearDown(() async {
     await blf.stop();
     await activity.close();
-    await zescoActivity.close();
+    await nexusActivity.close();
     await transport.close();
   });
 
@@ -254,11 +254,11 @@ void main() {
   });
 
   test("a tenant's lamp follows only its own calls, in its domain", () async {
-    await subscribed('101', domain: _zesco);
-    expect(lastInfo().entity, 'sip:101@$_zesco');
+    await subscribed('101', domain: _nexus);
+    expect(lastInfo().entity, 'sip:101@$_nexus');
     final before = transport.notifies.length;
 
-    // The default tenant's 101 rings: not zesco's.
+    // The default tenant's 101 rings: not nexus's.
     final route = B2buaRoute(
       destination: _phone,
       requestUri: SipUri.parse('sip:bob@192.0.2.51'),
@@ -268,13 +268,13 @@ void main() {
     await _pump();
     expect(transport.notifies, hasLength(before));
 
-    zescoActivity.routed('z-1', targets: {route: ExtensionNumber('101')});
+    nexusActivity.routed('z-1', targets: {route: ExtensionNumber('101')});
     await _pump();
     expect(lastInfo().summary, DialogInfoState.early);
-    expect(lastInfo().entity, 'sip:101@$_zesco');
+    expect(lastInfo().entity, 'sip:101@$_nexus');
 
     // Custom lamps are not a tenant's.
-    transport.receive(subscribe('reception', domain: _zesco));
+    transport.receive(subscribe('reception', domain: _nexus));
     await _pump();
     expect(transport.responses.last.statusCode, 404);
   });

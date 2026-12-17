@@ -1129,7 +1129,7 @@ void main() {
               trunk: true,
             ),
           );
-          await bind('ivr', 'sip:ivr@10.1.101.155:5061;transport=tls');
+          await bind('ivr', 'sip:ivr@10.0.0.155:5061;transport=tls');
         });
 
         test('Teams numbers matching a pbx route reach it as dialled',
@@ -1149,7 +1149,7 @@ void main() {
           ))! as B2buaRoute;
 
           expect(route.requestUri.toString(),
-              'sip:4321@10.1.101.155:5061;transport=tls');
+              'sip:4321@10.0.0.155:5061;transport=tls');
           expect(route.to.uri.user, '4321');
           expect(route.from!.uri.user, '+15550100');
         });
@@ -1372,7 +1372,7 @@ void main() {
 
   group('tenants on shared trunks (Teams hosting)', () {
     const teamsIp = '52.112.0.10';
-    final zesco = TenantId('zesco');
+    final nexus = TenantId('nexus');
     final acme = TenantId('acme');
 
     setUp(() async {
@@ -1384,19 +1384,19 @@ void main() {
         dialOut: true,
       ));
       for (final (t, did) in [
-        (zesco, '+260211000500'),
+        (nexus, '+260211000500'),
         (acme, '+260211000600')
       ]) {
         await store.tenants.put(Tenant(id: t));
         await store.tenant(t).inboundRoutes.put(
             InboundRoute(number: E164Number(did), trunk: TrunkId('teams')));
       }
-      await store.tenant(zesco).inboundRoutes.put(InboundRoute(
+      await store.tenant(nexus).inboundRoutes.put(InboundRoute(
           number: E164Number('+260211000501'), target: ExtensionNumber('100')));
       buildRouter(const {
         TransportProtocol.udp
       }, {
-        zesco: DialplanConfig(outboundRules: [
+        nexus: DialplanConfig(outboundRules: [
           OutboundRule(pattern: DialPattern('_+.'), trunk: TrunkId('carrier')),
         ]),
       });
@@ -1414,10 +1414,10 @@ void main() {
       expect(route.destination.address, InternetAddress(teamsIp));
       expect(route.requestUri.user, '+260211000500');
       expect('${route.contact}',
-          '<sip:pbx@zesco.sbc1.example.com:5061;transport=tls>');
-      expect(route.from?.uri.host, 'zesco.sbc1.example.com');
+          '<sip:pbx@nexus.sbc1.example.com:5061;transport=tls>');
+      expect(route.from?.uri.host, 'nexus.sbc1.example.com');
       expect(route.from?.uri.user, '+260977000001');
-      expect(events.whereType<CallStarted>().single.tenant, zesco);
+      expect(events.whereType<CallStarted>().single.tenant, nexus);
     });
 
     test("Teams calls are the tenant's whose FQDN they address", () async {
@@ -1431,11 +1431,11 @@ void main() {
             source: _ep(teamsIp, 5061),
           ));
 
-      final out = (await fromTeams('zesco.sbc1.example.com'))! as B2buaRoute;
+      final out = (await fromTeams('nexus.sbc1.example.com'))! as B2buaRoute;
       expect(out.destination.address, InternetAddress(_carrierIp));
       expect(out.contact, isNull, reason: 'the carrier is not Teams');
       expect(out.from?.uri.user, '+260211000500');
-      expect(events.whereType<CallStarted>().last.tenant, zesco);
+      expect(events.whereType<CallStarted>().last.tenant, nexus);
 
       // acme's dial plan has no outbound rules; unknown FQDNs are refused.
       expect((await fromTeams('ACME.sbc1.example.com', id: 't2'))!,
@@ -1445,7 +1445,7 @@ void main() {
       // Refused calls are still recorded, in their tenant; an unknown
       // FQDN is nobody's call.
       expect(
-          events.whereType<CallStarted>().map((e) => e.tenant), [zesco, acme]);
+          events.whereType<CallStarted>().map((e) => e.tenant), [nexus, acme]);
     });
 
     test("a tenant's DID never rings another tenant's phone", () async {

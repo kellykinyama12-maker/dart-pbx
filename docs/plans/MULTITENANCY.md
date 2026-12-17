@@ -47,7 +47,7 @@ caller resolution, `ExtensionActivity`), which is where tenancy goes in.
 
 ### 3.1 A tenant is an id with domains
 
-- `TenantId` (typed, like `TrunkId`; a short label such as `zesco`) and
+- `TenantId` (typed, like `TrunkId`; a short label such as `nexus`) and
   `Tenant` in `pabx_core`: id, name, **domains**, limits (3.6), and its
   own `DialplanConfig`. As in Teams, the tenant is not its domain; its
   domains are how traffic is matched to it:

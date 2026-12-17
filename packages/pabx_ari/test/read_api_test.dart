@@ -12,7 +12,7 @@ import 'fake_pbx.dart';
 import 'openapi.dart';
 
 const _key = 'read-key-0123456789';
-const _zescoKey = 'zesco-key-0123456789';
+const _nexusKey = 'nexus-key-0123456789';
 
 /// The read-only resources (stage A1) over HTTP: every response checked
 /// against docs/api/openapi.yaml, and through the typed client.
@@ -48,9 +48,9 @@ void main() {
         AriKey(name: 't', sha256: hashAriKey(_key), roles: {AriRoles.read}),
         AriKey(
           name: 'z',
-          sha256: hashAriKey(_zescoKey),
+          sha256: hashAriKey(_nexusKey),
           roles: {AriRoles.read, AriRoles.calls},
-          tenant: TenantId('zesco'),
+          tenant: TenantId('nexus'),
         ),
       ]),
       events: AriEventLog(),
@@ -114,17 +114,17 @@ void main() {
 
   test("a tenant's key: its channels and records only, each documented",
       () async {
-    // A call and a record of tenant zesco.
-    final zesco = TenantId('zesco');
+    // A call and a record of tenant nexus.
+    final nexus = TenantId('nexus');
     calls.onEvent(CallStarted(at,
-        tenant: zesco,
+        tenant: nexus,
         callId: 'z1',
         from: 'sip:+260977000009@carrier',
         to: '+260211000500',
         fromTrunk: TrunkId('carrier'),
         toTrunk: TrunkId('teams')));
     cdrs.add(CdrRecord(
-      tenant: zesco,
+      tenant: nexus,
       callId: 'z1-old',
       startedAt: at,
       endedAt: at,
@@ -133,30 +133,30 @@ void main() {
       disposition: CallDisposition.answered,
     ));
     final problems = <String>[];
-    final (status, channels) = await get('channels', key: _zescoKey);
+    final (status, channels) = await get('channels', key: _nexusKey);
     expect(status, 200);
     expect([for (final c in channels! as List) (c as Map)['call_id']], ['z1']);
-    expect(((channels as List).single as Map)['tenant'], 'zesco');
+    expect(((channels as List).single as Map)['tenant'], 'nexus');
     problems.addAll(api.validate(channels, api.okSchema('/channels'), 'ch'));
-    final (_, records) = await get('cdrs', key: _zescoKey);
+    final (_, records) = await get('cdrs', key: _nexusKey);
     expect(
         [for (final r in records! as List) (r as Map)['callId']], ['z1-old']);
     problems.addAll(api.validate(records, api.okSchema('/cdrs'), 'cdrs'));
     expect(problems, isEmpty);
 
     // Others' channels don't exist for it; platform resources are refused.
-    expect((await get('channels/ch1a', key: _zescoKey)).$1, 404);
+    expect((await get('channels/ch1a', key: _nexusKey)).$1, 404);
     expect(
-        (await get('channels/ch1a', key: _zescoKey, method: 'DELETE')).$1, 404);
+        (await get('channels/ch1a', key: _nexusKey, method: 'DELETE')).$1, 404);
     for (final path in ['endpoints', 'deviceStates', 'metrics']) {
-      expect((await get(path, key: _zescoKey)).$1, 403, reason: path);
+      expect((await get(path, key: _nexusKey)).$1, 403, reason: path);
     }
-    expect((await get('channels', key: _zescoKey, method: 'POST')).$1, 403,
+    expect((await get('channels', key: _nexusKey, method: 'POST')).$1, 403,
         reason: 'originate is the platform\'s');
     // The platform key sees the tenant's call, marked.
     final (_, every) = await get('channels');
     expect([for (final c in every! as List) (c as Map)['tenant']],
-        contains('zesco'));
+        contains('nexus'));
   });
 
   test('the typed client', () async {

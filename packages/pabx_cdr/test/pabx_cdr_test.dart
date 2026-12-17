@@ -83,7 +83,7 @@ void main() {
     test('carries the tenant; JSON names it only beside the default', () async {
       bus
         ..emit(CallStarted(_at(0),
-            tenant: TenantId('zesco'), callId: 'c1', from: 'a', to: '101'))
+            tenant: TenantId('nexus'), callId: 'c1', from: 'a', to: '101'))
         ..emit(CallStarted(_at(0), callId: 'c2', from: 'a', to: '101'))
         ..emit(CallEnded(_at(1),
             callId: 'c1', disposition: CallDisposition.cancelled))
@@ -91,8 +91,8 @@ void main() {
             callId: 'c2', disposition: CallDisposition.cancelled));
       await pumpEventQueue();
 
-      expect(written.map((r) => r.tenant.value), ['zesco', 'default']);
-      expect(written.first.toJson(), containsPair('tenant', 'zesco'));
+      expect(written.map((r) => r.tenant.value), ['nexus', 'default']);
+      expect(written.first.toJson(), containsPair('tenant', 'nexus'));
       expect(written.last.toJson(), isNot(contains('tenant')));
       expect(written.first.toCsvRow(), hasLength(CdrRecord.csvHeader.length));
     });
@@ -186,7 +186,7 @@ void main() {
   test("TenantCdrSink passes on only its tenant's records", () async {
     final got = <String>[];
     final sink = TenantCdrSink(
-        TenantId('zesco'), CallbackCdrSink((r) => got.add(r.callId)));
+        TenantId('nexus'), CallbackCdrSink((r) => got.add(r.callId)));
     CdrRecord rec(String id, TenantId t) => CdrRecord(
           tenant: t,
           callId: id,
@@ -197,7 +197,7 @@ void main() {
           disposition: CallDisposition.answered,
         );
     await sink.write(rec('d', TenantId.defaultTenant));
-    await sink.write(rec('z', TenantId('zesco')));
+    await sink.write(rec('z', TenantId('nexus')));
     await sink.write(rec('a', TenantId('acme')));
     expect(got, ['z']);
     await sink.close();

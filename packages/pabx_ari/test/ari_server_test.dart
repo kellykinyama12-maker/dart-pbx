@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 const _readKey = 'read-key-0123456789';
 const _eventsKey = 'events-key-0123456789';
 const _adminKey = 'admin-key-0123456789';
-const _zescoKey = 'zesco-key-0123456789';
+const _nexusKey = 'nexus-key-0123456789';
 
 AriEvent _registered(String ext) => AriEvent.of(
       DeviceRegistered(
@@ -55,10 +55,10 @@ void main() {
             roles: {AriRoles.admin},
           ),
           AriKey(
-            name: 'zesco-crm',
-            sha256: hashAriKey(_zescoKey),
+            name: 'nexus-crm',
+            sha256: hashAriKey(_nexusKey),
             roles: {AriRoles.admin},
-            tenant: TenantId('zesco'),
+            tenant: TenantId('nexus'),
           ),
         ]),
         events: log,
@@ -229,7 +229,7 @@ void main() {
       final mine = <AriEventMessage>[];
       final all = <AriEventMessage>[];
       final subs = [
-        client(_zescoKey).events().listen(mine.add),
+        client(_nexusKey).events().listen(mine.add),
         client(_adminKey).events().listen(all.add),
       ];
       await _until(() => server.clientCount == 2);
@@ -237,15 +237,15 @@ void main() {
       log
         ..add(_registered('100'))
         ..add(_ended('d1'))
-        ..add(_ended('z1', tenant: TenantId('zesco')))
+        ..add(_ended('z1', tenant: TenantId('nexus')))
         ..add(_ended('a1', tenant: TenantId('acme')));
 
       await _until(() => all.length == 4 && mine.isNotEmpty);
       expect(mine.map((e) => e['call_id']), ['z1']);
-      expect(mine.single['tenant'], 'zesco');
-      expect(all.map((e) => e['tenant']), [null, null, 'zesco', 'acme']);
+      expect(mine.single['tenant'], 'nexus');
+      expect(all.map((e) => e['tenant']), [null, null, 'nexus', 'acme']);
       // Its REST is scoped too: no system, metrics or endpoints.
-      final (status, problem, _) = await get('system', key: _zescoKey);
+      final (status, problem, _) = await get('system', key: _nexusKey);
       expect(status, 403);
       expect(problem['detail'], 'not available to tenant keys');
       for (final s in subs) {

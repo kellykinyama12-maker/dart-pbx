@@ -9,7 +9,7 @@ import 'package:sip_auth/sip_auth.dart';
 import 'package:test/test.dart';
 
 const _domain = 'pbx.test';
-const _zesco = 'pbx.zesco.test';
+const _nexus = 'pbx.nexus.test';
 const _acme = 'acme.test';
 
 /// Phones per tenant (docs/plans/MULTITENANCY.md, T2): tenants with the
@@ -21,7 +21,7 @@ void main() {
   late PabxSipStack pbx;
   late List<PabxEvent> events;
   final phones = <VirtualPhone>[];
-  final zesco = TenantId('zesco');
+  final nexus = TenantId('nexus');
   final acme = TenantId('acme');
 
   Extension ext(String number, String user, String realm, String password) =>
@@ -40,7 +40,7 @@ void main() {
     bed = Testbed();
     store = InMemoryPabxStore();
     await store.extensions.put(ext('100', 'alice', _domain, 'pw-default'));
-    for (final (id, domain) in [(zesco, _zesco), (acme, _acme)]) {
+    for (final (id, domain) in [(nexus, _nexus), (acme, _acme)]) {
       await store.tenants.put(Tenant(id: id, domains: [domain]));
       final scope = store.tenant(id);
       await scope.extensions.put(ext('100', 'alice', domain, 'pw-$id'));
@@ -92,14 +92,14 @@ void main() {
   test('each tenant registers in its own domain, with its own passwords',
       () async {
     final defaultAlice = await phone('alice', _domain, 'pw-default');
-    final zescoAlice = await phone('alice', _zesco, 'pw-zesco');
+    final nexusAlice = await phone('alice', _nexus, 'pw-nexus');
     final acmeAlice = await phone('alice', _acme, 'pw-acme');
-    for (final p in [defaultAlice, zescoAlice, acmeAlice]) {
+    for (final p in [defaultAlice, nexusAlice, acmeAlice]) {
       expect((await bed.run(p.register())).statusCode, 200);
     }
 
     // Another tenant's password, or the default's, is refused.
-    final wrong = await phone('alice', _zesco, 'pw-acme');
+    final wrong = await phone('alice', _nexus, 'pw-acme');
     expect((await bed.run(wrong.register())).statusCode, isNot(200));
     final crossed = await phone('alice', _acme, 'pw-default');
     expect((await bed.run(crossed.register())).statusCode, isNot(200));
@@ -111,9 +111,9 @@ void main() {
       events.whereType<DeviceRegistered>().map(
             (e) => '${e.tenant}/${e.extension}',
           ),
-      unorderedEquals(['default/100', 'zesco/100', 'acme/100']),
+      unorderedEquals(['default/100', 'nexus/100', 'acme/100']),
     );
-    expect(await pbx.locations.get('sip:alice@$_zesco'), hasLength(1));
+    expect(await pbx.locations.get('sip:alice@$_nexus'), hasLength(1));
     expect(await pbx.locations.get('sip:alice@$_acme'), hasLength(1));
   });
 
@@ -123,15 +123,15 @@ void main() {
     TenantId tenant, {
     int? seed,
   }) async {
-    final domain = tenant == zesco ? _zesco : _acme;
+    final domain = tenant == nexus ? _nexus : _acme;
     final p = await phone(user, domain, 'pw-$tenant', seed: seed);
     expect((await bed.run(p.register())).statusCode, 200);
     return p;
   }
 
   test("calls stay in their tenant: each alice reaches her own bob", () async {
-    final zAlice = await registered('alice', zesco);
-    final zBob = await registered('bob', zesco);
+    final zAlice = await registered('alice', nexus);
+    final zBob = await registered('bob', nexus);
     final aAlice = await registered('alice', acme);
     final aBob = await registered('bob', acme);
     var aRang = false;
@@ -140,13 +140,13 @@ void main() {
     var ringing = zBob.incomingCalls.first;
     final zCall = await zAlice.call('101');
     final zIn = await bed.run(ringing);
-    expect(zIn.from.uri.toString(), 'sip:100@$_zesco');
+    expect(zIn.from.uri.toString(), 'sip:100@$_nexus');
     expect(aRang, isFalse, reason: "acme's bob has the same number");
     zIn.answer();
     expect((await bed.run(zCall.finalResponse)).statusCode, 200);
     await bed.run(zIn.established);
 
-    // zesco's bob is busy; acme's bob, same number, is not.
+    // nexus's bob is busy; acme's bob, same number, is not.
     ringing = aBob.incomingCalls.first;
     final aCall = await aAlice.call('101');
     final aIn = await bed.run(ringing);
@@ -155,9 +155,9 @@ void main() {
     expect((await bed.run(aCall.finalResponse)).statusCode, 200);
     await bed.run(aIn.established);
 
-    // A second call to zesco's bob is busy (only zesco's call counts).
+    // A second call to nexus's bob is busy (only nexus's call counts).
     final zAgain =
-        await (await registered('alice', zesco, seed: 2)).call('101');
+        await (await registered('alice', nexus, seed: 2)).call('101');
     expect((await bed.run(zAgain.finalResponse)).statusCode, 486);
 
     expect(await bed.run(zCall.hangup()), 200);
@@ -167,9 +167,9 @@ void main() {
     String tenants<T extends PabxEvent>() => [
           for (final e in events.whereType<T>()) e.tenant.value,
         ].join(' ');
-    expect(tenants<CallStarted>(), 'zesco acme zesco');
-    expect(tenants<CallAnswered>(), 'zesco acme');
+    expect(tenants<CallStarted>(), 'nexus acme nexus');
+    expect(tenants<CallAnswered>(), 'nexus acme');
     // The busy call (486) ends first, then the two hangups.
-    expect(tenants<CallEnded>(), 'zesco zesco acme');
+    expect(tenants<CallEnded>(), 'nexus nexus acme');
   });
 }

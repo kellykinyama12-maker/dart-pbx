@@ -47,9 +47,9 @@ extensions:
 inboundRoutes:
   - {number: '+260211000100', target: '100'}
 tenants:
-  - id: zesco
-    name: ZESCO
-    domains: [pbx.zesco.co.zm]
+  - id: nexus
+    name: Nexus
+    domains: [pbx.nexus.example]
     dialplan: {emergencyNumbers: ['999']}
     extensions:
       - {number: '100', sipUser: alice, password: secret1}
@@ -61,9 +61,9 @@ tenants:
 ''';
       final config = PabxServerConfig.parseYaml(yaml);
       expect(config.tenants.map((t) => t.tenant.id.value),
-          ['zesco', 'teams-only']);
+          ['nexus', 'teams-only']);
       final z = config.tenants.first;
-      expect(z.tenant.name, 'ZESCO');
+      expect(z.tenant.name, 'Nexus');
       expect(z.dialplan.emergencyNumbers, {'999'});
       expect(config.tenants.last.dialplan.emergencyNumbers,
           isNot(contains('999')));
@@ -74,19 +74,19 @@ tenants:
           computeHa1(
               algorithm: DigestAlgorithm.md5,
               username: 'alice',
-              realm: 'pbx.zesco.co.zm',
+              realm: 'pbx.nexus.example',
               password: 'secret1'));
 
       final store = InMemoryPabxStore();
       await config.seed(store);
       expect((await store.tenants.all()).map((t) => t.id.value),
-          ['teams-only', 'zesco']);
-      final scope = store.tenant(TenantId('zesco'));
+          ['nexus', 'teams-only']);
+      final scope = store.tenant(TenantId('nexus'));
       expect(await scope.extensions.all(), hasLength(1));
       expect(await scope.trunks.byId(TrunkId('carrier')), isNotNull);
       expect(await store.trunks.all(), isEmpty, reason: 'not the default');
       expect(
-          await store.didOwner(E164Number('+260211000200')), TenantId('zesco'));
+          await store.didOwner(E164Number('+260211000200')), TenantId('nexus'));
       expect(await store.didOwner(E164Number('+260211000100')),
           TenantId.defaultTenant);
     });
@@ -130,13 +130,13 @@ ari:
     - {name: ops, tokenSha256: '$key', roles: [admin]}
     - {name: crm, tokenSha256: '${key.replaceFirst('0', '1')}', roles: [read], tenant: $tenantOfKey}
 tenants:
-  - id: zesco
-    cdr: {csv: data/zesco.csv, webhook: 'https://crm.zesco.test/cdr'}
+  - id: nexus
+    cdr: {csv: data/nexus.csv, webhook: 'https://crm.nexus.test/cdr'}
 ''';
-      final config = PabxServerConfig.parseYaml(yaml('zesco'));
-      expect(config.tenants.single.cdr.csvPath, 'data/zesco.csv');
-      expect(config.tenants.single.cdr.webhook?.host, 'crm.zesco.test');
-      expect(config.ari!.keys.map((k) => k.tenant?.value), [null, 'zesco']);
+      final config = PabxServerConfig.parseYaml(yaml('nexus'));
+      expect(config.tenants.single.cdr.csvPath, 'data/nexus.csv');
+      expect(config.tenants.single.cdr.webhook?.host, 'crm.nexus.test');
+      expect(config.ari!.keys.map((k) => k.tenant?.value), [null, 'nexus']);
       expect(
           () => PabxServerConfig.parseYaml(yaml('acme')), throwsFormatException,
           reason: 'a key of a tenant that is not configured');
@@ -149,15 +149,15 @@ tenants:
             startedAt: DateTime.utc(2026),
             activeCalls: 0,
             ringingCalls: 0,
-            tenantCalls: {TenantId('zesco'): 2},
+            tenantCalls: {TenantId('nexus'): 2},
             tenantCallsStarted: started);
         return '$out';
       }
 
-      final t = text({TenantId.defaultTenant: 5, TenantId('zesco'): 3});
-      expect(t, contains('pabx_tenant_calls{tenant="zesco"} 2'));
+      final t = text({TenantId.defaultTenant: 5, TenantId('nexus'): 3});
+      expect(t, contains('pabx_tenant_calls{tenant="nexus"} 2'));
       expect(t, contains('pabx_tenant_calls{tenant="default"} 0'));
-      expect(t, contains('pabx_tenant_calls_started_total{tenant="zesco"} 3'));
+      expect(t, contains('pabx_tenant_calls_started_total{tenant="nexus"} 3'));
       expect(
           t, contains('pabx_tenant_calls_started_total{tenant="default"} 5'));
       final out = PrometheusText();

@@ -22,11 +22,11 @@ side of hosting: [TEAMS-SETUP.md §10](../TEAMS-SETUP.md#10-hosting-several-cust
 
 | Term | Meaning |
 |---|---|
-| **Tenant** | A customer. An **id** (a lower-case DNS label such as `zesco`) and a display **name**. It owns extensions, DIDs, trunks, a dial plan and CDR destinations. |
+| **Tenant** | A customer. An **id** (a lower-case DNS label such as `nexus`) and a display **name**. It owns extensions, DIDs, trunks, a dial plan and CDR destinations. |
 | **Default tenant** | The top-level configuration (`pbx.domain`, `extensions`, `dialplan`, …), with id `default`. It always exists and is also the **platform**: its trunks are shared by every tenant. |
 | **Domains** | Host names a tenant's SIP traffic is matched by. The first is its phones' SIP domain and digest **realm**. A tenant without domains has no phones (Teams-only). |
 | **Base domain** | `pbx.tenantBaseDomain`: the SBC's own name for Teams hosting, for example `sbc1.example.com`. |
-| **Derived FQDN** | `<tenant id>.<base domain>`, for example `zesco.sbc1.example.com`. Microsoft calls it the customer's **derived trunk**. It is not configured; it follows from the id. |
+| **Derived FQDN** | `<tenant id>.<base domain>`, for example `nexus.sbc1.example.com`. Microsoft calls it the customer's **derived trunk**. It is not configured; it follows from the id. |
 | **Platform trunk** | A trunk in the top-level `trunks:` list, usable by every tenant's outbound rules (a carrier, the Teams trunk). |
 | **Tenant trunk** | A trunk in a tenant's own `trunks:` list, usable only by that tenant. |
 
@@ -50,10 +50,10 @@ Three rules hold everywhere:
         │            │      │        tenant domains, derived FQDNs                │
         │ INVITE     │      ▼                                                     │
         │ sip:+260…@ │  front router (default tenant)                             │
-        │ zesco.sbc1 │      │  finds the tenant (below), then hands the call to   │
+        │ nexus.sbc1 │      │  finds the tenant (below), then hands the call to   │
         ▼            │      ├──────────────┬───────────────┬────────────────┐     │
  carrier (shared) ──▶│      ▼              ▼               ▼                │     │
-                     │  router default  router zesco   router acme  …      │     │
+                     │  router default  router nexus   router acme  …      │     │
  phones ────────────▶│  own dial plan, extensions, DIDs, realm, call state │     │
   (REGISTER to       │  trunks: own, then the platform's                   │     │
    their domain)     │      │                                              │     │
@@ -72,7 +72,7 @@ registration, and stays fixed for the dialog.
 **A call from a platform trunk** (Teams, a shared carrier), first match
 wins:
 
-1. The Request-URI host is a **derived FQDN** (`zesco.sbc1.example.com`)
+1. The Request-URI host is a **derived FQDN** (`nexus.sbc1.example.com`)
    → that tenant. A derived FQDN with no such tenant gets
    `404 Not Found`. This is how calls from Teams are told apart: every
    customer's Teams uses the same Microsoft addresses.
@@ -125,7 +125,7 @@ A call from a tenant to Teams carries the tenant's derived FQDN in
 **Contact** and **From**:
 
 ```text
-Contact: <sip:pbx@zesco.sbc1.example.com:5061;transport=tls>
+Contact: <sip:pbx@nexus.sbc1.example.com:5061;transport=tls>
 ```
 
 Microsoft finds the customer's Microsoft tenant by that name, not by the
@@ -199,7 +199,7 @@ The config is refused at start, with the reason in the log, when:
 ari:
   keys:
     - {name: ops, tokenSha256: <64 hex>, roles: [read, events, calls, admin]}       # platform
-    - {name: zesco-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: zesco}
+    - {name: nexus-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: nexus}
 ```
 
 Create the token and its SHA-256 as in chapter 3 (`ari`). Give a
@@ -207,7 +207,7 @@ customer only its tenant key.
 
 ### 🧪 Lab: a hosted Teams customer and a customer with phones
 
-The platform has a shared carrier and Teams. `zesco` is a hosted Teams
+The platform has a shared carrier and Teams. `nexus` is a hosted Teams
 customer (no phones); `acme` has its own phones in `pbx.acme.example`
 and also reaches the PSTN through the shared carrier.
 
@@ -229,15 +229,15 @@ inboundRoutes:
 cdr: {csv: data/cdr.csv}                            # every tenant's records
 
 tenants:
-  - id: zesco                                       # zesco.sbc1.example.com
-    name: ZESCO
+  - id: nexus                                       # nexus.sbc1.example.com
+    name: Nexus
     dialplan:
       outboundRules:                                # its Teams users out to the PSTN
         - {pattern: '_+.', trunk: carrier}
     inboundRoutes:                                  # its DIDs: carrier → its Teams
       - {number: '+260211000500', trunk: teams}
       - {number: '+260211000501', trunk: teams}
-    cdr: {webhook: 'https://billing.zesco.example/cdr'}
+    cdr: {webhook: 'https://billing.nexus.example/cdr'}
 
   - id: acme
     name: Acme Ltd
@@ -254,7 +254,7 @@ tenants:
 
 ari:
   keys:
-    - {name: zesco-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: zesco}
+    - {name: nexus-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: nexus}
 ```
 
 Compute a tenant phone's HA1 with **the tenant's domain** as the realm:
@@ -265,11 +265,11 @@ PS> -join ([Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UT
 ```
 
 What happens:
-- A carrier call to `+260211000500` belongs to `zesco` (its DID) and goes
-  to Teams with Contact `…@zesco.sbc1.example.com`.
-- A ZESCO Teams user calls out: Teams sends
-  `INVITE sip:+260977…@zesco.sbc1.example.com`. The PBX finds `zesco`
-  by that host, applies zesco's outbound rules, and the call leaves
+- A carrier call to `+260211000500` belongs to `nexus` (its DID) and goes
+  to Teams with Contact `…@nexus.sbc1.example.com`.
+- A Nexus Teams user calls out: Teams sends
+  `INVITE sip:+260977…@nexus.sbc1.example.com`. The PBX finds `nexus`
+  by that host, applies nexus's outbound rules, and the call leaves
   through the carrier.
 - Alice registers as `alice@pbx.acme.example` in realm
   `pbx.acme.example`, dials `101` and reaches Acme's bob, never the
@@ -314,7 +314,7 @@ To remove a customer, delete its entry and restart. Its CDR files stay.
 ```bash
 # journalctl -u pabx -n 30 --no-pager | grep -E 'listening|tenants'
 … listening on udp://0.0.0.0:5060, … 4 extensions, 2 trunks, …
-… tenants zesco, acme, Teams derived trunks <id>.sbc1.example.com
+… tenants nexus, acme, Teams derived trunks <id>.sbc1.example.com
 ```
 
 - **Phones:** `event registered 100 at sip:alice@…` appears when Acme's

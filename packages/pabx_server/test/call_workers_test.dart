@@ -16,7 +16,7 @@ import 'package:sip_transport/sip_transport.dart';
 import 'package:test/test.dart';
 
 const _domain = 'pbx.test';
-const _zescoDomain = 'pbx.zesco.test';
+const _nexusDomain = 'pbx.nexus.test';
 
 SipMessage _parse(String text) =>
     const SipParser().parse(utf8.encode(text.replaceAll('\n', '\r\n')));
@@ -606,7 +606,7 @@ void main() {
     group(
         'sipWorkers: 2, call state shared across workers'
         '${tenant ? ' (a tenant with the same users)' : ''}', () {
-      final d = tenant ? _zescoDomain : _domain;
+      final d = tenant ? _nexusDomain : _domain;
       late PabxSipStack pbx;
       late MultiSipTransport transport;
       late _Peer alice;
@@ -650,10 +650,10 @@ void main() {
         // As a tenant, the default tenant has the same users (other HA1s).
         if (tenant) {
           await store.tenants
-              .put(Tenant(id: TenantId('zesco'), domains: [_zescoDomain]));
+              .put(Tenant(id: TenantId('nexus'), domains: [_nexusDomain]));
         }
         final scope = store.tenant(
-          tenant ? TenantId('zesco') : TenantId.defaultTenant,
+          tenant ? TenantId('nexus') : TenantId.defaultTenant,
         );
         await scope.extensions.put(ext('100', 'alice', callWaiting: false));
         await scope.extensions.put(ext('101', 'bob'));
@@ -725,7 +725,7 @@ void main() {
         expect(events.whereType<CallAnswered>().single.pickedUp, isTrue);
         expect(
           events.whereType<CallStarted>().map((e) => e.tenant).toSet(),
-          {tenant ? TenantId('zesco') : TenantId.defaultTenant},
+          {tenant ? TenantId('nexus') : TenantId.defaultTenant},
         );
       });
 
@@ -748,7 +748,7 @@ void main() {
         );
         expect(
           events.whereType<CallStarted>().map((e) => e.tenant).toSet(),
-          {tenant ? TenantId('zesco') : TenantId.defaultTenant},
+          {tenant ? TenantId('nexus') : TenantId.defaultTenant},
         );
         expect(await carol.hangup(first), 200);
       });

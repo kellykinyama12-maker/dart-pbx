@@ -429,27 +429,27 @@ trunks:                                # the platform's, shared by every tenant
   - {id: carrier, host: 203.0.113.5, countryCode: '260'}
 
 tenants:
-  - id: zesco                          # its derived trunk: zesco.sbc1.example.com
-    name: ZESCO
+  - id: nexus                          # its derived trunk: nexus.sbc1.example.com
+    name: Nexus
     dialplan:
       outboundRules:                   # its Teams users' calls out
         - {pattern: '_+.', trunk: carrier}
     inboundRoutes:                     # its numbers: carrier -> its Teams
       - {number: '+260211000500', trunk: teams}
-    cdr: {webhook: 'https://billing.zesco.example/cdr'}   # its own records
+    cdr: {webhook: 'https://billing.nexus.example/cdr'}   # its own records
 
 ari:
   keys:                                # a key for the customer's own apps:
-    - {name: zesco-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: zesco}
+    - {name: nexus-crm, tokenSha256: <64 hex>, roles: [read, events, calls], tenant: nexus}
 ```
 
 What the PBX does for a tenant:
 
 - **Calls to Teams** carry the tenant's FQDN in Contact (and From):
-  `<sip:pbx@zesco.sbc1.example.com:5061;transport=tls>`. Microsoft finds
+  `<sip:pbx@nexus.sbc1.example.com:5061;transport=tls>`. Microsoft finds
   the customer by that name, not by the number.
 - **Calls from Teams** are the tenant's whose FQDN they are addressed to
-  (`sip:+260977…@zesco.sbc1.example.com`); the PBX answers with that
+  (`sip:+260977…@nexus.sbc1.example.com`); the PBX answers with that
   FQDN. An FQDN under the base domain with no such tenant gets 404.
 - **Calls from the carrier** belong to the tenant that owns the dialled
   DID (a DID belongs to one tenant only). An inbound route with `trunk:`
@@ -466,7 +466,7 @@ What the PBX does for a tenant:
 **Per customer, in the customer's Microsoft tenant** (a Global
 Administrator does this):
 
-1. Add the domain `zesco.sbc1.example.com` (Microsoft 365 admin center,
+1. Add the domain `nexus.sbc1.example.com` (Microsoft 365 admin center,
    Setup → Domains) and activate it with one licensed user or resource
    account whose UPN uses it.
 2. In the carrier tenant (yours), the carrier trunk exists once:
@@ -476,7 +476,7 @@ Administrator does this):
 
    ```powershell
    New-CsOnlineVoiceRoute -Identity "to-sbc" -NumberPattern '.*' `
-     -OnlinePstnGatewayList zesco.sbc1.example.com -Priority 1 `
+     -OnlinePstnGatewayList nexus.sbc1.example.com -Priority 1 `
      -OnlinePstnUsages "sbc"
    ```
 

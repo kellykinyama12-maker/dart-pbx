@@ -53,15 +53,15 @@ void main() {
     });
 
     test('save then load keeps tenants and their data apart', () async {
-      final zesco = TenantId('zesco');
+      final nexus = TenantId('nexus');
       final original = InMemoryPabxStore();
       await original.extensions.put(ext('100', 'alice'));
-      await original.tenants
-          .put(Tenant(id: zesco, name: 'ZESCO', domains: ['pbx.zesco.co.zm']));
-      await original.tenant(zesco).extensions.put(ext('100', 'zalice'));
-      await original.tenant(zesco).trunks.put(trunk('carrier', 'z.example'));
+      await original.tenants.put(
+          Tenant(id: nexus, name: 'Nexus', domains: ['pbx.nexus.example']));
+      await original.tenant(nexus).extensions.put(ext('100', 'zalice'));
+      await original.tenant(nexus).trunks.put(trunk('carrier', 'z.example'));
       await original
-          .tenant(zesco)
+          .tenant(nexus)
           .inboundRoutes
           .put(did('+260211000100', '100'));
       final snapshot = JsonSnapshot(File('${dir.path}/tenants.json'));
@@ -70,12 +70,12 @@ void main() {
       final loaded = await snapshot.load();
 
       expect((await loaded.extensions.all()).single.sipUser, SipUser('alice'));
-      expect((await loaded.tenants.byId(zesco))?.toJson(),
-          (await original.tenants.byId(zesco))?.toJson());
-      final z = loaded.tenant(zesco);
+      expect((await loaded.tenants.byId(nexus))?.toJson(),
+          (await original.tenants.byId(nexus))?.toJson());
+      final z = loaded.tenant(nexus);
       expect((await z.extensions.all()).single.sipUser, SipUser('zalice'));
       expect(await z.trunks.byId(TrunkId('carrier')), isNotNull);
-      expect(await loaded.didOwner(E164Number('+260211000100')), zesco);
+      expect(await loaded.didOwner(E164Number('+260211000100')), nexus);
       expect(await loaded.inboundRoutes.all(), isEmpty);
     });
 

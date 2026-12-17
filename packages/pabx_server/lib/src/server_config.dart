@@ -35,7 +35,7 @@ import 'package:yaml/yaml.dart';
 ///   port: 8088                     # https://host:8088/ari/
 ///   keys:
 ///     - {name: wallboard, tokenSha256: <64 hex>, roles: [read, events]}
-///     - {name: crm, tokenSha256: <64 hex>, roles: [read, events], tenant: zesco}
+///     - {name: crm, tokenSha256: <64 hex>, roles: [read, events], tenant: nexus}
 /// turn:                            # TURN relay for browsers (media: inprocess)
 ///   tcpPort: 3478                  # udpPort, tcpPort, tlsPort: at least one
 ///   tlsPort: 5349                  # certificate of the tls/wss listener
@@ -54,14 +54,14 @@ import 'package:yaml/yaml.dart';
 /// inboundRoutes:
 ///   - {number: '+260211000100', target: '100'}
 /// tenants:                         # optional; the above is the default
-///   - id: zesco                    # tenant (docs/plans/MULTITENANCY.md)
-///     name: ZESCO
-///     domains: [pbx.zesco.co.zm]   # its phones' SIP domain and realm
+///   - id: nexus                    # tenant (docs/plans/MULTITENANCY.md)
+///     name: Nexus
+///     domains: [pbx.nexus.example] # its phones' SIP domain and realm
 ///     dialplan: {...}              # its own; defaults as above
 ///     extensions: [...]            # numbers may repeat across tenants
 ///     trunks: [...]
 ///     inboundRoutes: [...]         # a DID belongs to one tenant
-///     cdr: {csv: data/zesco.csv}   # its own records, besides the PBX's
+///     cdr: {csv: data/nexus.csv}   # its own records, besides the PBX's
 /// ```
 ///
 /// An extension may give `password` instead of `ha1`. The HA1 is then

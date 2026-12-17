@@ -10,7 +10,7 @@ import 'repositories.dart';
 ///
 /// ```json
 /// {"version": 1, "extensions": [...], "trunks": [...], "inboundRoutes": [...],
-///  "tenants": [{"id": "zesco", "domains": [...], "extensions": [...], ...}]}
+///  "tenants": [{"id": "nexus", "domains": [...], "extensions": [...], ...}]}
 /// ```
 ///
 /// The top-level lists are the default tenant's; `tenants` (only written
