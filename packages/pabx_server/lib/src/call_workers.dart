@@ -126,6 +126,28 @@ final class CallWorkerPool {
   final MergedActivity activity;
   final FeatureCodes _features;
 
+  /// Each other tenant's calls on every worker, merged
+  /// (docs/plans/MULTITENANCY.md, T2).
+  final Map<TenantId, MergedActivity> _tenantActivity = {};
+  late final TenantDomains _tenantDomains;
+  final Map<TenantId, FeatureCodes> _tenantFeatures = {};
+  final Map<TenantId, Map<String, Extension>> _tenantBySipUser = {};
+  final Map<TenantId, Map<String, Set<ExtensionNumber>>> _tenantPickup = {};
+
+  /// Tenant [tenant]'s calls on every worker, merged.
+  MergedActivity tenantActivity(TenantId tenant) => tenant.isDefault
+      ? activity
+      : _tenantActivity[tenant] ??= MergedActivity(activity.workers);
+
+  /// Call [callId]'s parties, whichever tenant has it.
+  CallState? callState(String callId) {
+    if (activity.callState(callId) case final c?) return c;
+    for (final a in _tenantActivity.values) {
+      if (a.callState(callId) case final c?) return c;
+    }
+    return null;
+  }
+
   /// Extensions by SIP user, and pickup groups' members, from the store
   /// at start (like the workers' copies).
   final Map<String, Extension> _bySipUser = {};
@@ -188,6 +210,19 @@ final class CallWorkerPool {
       pool._bySipUser[e.sipUser.value] = e;
       if (e.pickupGroup case final g?) {
         (pool._pickupGroups[g] ??= {}).add(e.number);
+      }
+    }
+    pool._tenantDomains = TenantDomains(config.domain);
+    await pool._tenantDomains.refresh(store);
+    for (final t in await store.tenants.all()) {
+      if (t.id.isDefault) continue;
+      pool._tenantFeatures[t.id] =
+          tenantDialplans[t.id]?.features ?? FeatureCodes();
+      final users = pool._tenantBySipUser[t.id] = {};
+      final groups = pool._tenantPickup[t.id] = {};
+      for (final e in await store.tenant(t.id).extensions.all()) {
+        users[e.sipUser.value] = e;
+        if (e.pickupGroup case final g?) (groups[g] ??= {}).add(e.number);
       }
     }
     pool._sweeper = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -285,19 +320,29 @@ final class CallWorkerPool {
   int? _newCallWorker(SipRequest req) {
     final String? dialled;
     final String? fromUser;
+    final String fromHost;
     try {
       if (req.parseTo().tag != null) return null;
       dialled = SipUri.parse(req.requestUri).user;
-      fromUser = req.parseFrom().uri.user;
+      final from = req.parseFrom().uri;
+      fromUser = from.user;
+      fromHost = from.host;
     } on SipParseError {
       return null;
     }
-    final caller = fromUser == null ? null : _bySipUser[fromUser];
+    // A tenant's phone: its tenant's extensions, codes and calls.
+    final tenant = _tenantDomains.tenantOf(fromHost);
+    final own = tenant == null || tenant.isDefault;
+    final activity = own ? this.activity : tenantActivity(tenant);
+    final users = own ? _bySipUser : _tenantBySipUser[tenant] ?? const {};
+    final pickupGroups =
+        own ? _pickupGroups : _tenantPickup[tenant] ?? const {};
+    final caller = fromUser == null ? null : users[fromUser];
     if (dialled == null || caller == null) return null;
-    final f = _features;
+    final f = own ? _features : _tenantFeatures[tenant] ?? _features;
     final dial = f.stripWithhold(dialled).$1;
     if (dial == f.pickup) {
-      final group = _pickupGroups[caller.pickupGroup];
+      final group = pickupGroups[caller.pickupGroup];
       if (group == null) return null;
       return activity
           .ringingCall(group.contains, notFrom: caller.number)
@@ -323,7 +368,7 @@ final class CallWorkerPool {
   void _sweep() {
     final now = _clock.elapsedMilliseconds;
     _pins.removeWhere(
-      (id, p) => now - p.seenMs > 64000 && activity.workerOfCall(id) == null,
+      (id, p) => now - p.seenMs > 64000 && _workerOfAnyCall(id) == null,
     );
   }
 
@@ -395,8 +440,17 @@ final class CallWorkerPool {
     }
   }
 
+  /// The worker of call [callId], whichever tenant has it.
+  int? _workerOfAnyCall(String callId) {
+    if (activity.workerOfCall(callId) case final k?) return k;
+    for (final a in _tenantActivity.values) {
+      if (a.workerOfCall(callId) case final k?) return k;
+    }
+    return null;
+  }
+
   int _workerOfCall(String callId) =>
-      activity.workerOfCall(callId) ??
+      _workerOfAnyCall(callId) ??
       _pins[callId]?.worker ??
       _callIdWorker(callId) ??
       _fnv1a(callId);
@@ -490,6 +544,14 @@ final class CallWorkerPool {
         events.emit(event);
       case ('act', final int k, final String callId, final CallSnapshot? c):
         _pushBusy(activity.apply(k, callId, c));
+      case (
+          'tact',
+          final int k,
+          final TenantId tenant,
+          final String callId,
+          final CallSnapshot? c,
+        ):
+        _pushBusy(tenantActivity(tenant).apply(k, callId, c), tenant: tenant);
       case ('rr', final int k, final int id, final ExtensionNumber group):
         final start = _rotation[group] ?? 0;
         _rotation[group] = start + 1;
@@ -519,10 +581,15 @@ final class CallWorkerPool {
     }
   }
 
-  void _pushBusy(List<BusyChange> changes) {
+  void _pushBusy(List<BusyChange> changes, {TenantId? tenant}) {
     for (final c in changes) {
       final w = _workers.elementAtOrNull(c.worker);
-      if (w != null && w.alive) w.port?.send(('busy', c.number, c.busy));
+      if (w == null || !w.alive) continue;
+      w.port?.send(
+        tenant == null
+            ? ('busy', c.number, c.busy)
+            : ('tbusy', tenant, c.number, c.busy),
+      );
     }
   }
 
@@ -546,6 +613,9 @@ final class CallWorkerPool {
     );
     w.active = w.ringing = 0;
     _pushBusy(activity.dropWorker(k));
+    for (final MapEntry(key: t, value: a) in _tenantActivity.entries) {
+      _pushBusy(a.dropWorker(k), tenant: t);
+    }
   }
 }
 
@@ -697,6 +767,13 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
     bodyRewriter: anchor == null ? null : anchorBodyRewriter(anchor),
     branchFactory: () => 'w$k-${token(16)}',
     callIdFactory: () => 'w$k.${token(20)}',
+    // Tenants' calls are reported like the default tenant's, by tenant.
+    trackTenantChanges: true,
+    onTenantRouter: (r) => r.activity.changes.listen((_) {
+      for (final (id, call) in r.activity.takeChanges()) {
+        front.send(('tact', k, r.tenant, id, call));
+      }
+    }),
     onError: (e, st) => front.send(('error', k, '$e')),
   );
   engine.callsEnded.listen((id) => front.send(('ended', id)));
@@ -773,6 +850,16 @@ Future<void> _callWorkerMain(_WorkerSetup s) async {
         await store.extensions.put(e);
       case ('busy', final ExtensionNumber number, final bool busy):
         activity.setBusyElsewhere(number, busy: busy);
+      case (
+          'tbusy',
+          final TenantId tenant,
+          final ExtensionNumber number,
+          final bool busy,
+        ):
+        engine.router
+            .tenantRouter(tenant)
+            .activity
+            .setBusyElsewhere(number, busy: busy);
       case 'stop':
         load.cancel();
         await engine.stop();

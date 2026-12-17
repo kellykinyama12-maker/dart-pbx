@@ -65,7 +65,7 @@ final class PabxSipStack {
         _onError = onError {
     inCallFeatures = InCallFeatures(
       codes: dialplanConfig.features,
-      callState: (id) => activity.callState(id),
+      callState: callState,
       transfer: redirect,
       park: (id, {required parkCaller}) => park(id, parkCaller: parkCaller),
       log: log,
@@ -172,11 +172,18 @@ final class PabxSipStack {
     return _blfTenants[tenant] ??= BlfTenant(
       domain: realm,
       extensions: store.tenant(tenant).extensions,
-      activity: router.tenantRouter(tenant).activity,
+      activity: _workers?.tenantActivity(tenant) ??
+          router.tenantRouter(tenant).activity,
       authenticator: challenger,
       parkSlots: tenantDialplans[tenant]?.features.parkSlots ?? const [],
     );
   }
+
+  /// Call [callId]'s parties, whichever tenant has it (on this isolate
+  /// or the call workers).
+  CallState? callState(String callId) =>
+      _workers?.callState(callId) ??
+      router.routerFor(callId).activity.callState(callId);
 
   /// SIP domains of tenants (their phones' realms), read at [start].
   late final TenantDomains tenantDomains;

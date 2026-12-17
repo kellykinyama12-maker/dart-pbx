@@ -113,6 +113,8 @@ final class CallRouter {
     this.tenant = TenantId.defaultTenant,
     this.tenantDomains,
     this.authenticatorFor,
+    this.trackTenantChanges = false,
+    this.onTenantRouter,
   })  : activity = activity ?? ExtensionActivity(),
         _resolve = resolveHost ?? _defaultResolver,
         _clock = clock ?? DateTime.now;
@@ -161,6 +163,13 @@ final class CallRouter {
   /// The digest challenger for a tenant's realm (its SIP domain).
   final DigestChallenger? Function(String realm)? authenticatorFor;
 
+  /// Tenant routers' [ExtensionActivity] collects changed calls
+  /// ([ExtensionActivity.takeChanges]), for a call worker to report.
+  final bool trackTenantChanges;
+
+  /// Called with each tenant router when it is made.
+  final void Function(CallRouter router)? onTenantRouter;
+
   final Map<TenantId, CallRouter> _tenantRouters = {};
   final Map<String, CallRouter> _byCall = {};
 
@@ -173,7 +182,8 @@ final class CallRouter {
   /// Tenant [id]'s router, made on first use.
   CallRouter tenantRouter(TenantId id) {
     if (id == tenant) return this;
-    return _tenantRouters[id] ??= () {
+    if (_tenantRouters[id] case final known?) return known;
+    final made = _tenantRouters[id] = () {
       final realm = tenantDomains?.realmOf(id);
       final base = config.tenantBaseDomain;
       final domain =
@@ -201,8 +211,11 @@ final class CallRouter {
         nextRotation: nextRotation,
         fqdnContact: fqdnContact,
         tenant: id,
+        activity: ExtensionActivity(trackChanges: trackTenantChanges),
       );
     }();
+    onTenantRouter?.call(made);
+    return made;
   }
 
   /// A trunk is trusted only on its own transport when TCP or TLS: a UDP

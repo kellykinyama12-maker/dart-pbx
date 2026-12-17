@@ -48,6 +48,8 @@ final class PabxCallEngine {
     ExtensionActivity? activity,
     Future<int> Function(ExtensionNumber group)? nextRotation,
     this.tenantDialplans = const {},
+    bool trackTenantChanges = false,
+    void Function(CallRouter router)? onTenantRouter,
     void Function(Object error, StackTrace stack)? onError,
   })  : _scheduler = scheduler,
         tenantDomains = TenantDomains(config.domain) {
@@ -73,6 +75,8 @@ final class PabxCallEngine {
       tenantDialplans: tenantDialplans,
       fqdnContact: _fqdnContact,
       tenantDomains: tenantDomains,
+      trackTenantChanges: trackTenantChanges,
+      onTenantRouter: onTenantRouter,
       authenticatorFor: (realm) => DigestChallenger(
         realm: realm,
         passwordLookup: tenantPasswordLookup(store, tenantDomains),

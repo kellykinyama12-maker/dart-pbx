@@ -16,6 +16,7 @@ import 'package:sip_transport/sip_transport.dart';
 import 'package:test/test.dart';
 
 const _domain = 'pbx.test';
+const _zescoDomain = 'pbx.zesco.test';
 
 SipMessage _parse(String text) =>
     const SipParser().parse(utf8.encode(text.replaceAll('\n', '\r\n')));
@@ -49,7 +50,13 @@ Content-Length: 0
 /// [user], so a burst that overflows a socket buffer only slows a call
 /// down.
 final class _Peer {
-  _Peer._(this.socket, {this.user, this.password, this.rings = false}) {
+  _Peer._(
+    this.socket, {
+    this.user,
+    this.password,
+    this.rings = false,
+    this.domain = _domain,
+  }) {
     socket.listen((event) {
       if (event != RawSocketEvent.read) return;
       for (var dg = socket.receive(); dg != null; dg = socket.receive()) {
@@ -65,6 +72,7 @@ final class _Peer {
     String? user,
     String? password,
     bool rings = false,
+    String domain = _domain,
   }) async =>
       _Peer._(
         // Not reuseAddress: Linux may give two such sockets one port.
@@ -76,10 +84,14 @@ final class _Peer {
         user: user,
         password: password,
         rings: rings,
+        domain: domain,
       );
 
   final RawDatagramSocket socket;
   final String? user;
+
+  /// The domain it calls in (its tenant's).
+  final String domain;
   final String? password;
 
   /// Answer INVITEs with 180 only (CANCEL then gets 200 and 487).
@@ -185,13 +197,13 @@ Content-Length: 0
   String _invite(String uri, String callId, int cseq, {String? auth}) {
     final body = _sdp(port);
     final from =
-        user == null ? '<sip:+260977000001@127.0.0.1>' : '<sip:$user@$_domain>';
+        user == null ? '<sip:+260977000001@127.0.0.1>' : '<sip:$user@$domain>';
     return '''
 INVITE $uri SIP/2.0
 Via: SIP/2.0/UDP 127.0.0.1:$port;branch=z9hG4bK-$callId-$cseq;rport
 Max-Forwards: 70
 From: $from;tag=c-$callId
-To: <sip:${SipUri.parse(uri).user}@$_domain>
+To: <sip:${SipUri.parse(uri).user}@$domain>
 Call-ID: $callId
 CSeq: $cseq INVITE
 Contact: <sip:caller@127.0.0.1:$port>
@@ -590,133 +602,156 @@ void main() {
     });
   }
 
-  group('sipWorkers: 2, call state shared across workers', () {
-    late PabxSipStack pbx;
-    late MultiSipTransport transport;
-    late _Peer alice;
-    late _Peer bob;
-    late _Peer carol;
-    late List<PabxEvent> events;
+  for (final tenant in [false, true]) {
+    group(
+        'sipWorkers: 2, call state shared across workers'
+        '${tenant ? ' (a tenant with the same users)' : ''}', () {
+      final d = tenant ? _zescoDomain : _domain;
+      late PabxSipStack pbx;
+      late MultiSipTransport transport;
+      late _Peer alice;
+      late _Peer bob;
+      late _Peer carol;
+      late List<PabxEvent> events;
 
-    /// A Call-ID that [callWorkerFor] puts on [worker] of 2.
-    String idOn(int worker, String prefix) {
-      for (var i = 0;; i++) {
-        final id = '$prefix-$i';
-        if (callWorkerFor(_parse(_request(id)), 2) == worker) return id;
+      /// A Call-ID that [callWorkerFor] puts on [worker] of 2.
+      String idOn(int worker, String prefix) {
+        for (var i = 0;; i++) {
+          final id = '$prefix-$i';
+          if (callWorkerFor(_parse(_request(id)), 2) == worker) return id;
+        }
       }
-    }
 
-    Extension ext(String number, String user, {bool callWaiting = true}) =>
-        Extension(
-          number: ExtensionNumber(number),
-          sipUser: SipUser(user),
-          ha1: computeHa1(
-            algorithm: DigestAlgorithm.md5,
-            username: user,
-            realm: _domain,
-            password: 'pw-$user',
+      Extension ext(String number, String user, {bool callWaiting = true}) =>
+          Extension(
+            number: ExtensionNumber(number),
+            sipUser: SipUser(user),
+            ha1: computeHa1(
+              algorithm: DigestAlgorithm.md5,
+              username: user,
+              realm: d,
+              password: 'pw-$user',
+            ),
+            callWaiting: callWaiting,
+          );
+
+      /// alice (100, call waiting off) is registered and [ringsOnly] or
+      /// answers; bob (101) and carol (102) call with digest.
+      Future<void> start({required bool ringsOnly}) async {
+        alice = await _Peer.start(rings: ringsOnly, domain: d);
+        bob = await _Peer.start(user: 'bob', password: 'pw-bob', domain: d);
+        carol =
+            await _Peer.start(user: 'carol', password: 'pw-carol', domain: d);
+        final probe =
+            await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final port = probe.port;
+        probe.close();
+        final store = InMemoryPabxStore();
+        // As a tenant, the default tenant has the same users (other HA1s).
+        if (tenant) {
+          await store.tenants
+              .put(Tenant(id: TenantId('zesco'), domains: [_zescoDomain]));
+        }
+        final scope = store.tenant(
+          tenant ? TenantId('zesco') : TenantId.defaultTenant,
+        );
+        await scope.extensions.put(ext('100', 'alice', callWaiting: false));
+        await scope.extensions.put(ext('101', 'bob'));
+        await scope.extensions.put(ext('102', 'carol'));
+        final locations = InMemoryLocationService();
+        await locations.upsert(
+          Binding(
+            aor: canonicalAor(SipUri.parse('sip:alice@$d')),
+            contactUriKey: 'sip:alice@127.0.0.1:${alice.port}',
+            contact: NameAddr.parse('<sip:alice@127.0.0.1:${alice.port}>'),
+            callId: 'reg',
+            cseq: 1,
+            expiresAt: DateTime.now().add(const Duration(hours: 1)),
+            source: Endpoint(
+              address: InternetAddress.loopbackIPv4,
+              port: alice.port,
+              protocol: TransportProtocol.udp,
+            ),
           ),
-          callWaiting: callWaiting,
+        );
+        final config = PabxConfig(
+          domain: _domain,
+          bindAddress: '127.0.0.1',
+          sipPort: port,
+          sipWorkers: 2,
+        );
+        transport = await openSipTransports(config, baseDir: '.');
+        pbx = PabxSipStack(
+          config: config,
+          dialplanConfig: DialplanConfig(),
+          store: store,
+          transport: transport,
+          locations: locations,
+        );
+        events = [];
+        pbx.events.events.listen(events.add);
+        await pbx.start();
+        alice.pbxPort = bob.pbxPort = carol.pbxPort = port;
+      }
+
+      tearDown(() async {
+        await pbx.stop();
+        await transport.close();
+        alice.close();
+        bob.close();
+        carol.close();
+      });
+
+      test('a directed pickup reaches the worker the call rings on', () async {
+        await start(ringsOnly: true);
+        final ringing = idOn(0, 'ringing');
+        final pickup = idOn(1, 'pickup');
+        final carolCall = carol.call('100', ringing);
+        await _until(
+          () => alice.received
+              .any((m) => m is SipRequest && m.method == 'INVITE'),
         );
 
-    /// alice (100, call waiting off) is registered and [ringsOnly] or
-    /// answers; bob (101) and carol (102) call with digest.
-    Future<void> start({required bool ringsOnly}) async {
-      alice = await _Peer.start(rings: ringsOnly);
-      bob = await _Peer.start(user: 'bob', password: 'pw-bob');
-      carol = await _Peer.start(user: 'carol', password: 'pw-carol');
-      final probe =
-          await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
-      final port = probe.port;
-      probe.close();
-      final store = InMemoryPabxStore();
-      await store.extensions.put(ext('100', 'alice', callWaiting: false));
-      await store.extensions.put(ext('101', 'bob'));
-      await store.extensions.put(ext('102', 'carol'));
-      final locations = InMemoryLocationService();
-      await locations.upsert(
-        Binding(
-          aor: canonicalAor(SipUri.parse('sip:alice@$_domain')),
-          contactUriKey: 'sip:alice@127.0.0.1:${alice.port}',
-          contact: NameAddr.parse('<sip:alice@127.0.0.1:${alice.port}>'),
-          callId: 'reg',
-          cseq: 1,
-          expiresAt: DateTime.now().add(const Duration(hours: 1)),
-          source: Endpoint(
-            address: InternetAddress.loopbackIPv4,
-            port: alice.port,
-            protocol: TransportProtocol.udp,
-          ),
-        ),
-      );
-      final config = PabxConfig(
-        domain: _domain,
-        bindAddress: '127.0.0.1',
-        sipPort: port,
-        sipWorkers: 2,
-      );
-      transport = await openSipTransports(config, baseDir: '.');
-      pbx = PabxSipStack(
-        config: config,
-        dialplanConfig: DialplanConfig(),
-        store: store,
-        transport: transport,
-        locations: locations,
-      );
-      events = [];
-      pbx.events.events.listen(events.add);
-      await pbx.start();
-      alice.pbxPort = bob.pbxPort = carol.pbxPort = port;
-    }
+        final picked = await bob.call('**100', pickup);
 
-    tearDown(() async {
-      await pbx.stop();
-      await transport.close();
-      alice.close();
-      bob.close();
-      carol.close();
+        expect(picked.statusCode, 200);
+        expect((await carolCall).statusCode, 200);
+        await _until(
+          () => alice.received
+              .any((m) => m is SipRequest && m.method == 'CANCEL'),
+        );
+        expect(await carol.hangup(await carolCall), 200);
+        await _until(() => events.whereType<CallEnded>().length == 1);
+        expect(events.whereType<CallAnswered>().single.pickedUp, isTrue);
+        expect(
+          events.whereType<CallStarted>().map((e) => e.tenant).toSet(),
+          {tenant ? TenantId('zesco') : TenantId.defaultTenant},
+        );
+      });
+
+      test('call waiting off: busy for an answer on the other worker',
+          () async {
+        await start(ringsOnly: false);
+        final first = await carol.call('100', idOn(0, 'first'));
+        expect(first.statusCode, 200);
+        await _until(() => pbx.activeCalls == 1);
+
+        final second = await bob.call('100', idOn(1, 'second'));
+
+        expect(second.statusCode, 486);
+        expect(
+          alice.received
+              .where((m) => m is SipRequest && m.method == 'INVITE')
+              .length,
+          1,
+          reason: 'alice never rang again',
+        );
+        expect(
+          events.whereType<CallStarted>().map((e) => e.tenant).toSet(),
+          {tenant ? TenantId('zesco') : TenantId.defaultTenant},
+        );
+        expect(await carol.hangup(first), 200);
+      });
     });
-
-    test('a directed pickup reaches the worker the call rings on', () async {
-      await start(ringsOnly: true);
-      final ringing = idOn(0, 'ringing');
-      final pickup = idOn(1, 'pickup');
-      final carolCall = carol.call('100', ringing);
-      await _until(
-        () =>
-            alice.received.any((m) => m is SipRequest && m.method == 'INVITE'),
-      );
-
-      final picked = await bob.call('**100', pickup);
-
-      expect(picked.statusCode, 200);
-      expect((await carolCall).statusCode, 200);
-      await _until(
-        () =>
-            alice.received.any((m) => m is SipRequest && m.method == 'CANCEL'),
-      );
-      expect(await carol.hangup(await carolCall), 200);
-      await _until(() => events.whereType<CallEnded>().length == 1);
-      expect(events.whereType<CallAnswered>().single.pickedUp, isTrue);
-    });
-
-    test('call waiting off: busy for an answer on the other worker', () async {
-      await start(ringsOnly: false);
-      final first = await carol.call('100', idOn(0, 'first'));
-      expect(first.statusCode, 200);
-      await _until(() => pbx.activeCalls == 1);
-
-      final second = await bob.call('100', idOn(1, 'second'));
-
-      expect(second.statusCode, 486);
-      expect(
-        alice.received
-            .where((m) => m is SipRequest && m.method == 'INVITE')
-            .length,
-        1,
-        reason: 'alice never rang again',
-      );
-      expect(await carol.hangup(first), 200);
-    });
-  });
+  }
 }
